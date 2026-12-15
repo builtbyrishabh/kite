@@ -12,3 +12,7 @@ Open [prototype/index.html](prototype/index.html) in a browser. No installation 
 - Select **Demo → Reset demo** to start over.
 
 The prototype uses fictional opportunities and scripted responses. It sends no messages and connects to no accounts. Selecting a résumé uses only the filename. The browser stores demo changes locally when storage is available.
+
+## License
+
+Kite is available under the [MIT License](LICENSE).

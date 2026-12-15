@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=https://www.coderabbit.ai/integrations/schema.v2.json
+language: en-US
+reviews:
+  profile: chill
+  auto_review:
+    enabled: true
+    auto_incremental_review: true
+    drafts: false
+  auto_approvals:
+    enabled: false
+  enable_prompt_for_ai_agents: true
+  poem: false
+  path_instructions:
+    - path: "**/*.{ts,tsx,js,mjs}"
+      instructions: |
+        Check that provider requests, events, credentials, failures and results
+        stay behind integration adapters. Flag provider branches in business logic,
+        direct model calls or a second reasoning or tool loop. Check that a review
+        applies to the exact work being used and cannot authorize an external action.
+        Report concrete failure cases and how to reproduce them.
+    - path: "prototype/**"
+      instructions: |
+        Keep the demo offline. Check that sample applications and interviews stay
+        attached to the correct opportunity, including after edits and retries.
+    - path: ".github/workflows/**"
+      instructions: |
+        Check permissions on untrusted pull requests, secrets in logs, pinned actions
+        and whether the delivery job uses the same revision that passed tests.
