@@ -25,7 +25,7 @@ Add new transport code under [integrations](../src/integrations/). Adapt provide
 
 ## Local state
 
-On macOS the data directory is `~/Library/Application Support/Kite`. A source launch can use `KITE_DATA_DIR` to isolate a test workspace. Packaged builds always use the application data directory. Quit Kite before copying or restoring a database, including any adjacent WAL files.
+On macOS the data directory is `~/Library/Application Support/Kite`. A source launch or a demo-only launch can use `KITE_DATA_DIR` to isolate a test workspace. Packaged personal workspaces always use the application data directory. Quit Kite before copying or restoring a database, including any adjacent WAL files.
 
 The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commits. Most rows contain an identifier and a typed JSON document. Indexed fields used for write reservations stay in dedicated SQL columns.
 

@@ -14,7 +14,7 @@ import type { JobSource } from "../core/ports.ts";
 process.umask(0o077);
 app.setName("Kite");
 const demoOnly = process.argv.includes("--demo");
-const home = !app.isPackaged && process.env.KITE_DATA_DIR
+const home = (!app.isPackaged || demoOnly) && process.env.KITE_DATA_DIR
   ? resolve(process.env.KITE_DATA_DIR) : join(app.getPath("appData"), "Kite");
 mkdirSync(home, { recursive: true, mode: 0o700 });
 app.setPath("userData", home);

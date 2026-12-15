@@ -37,12 +37,13 @@ jobs:
         run: |
           pnpm build
           pnpm e2e
-      - name: Package the tested build
+      - name: Package, launch and exercise the signed app
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |
           node tools/package.ts
           app="release/Kite-darwin-arm64/Kite.app"
           codesign --verify --strict --deep "$app"
+          KITE_TEST_APP="$PWD/$app/Contents/MacOS/Kite" pnpm e2e
           ditto -c -k --keepParent "$app" release/Kite-macOS-arm64.zip
           unzip -tq release/Kite-macOS-arm64.zip
           shasum -a 256 release/Kite-macOS-arm64.zip >> "$GITHUB_STEP_SUMMARY"

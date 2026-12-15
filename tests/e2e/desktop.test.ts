@@ -6,6 +6,8 @@ import { test, type TestContext } from "node:test";
 import { _electron as electron, type Page } from "playwright";
 import { zipSync, strToU8 } from "fflate";
 
+const executablePath = process.env.KITE_TEST_APP;
+
 function workspace(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "kite-desktop-"));
   const errors: string[] = [];
@@ -21,10 +23,12 @@ function workspace(t: TestContext) {
     assert.deepEqual(errors, []);
   });
   return async (use: (page: Page) => Promise<void>) => {
-    const app = await electron.launch({ args: [".", "--demo"], env, timeout: 20_000 });
+    const args = executablePath ? ["--demo"] : [".", "--demo"];
+    const app = await electron.launch({ executablePath, args, env, timeout: 30_000 });
     try {
       const page = await app.firstWindow();
-      page.setDefaultTimeout(6000);
+      page.setDefaultTimeout(12000);
+      if (executablePath) assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
       page.on("pageerror", error => errors.push(error.message));
       page.on("request", request => {
         if (/^https?:/.test(request.url())) errors.push("Unexpected network request");
@@ -144,7 +148,7 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
   });
 });
 
-test("a new user can try the sample and return to a clean workspace without real accounts", async t => {
+test("a new user can try the sample and return to a clean workspace without real accounts", { skip: !!executablePath }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "kite-first-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   for (const name of ["claude", "codex"]) {
