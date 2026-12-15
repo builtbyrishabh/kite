@@ -1,0 +1,52 @@
+{
+  "name": "kite",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "packageManager": "pnpm@10.20.0",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.ts",
+    "check": "pnpm typecheck && pnpm test",
+    "self-review": "node tools/review/cli.ts",
+    "build": "node tools/build.ts",
+    "start": "pnpm build && node tools/launch.ts",
+    "demo": "pnpm build && node tools/launch.ts --demo",
+    "e2e": "node --test --test-concurrency=1 tests/e2e/*.test.ts",
+    "gate": "pnpm check && pnpm build && pnpm e2e",
+    "package": "pnpm build && node tools/package.ts"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "playwright": "1.66.0",
+    "typescript": "5.9.3",
+    "electron": "45.7.0",
+    "@electron/packager": "20.3.1",
+    "vite": "8.4.4",
+    "esbuild": "0.28.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0"
+  },
+  "dependencies": {
+    "entities": "9.0.0",
+    "zod": "4.6.7",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "lucide-react": "1.92.0",
+    "pdfjs-dist": "6.5.438",
+    "fflate": "0.8.4"
+  },
+  "productName": "Kite",
+  "version": "0.1.0",
+  "description": "A local desktop recruiter for jobs and freelance work",
+  "main": "dist/main.mjs",
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
+  }
+}

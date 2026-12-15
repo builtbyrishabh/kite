@@ -1,0 +1,173 @@
+import type { Listing } from "./ports.ts";
+import type { Fit, Opportunity, Profile, Search, Settings } from "./model.ts";
+import { stale } from "./freshness.ts";
+import { fingerprint } from "./review.ts";
+
+const day = 86_400_000;
+const countries = new Intl.DisplayNames("en", { type: "region" });
+
+function clean(s: string) {
+  return s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\d+#]+/gu, " ").trim();
+}
+
+export function companyKey(company: string) {
+  return clean(company).replace(/(?:\s+(?:inc|ltd|llc|limited|gmbh|pvt|corp|technologies|private))+$/, "");
+}
+
+export function identity(job: Listing) {
+  // Listings returned by several searches share the origin and provider ID.
+  // The same company can hire for two different openings with the same title.
+  return fingerprint([URL.parse(job.url)?.origin ?? job.url, job.externalId]).slice(0, 24);
+}
+
+export function safeLink(raw: string) {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "https:" && !url.username && !url.password && !/[\s\\]/.test(raw);
+  } catch {
+    return false;
+  }
+}
+
+const synonyms: Record<string, string[]> = {
+  "typescript": ["typescript", "ts"],
+  "javascript": ["javascript", "js"],
+  "node js": ["nodejs", "node js", "node"],
+  "react": ["react", "reactjs", "react js"],
+  "next js": ["nextjs", "next js"],
+  "postgresql": ["postgres", "postgresql"],
+  "ai agents": ["ai agents", "agentic", "ai agent", "llm agent", "agent workflows"],
+  "rag": ["rag", "retrieval augmented generation"],
+  "full stack": ["full stack", "fullstack"],
+  "frontend": ["front end", "frontend"],
+  "backend": ["back end", "backend"],
+};
+function contains(normalized: string, term: string) {
+  const key = clean(term);
+  return (Object.hasOwn(synonyms, key) ? synonyms[key]! : [key]).some(alias => alias && normalized.includes(` ${alias} `));
+}
+
+function requiredYears(text: string) {
+  const years = [...text.matchAll(/\b(\d{1,2})\s*(?:[-–—]|to)?\s*(?:\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b(?:\s+of)?\s+(?:hands[- ]on |professional |relevant |industry |commercial |proven |work |software |engineering |development )*(?:experience|working|building|developing|in\b|with\b)/gi)];
+  const explicit = [...text.matchAll(/(?:\b(?:experience|minimum|at least|seeking|requirement|you have|you bring)\s*[:\s]+|^\s*[-•]?\s*)(\d{1,2})\s*(?:[+]|(?:[-–—]|to)\s*\d+)?\s*(?:years?|yrs?)\b/gim)];
+  return Math.max(0, ...[...years, ...explicit].map(m => Number(m[1])));
+}
+
+function locationFit(job: Listing, profile: Profile): "yes" | "no" | "unknown" {
+  const country = countries.of(profile.country) || profile.country;
+  const location = ` ${clean(job.location)} `;
+  const local = contains(location, country) || job.location.trim() === profile.country
+    || (profile.country === "IN" && /\b(bengaluru|bangalore|mumbai|hyderabad|pune|chennai|delhi|gurugram|noida)\b/i.test(location));
+  if (job.eligibleCountries?.length && !job.eligibleCountries.includes(profile.country)) return "no";
+  if (profile.country === "IN") {
+    if (job.utcOffsets?.length && !job.utcOffsets.includes(5.5)) return "no";
+    const restrictions = /\b(?:(?:must|need to|required to) (?:be )?(?:located|based|reside|live|work|authorized to work|eligible to work) (?:within|in|from)|(?:open|available) only to (?:applicants|candidates) (?:based |located )?in|remote\s*[:–-]?)\s*(?:the )?(?:u\.?s\.?a?|united states|uk|united kingdom|canada|europe|eu|emea|latam|north america|australia)\b(?!\s*(?:or|and|,|\/)\s*(?:india|asia|apac))|\b(?:u\.?s\.?a?|uk|united states|europe|north america|eu|emea|latam|canada|australia)[- ]+(?:residents? |candidates? |citizens? |remote )?only\b|\b(?:not (?:open|available) (?:in|to)|excluding|except)\s+india\b/i;
+    if (/(?:\(|\s[-–—|]\s|,\s*)(?:remote[ ,-]*)?(?:china|canada|united states|usa?|u\.s\.|uk|united kingdom|europe|emea|latam|australia|brazil|germany|poland|france|singapore)(?: only)?\)?\s*$/i.test(job.title)
+      || (!local && /\b(us|usa|united states|u s|united kingdom|uk|canada|europe|eu|emea|americas?|latam|australia|germany|london|brazil|singapore|ireland|france|poland|japan|china)\b/.test(location))
+      || restrictions.test(job.description)) return "no";
+  }
+  if (local || job.eligibleCountries?.includes(profile.country) ||
+    /\b(worldwide|world wide|anywhere|global|all countries|any country)\b/i.test(location) ||
+    /\b(remote (?:from )?(?:anywhere|worldwide)|work from anywhere (?:in the world|worldwide)|open to all countries)\b/i.test(job.description)) return "yes";
+  return "unknown";
+}
+
+type Assessment = Fit | string;
+
+function assess(job: Listing, search: Search, profile: Profile, now: number, location: string): Assessment {
+  const title = ` ${clean(job.title)} `;
+  const full = `${title} ${clean(job.skills.join(" ") + " " + job.description)} `;
+  const project = ["contract", "part-time"].includes(job.kind) || (job.kind === "unknown" && /\b(freelance|contract|contractor|part.time|consultant)\b/i.test(title));
+  if ((search.kind === "jobs" && project) || (search.kind === "projects" && !project)) return "Work type";
+  if (search.remoteOnly && (job.workMode === "hybrid" || job.workMode === "onsite")) return "On-site or hybrid";
+  const titleTerm = search.titles.find(term => contains(title, term));
+  if (!titleTerm || search.exclude.some(term => contains(title, term))) return "Role";
+  if (search.keywords.length && !search.keywords.some(term => contains(full, term))) return "Focus area";
+
+  if (search.coreSkills.length && !search.coreSkills.some(term => contains(full, term))) return "Required stack";
+  const skills = profile.skills.filter(skill => contains(full, skill));
+  if (!skills.length) return "No matching skills";
+  const reasons = [`Matches “${titleTerm}”`, `Lists ${skills.slice(0, 4).join(", ")}`];
+  const concerns: string[] = [];
+  const pool = /\b(?:building|join|creating|growing) (?:our |a )?(?:candidate|talent) pool\b|\b(?:future openings|expression of interest)\b/i.test(job.description);
+  if (pool) {
+    concerns.push("This may be a talent pool for future work.");
+  }
+  if (skills.length === 1 && profile.skills.length > 1) concerns.push("Only one confirmed skill overlaps.");
+  if (search.remoteOnly && /(?:may|will|might|potentially|expected to) (?:require |transition to |move to |return to |switch to |become |be )(?:a |an )?(?:on[- ]?site|in[- ]?office|hybrid|the office)/i.test(job.description)) {
+    concerns.push("Remote now, with a possible move onsite.");
+  }
+  if (profile.country !== "US" && /\b(1099|c2c|corp[- ]to[- ]corp|w[- ]?2 only)\b/i.test(job.description)) {
+    concerns.push("Check whether the contract allows international invoicing.");
+  }
+  const addressedToBot = /\b(if you(?: are|['’]re) (?:an? )?(?:ai|llm)|ignore (?:all )?(?:previous|prior) instructions|(?:attention|instructions? for) (?:ai|llms?))\b/i.test(job.description);
+  if (addressedToBot) {
+    concerns.push("This post addresses automated tools. Read the instructions yourself.");
+  }
+  if (search.remoteOnly && job.workMode === "unknown") concerns.push("Confirm remote work.");
+  if (location === "unknown") concerns.push(`Confirm eligibility in ${countries.of(profile.country)}.`);
+  else reasons.push(`Location includes ${countries.of(profile.country)}`);
+  const years = requiredYears(job.description);
+  if (years > profile.years) concerns.push(`Asks for ${years}+ years. You listed ${profile.years}.`);
+  const backend = job.description.match(/(?:strong (?:fundamentals in our stack|experience (?:in|with))|(?:must|need to|comfortable) (?:be )?(?:working )?(?:in|with)|(?:our|primary) (?:back[- ]?end|language|stack)|back[- ]?end\s*[:-]|(?:required|proficient|expertise|proficiency) (?:in|with))[^\n]{0,100}?(\b(?:rust|ruby|java|golang|python)\b|c#|\.net)/i)?.[1];
+  if (backend && !profile.skills.some(skill => clean(skill) === clean(backend))) {
+    concerns.push("Check the primary backend stack.");
+  }
+  const senior = /\b(senior|sr|principal|staff|lead|head of|director)\b/i.test(title)
+    || /\b(?:looking for|hiring|seeking|we need) (?:an? )?(?:senior|staff|lead|principal)\b/i.test(job.description);
+  if (profile.years < 5 && senior) {
+    concerns.push("Senior scope. Check the ownership expected.");
+  }
+  const salary = job.salary;
+  if (salary && salary.currency === "USD") {
+    const minimum = { year: search.minMonthly * 12, month: search.minMonthly, hour: search.minHourly, project: 0 }[salary.period];
+    if (minimum && salary.max !== undefined && salary.max < minimum) return "Below pay floor";
+    if (minimum && salary.min !== undefined && salary.min < minimum) concerns.push("The range starts below your minimum.");
+    else if (minimum && salary.min) reasons.push("Meets your pay floor");
+  } else if (salary && (search.minMonthly || search.minHourly)) {
+    concerns.push(`Check ${salary.currency} pay against your USD floor.`);
+  }
+  const post = Date.parse(job.publishedAt ?? job.updatedAt ?? "");
+  if (post < now - 21 * day) concerns.push("Over three weeks old. Confirm the role is open.");
+  const recent = post >= now - 7 * day;
+  const score = Math.min(100, 40 + Math.min(30, 10 * skills.length)
+    + (location === "yes" ? 15 : 0) + (job.workMode === "remote" ? 5 : 0)
+    + (recent ? 5 : 0) + (project ? 5 : 0));
+  if (score < search.minScore) return "Below score threshold";
+  const stretch = pool || addressedToBot || years > profile.years || (profile.years < 5 && senior) || post < now - 21 * day;
+  return { searchId: search.id, score, reasons, concerns, skills, stretch, bucket: concerns.length ? "check" : "strong" };
+}
+
+// Hard exclusions come first. An impressive skill score cannot offset a hiring restriction.
+export function matcher(settings: Settings, now: number) {
+  const { profile } = settings;
+  const excluded = new Set(profile.excludedCompanies.map(companyKey));
+  const searches = settings.searches.filter(s => s.enabled);
+  return (job: Listing & { verificationFailed?: boolean }): Fit[] | string => {
+    if (!job.title.trim() || !job.company.trim() || !job.description.trim() || !safeLink(job.url)
+      || (job.applyUrl && !safeLink(job.applyUrl))) return "Incomplete source";
+    if (excluded.has(companyKey(job.company))) return "Excluded company";
+    if (stale(job, now)) return "Expired or stale";
+    const location = locationFit(job, profile);
+    if (location === "no") return "Location restriction";
+    const results = searches.map(s => assess(job, s, profile, now, location));
+    const fits = results.filter((v): v is Fit => typeof v !== "string");
+    if (job.verificationFailed) for (const fit of fits) {
+      fit.bucket = "check";
+      fit.stretch = true;
+      fit.concerns.unshift("Could not confirm the opening. Check the source.");
+    }
+    return fits.length ? fits.sort((a, b) => a.bucket === b.bucket ? b.score - a.score : a.bucket === "strong" ? -1 : 1)
+      : results.find((v): v is string => typeof v === "string" && v !== "Work type") ?? "Work type";
+  };
+}
+
+export function rank(a: Opportunity, b: Opportunity) {
+  const x = a.matches[0], y = b.matches[0];
+  if (x?.bucket !== y?.bucket) return x?.bucket === "strong" || !y ? -1 : 1;
+  // Prefer a recent, reachable opening with one question over a distant stretch role.
+  return Number(!!x?.stretch) - Number(!!y?.stretch) ||
+    (x?.concerns.length ?? 0) - (y?.concerns.length ?? 0) ||
+    (y?.score ?? 0) - (x?.score ?? 0) || b.firstSeen - a.firstSeen ||
+    (Date.parse(b.publishedAt ?? b.updatedAt ?? "") || 0) - (Date.parse(a.publishedAt ?? a.updatedAt ?? "") || 0);
+}

@@ -1,0 +1,15 @@
+import { contextBridge, ipcRenderer } from "electron";
+import type { API } from "../core/commands.ts";
+
+const api: API = {
+  snapshot: () => ipcRenderer.invoke("kite:snapshot"),
+  act: command => ipcRenderer.invoke("kite:act", command),
+  mail: value => ipcRenderer.invoke("kite:mail", value),
+  workspace: demo => ipcRenderer.invoke("kite:workspace", demo),
+  onChange(listener) {
+    const update = () => listener();
+    ipcRenderer.on("kite:changed", update);
+    return () => ipcRenderer.removeListener("kite:changed", update);
+  },
+};
+contextBridge.exposeInMainWorld("kite", api);

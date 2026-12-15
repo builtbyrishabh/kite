@@ -1,0 +1,100 @@
+import { spawn } from "node:child_process";
+import { homedir, tmpdir, userInfo } from "node:os";
+
+const errors = {
+  unavailable: "CLI unavailable. Install the official CLI and restart Kite.",
+  authentication: "Sign in with a subscription in the official CLI.",
+  limited: "Usage limit reached. Try again after it resets.",
+  timeout: "The request timed out. Try a smaller task.",
+  cancelled: "Request cancelled.",
+  invalid_request: "Check the model, input size and output schema.",
+  invalid_output: "The CLI did not return the requested structured result.",
+  failed: "The CLI failed. Check the installed version and connection.",
+};
+
+export class AgentError extends Error {
+  readonly code: keyof typeof errors;
+
+  constructor(provider: string, code: keyof typeof errors) {
+    super(`${provider} · ${errors[code]}`);
+    this.name = "AgentError";
+    this.code = code;
+  }
+}
+
+export interface Command {
+  id: string;
+  name: string;
+  args: string[];
+  cwd: string;
+  signal?: AbortSignal;
+  timeout: number;
+  input?: string;
+}
+
+export interface Output {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+// Neither credentials nor the parent agent's settings belong in a child process.
+export function execute({ id, name, args, cwd, signal, timeout, input }: Command) {
+  return new Promise<Output>((resolve, reject) => {
+    if (signal?.aborted) return reject(new AgentError(name, "cancelled"));
+    const group = process.platform !== "win32";
+    const child = spawn(id, args, {
+      cwd,
+      detached: group,
+      windowsHide: true,
+      env: {
+        HOME: homedir(),
+        PATH: process.env.PATH,
+        USER: process.env.USER || userInfo().username,
+        LANG: "en_US.UTF-8",
+        TMPDIR: tmpdir(),
+        NO_COLOR: "1",
+      },
+    });
+
+    const output: Output = { status: null, stdout: "", stderr: "" };
+    let error: AgentError | undefined;
+    const stop = (code: AgentError["code"]) => {
+      if (error) return;
+      error = new AgentError(name, code);
+      // A CLI installed via npm can launch its native executable as a child.
+      if (child.pid) {
+        try {
+          process.kill(group ? -child.pid : child.pid, "SIGKILL");
+        } catch {
+          // The process may already have exited.
+        }
+      }
+    };
+
+    const cancel = () => stop("cancelled");
+    signal?.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(() => stop("timeout"), timeout);
+    child.once("error", () => stop("unavailable"));
+    for (const channel of ["stdout", "stderr"] as const) {
+      child[channel].setEncoding("utf8");
+      child[channel].on("data", (text: string) => {
+        if (error) return;
+        if (output[channel].length + text.length > 1_048_576) return stop("invalid_output");
+        output[channel] += text;
+      });
+      child[channel].on("error", () => stop("failed"));
+    }
+    // A CLI can reject a flag or hit a usage limit before reading stdin.
+    let inputError = false;
+    child.stdin.on("error", () => { inputError = true; });
+    child.once("close", (status) => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", cancel);
+      if (error) return reject(error);
+      if (inputError && status === 0) return reject(new AgentError(name, "failed"));
+      resolve({ ...output, status });
+    });
+    child.stdin.end(input);
+  });
+}

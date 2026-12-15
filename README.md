@@ -1,18 +1,61 @@
 # Kite
 
-Kite is a personal recruiter for people looking for jobs and freelance projects. The goal is to turn a résumé and a set of preferences into conversations with employers and clients.
+[![Desktop checks](https://github.com/builtbyrishabh/kite/actions/workflows/desktop.yml/badge.svg)](https://github.com/builtbyrishabh/kite/actions/workflows/desktop.yml)
 
-## Try the prototype
+Kite is a personal desktop recruiter for software jobs and freelance projects. Give it a résumé, confirm your skills and set your constraints. It scans public job boards, explains its shortlist and can prepare a note using real examples of your work.
 
-Open [prototype/index.html](prototype/index.html) in a browser. No installation or server is required.
+![Kite Today with fictional engineering roles and a seniority warning](docs/desktop.png)
 
-- Select **Demo → Start from a résumé** to set up a search with the sample profile.
-- Open a match, review the application, and simulate an employer reply.
-- Choose an interview time and read the preparation notes.
-- Select **Demo → Reset demo** to start over.
+## Take a five-minute tour
 
-The prototype uses fictional opportunities and scripted responses. It sends no messages and connects to no accounts. Selecting a résumé uses only the filename. The browser stores demo changes locally when storage is available.
+Use macOS, Node.js 24.12 or newer, and pnpm 10.20.0. The desktop build is tested on Apple silicon. You need internet access to install dependencies. The sample workspace runs offline.
+
+```sh
+git clone https://github.com/builtbyrishabh/kite.git
+cd kite
+pnpm install --frozen-lockfile
+pnpm exec install-electron
+pnpm demo
+```
+
+1. Open **Cirrus Studio** on Today. Compare the matching skills to the quoted requirements.
+2. Choose **Prepare application → Prepare draft**. Read the note, supporting example and verdict.
+3. Add an invented number to the note, save it and run review. Watch the approval clear and the Gmail simulator lock.
+4. Try **Revise with feedback**. Go to **Activity** to see what ran.
+5. Quit the demo. Run `pnpm start` for your own workspace. The sample database stays separate.
+
+The [original browser prototype](prototype/index.html) is a standalone design sketch with scripted applications and replies. The desktop app uses the workflow below.
+
+## Use your own profile
+
+- **Profile** reads text-based PDF, DOCX, TXT and Markdown files on device. Check the suggested skills and select individual passages as evidence. Include a public link with a project if you want the Writer to use it.
+- **Searches** starts with remote engineering roles and contract work. Tune the titles, skills, focus, exclusions, country and pay floor. The optional public search phrase adds a board query. Other matching rules run locally. Read the [source coverage and limits](docs/sources.md).
+- **Today** separates strong matches from openings with questions about eligibility, pay, stack or experience. Each listing has its original link, private notes and an application stage. **Inbox** keeps new shortlists. The Activity view explains rejections and source outages.
+- **Specialists** lets you change a role’s instructions, model, provider and access. Sign in with [Codex or Claude Code](docs/providers.md) for analysis, chat, writing and review. Each CLI runs its own agent loop. Discovery needs no subscription. Press **⌘J** to ask about your shortlist and **⌘K** to find a role.
+- **Connections** controls local alerts and [Gmail through Composio](docs/composio.md). Mail starts in a simulator. You can opt into digests at your own address. An employer message can only become an unsent Gmail draft after review and an explicit action. Kite does not submit applications or message employers.
+
+## What runs automatically
+
+Kite checks for a due scan at startup, every minute and on wake. The default interval is six hours. Leave the app running. On macOS, closing the window keeps it running and quitting stops it. The sample workspace pauses the personal workspace.
+
+Scans use local rules to rank openings and send one desktop alert for up to five new strong matches. The system controls delivery of desktop notifications. Check the Inbox if notifications are muted. Openings can close quickly. Check the employer’s page before applying.
+
+Automatic drafting starts at **zero**. To enable it, add confirmed work examples, allow automatic writing and review, and choose a limit under **Specialists → Writer**. The limit counts automatic attempts in the previous 24 hours, including failures. Each draft can use one writing request and one separate review. Explicit requests are outside that limit. Kite never retries a model call with another provider.
+
+## Data and development
+
+Kite stores your profile, job history, notes, chat and drafts in local SQLite files. These files are private to your workspace and are not encrypted by Kite. Use a protected OS account. Saved Composio credentials use OS-backed encryption. Only use examples you are comfortable sharing with your selected provider. See the [architecture and data boundaries](docs/architecture.md).
+
+| Command | Purpose |
+| --- | --- |
+| `pnpm check` | Typecheck and run offline tests |
+| `pnpm build` | Bundle Electron, preload and React into `dist/` |
+| `pnpm e2e` | Exercise the built desktop with Playwright |
+| `pnpm gate` | Run all of the above in order |
+| `pnpm package` | Build a local desktop bundle under `release/` |
+
+[Desktop CI](.github/workflows/desktop.yml) checks pull requests and main. Passing main builds produce an ad-hoc signed macOS arm64 zip for 14 days. The bundle has no Apple Developer ID or notarization. For development from a checkout use [the contributor guide](AGENTS.md).
 
 ## License
 
-Kite is available under the [MIT License](LICENSE).
+[MIT](LICENSE). Public job postings remain subject to their respective sources’ terms.

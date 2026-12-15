@@ -1,0 +1,107 @@
+import type { JobSource, Listing } from "../../core/ports.ts";
+
+export type Transport = (url: string, options: RequestInit) => Promise<Response>;
+export type GetJson = (url: string) => Promise<unknown>;
+export interface Feed extends Omit<JobSource, "fetch" | "verify"> {
+  cacheHours?: number;
+  read(get: GetJson): Promise<Listing[]>;
+  lookup?(externalId: string, get: GetJson): Promise<Listing | null>;
+}
+
+const hour = 60 * 60_000;
+const byteLimit = 8 * 1024 * 1024;
+
+// Count decoded bytes too, since Content-Length may refer to compressed data.
+async function readJson(response: Response): Promise<unknown> {
+  if (!response.body || !response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    await response.body?.cancel();
+    throw new Error("Expected a JSON job feed.");
+  }
+  const decoder = new TextDecoder();
+  const reader = response.body.getReader();
+  let size = 0;
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > byteLimit) {
+      await reader.cancel();
+      throw new Error("Job feed exceeded the download limit.");
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  try {
+    return JSON.parse(text + decoder.decode());
+  } catch {
+    throw new Error("The job feed contained malformed JSON.");
+  }
+}
+
+// One instance per feed. A manual refresh reuses the most recent successful poll.
+export function jobSource(feed: Feed, transport: Transport, now = Date.now): JobSource {
+  let cached: { until: number; rows: Listing[] } | undefined;
+  let pending: Promise<Listing[]> | undefined;
+  let retryAt = 0;
+
+  function client(timeout: AbortSignal, single = false): GetJson {
+    return async (url) => {
+      timeout.throwIfAborted();
+      if (retryAt > now()) throw new Error(`${feed.name} requested a pause before the next poll.`);
+      const response = await transport(url, {
+        signal: timeout,
+        redirect: "error",
+        credentials: "omit",
+        headers: { accept: "application/json" },
+      });
+      if (!response.ok) {
+        if (response.status === 429 || response.status === 503) {
+          const retry = response.headers.get("retry-after") ?? "";
+          const date = /^\d+$/.test(retry) ? now() + Number(retry) * 1000 : Date.parse(retry);
+          retryAt = Number.isFinite(date) && date > now() ? date : now() + 60_000;
+        }
+        await response.body?.cancel();
+        if (single && (response.status === 410 || response.status === 404)) return null;
+        throw new Error(`${feed.name} returned HTTP ${response.status}.`);
+      }
+      return readJson(response);
+    };
+  }
+
+  async function poll(signal: AbortSignal) {
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+    const rows = await feed.read(client(timeout));
+    timeout.throwIfAborted();
+    cached = { rows, until: now() + (feed.cacheHours ?? 1) * hour };
+    return rows;
+  }
+
+  const lookup = feed.lookup;
+  const checks = new Map<string, { until: number; value: Listing | null }>();
+  return {
+    verify: lookup && (async (id, signal) => {
+      signal.throwIfAborted();
+      const checked = checks.get(id);
+      if (checked && checked.until > now()) return structuredClone(checked.value);
+      const request = client(AbortSignal.any([signal, AbortSignal.timeout(10_000)]), true);
+      const value = await lookup(id, request);
+      if (checks.size >= 100) checks.clear();
+      checks.set(id, { value, until: now() + 15 * 60_000 });
+      return structuredClone(value);
+    }),
+    id: feed.id, name: feed.name, website: feed.website,
+    async fetch(signal) {
+      signal.throwIfAborted();
+      if (retryAt > now()) throw new Error(`${feed.name} requested a pause before the next poll.`);
+      let rows: Listing[];
+      if (cached && cached.until > now()) {
+        rows = cached.rows;
+      } else {
+        pending ??= poll(signal).finally(() => { pending = undefined; });
+        rows = await pending;
+      }
+      signal.throwIfAborted();
+      return structuredClone(rows.filter(row => !row.expiresAt || Date.parse(row.expiresAt) > now()));
+    },
+  };
+}

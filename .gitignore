@@ -5,3 +5,11 @@
 node_modules/
 dist/
 *.tsbuildinfo
+
+release/
+*.sqlite*
+*.db*
+*.log
+.kite/
+*.private.json
+mail.enc*
