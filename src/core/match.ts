@@ -74,6 +74,30 @@ function locationFit(job: Listing, profile: Profile): "yes" | "no" | "unknown" {
 
 type Assessment = Fit | string;
 
+function optionalStack(job: Listing, terms: string[]) {
+  const bonus = /\b(?:(?:is|are|would be) (?:a )?(?:plus|bonus|nice[- ]to[- ]have|optional)|bonus points for|nice[- ]to[- ]have:|optional:)/i;
+  if (!terms.length || !bonus.test(job.description)) return false;
+  const matches = (text: string) => {
+    const normalized = " " + clean(text) + " ";
+    return terms.some(term => contains(normalized, term));
+  };
+  if (matches(job.title)) return false;
+  // Board tags often include optional skills. Check how the description actually uses them.
+  const clauses = job.description.split(/[;\n!?]|\.\s+/).filter(matches);
+  return clauses.length > 0 && clauses.every(part => bonus.test(part));
+}
+
+function unfamiliarBackend(description: string, profile: Profile) {
+  const imperative = /(?:strong (?:fundamentals in our stack|experience (?:in|with))|(?:must|need to|comfortable) (?:be )?(?:working )?(?:in|with)|(?:our|primary) (?:back[- ]?end|language|stack)|back[- ]?end\s*[:-]|(?:required|proficient|expertise|proficiency|programming experience) (?:in|with))[^;\n]{0,100}$/i;
+  for (const match of description.matchAll(/\b(?:rust|ruby|java|golang|python)\b|c#|\.net/gi)) {
+    const language = match[0];
+    if (profile.skills.some(skill => clean(skill) === clean(language))) continue;
+    const before = description.slice(Math.max(0, match.index - 150), match.index);
+    const after = description.slice(match.index + language.length, match.index + language.length + 50);
+    if (imperative.test(before) || /^\s+(?:services?|back[- ]?end|apis?|codebase|is required)\b/i.test(after)) return language;
+  }
+}
+
 function assess(job: Listing, search: Search, profile: Profile, now: number, location: string): Assessment {
   const title = ` ${clean(job.title)} `;
   const full = `${title} ${clean(job.skills.join(" ") + " " + job.description)} `;
@@ -89,6 +113,10 @@ function assess(job: Listing, search: Search, profile: Profile, now: number, loc
   if (!skills.length) return "No matching skills";
   const reasons = [`Matches “${titleTerm}”`, `Lists ${skills.slice(0, 4).join(", ")}`];
   const concerns: string[] = [];
+  const credential = /\b(?:certifications?|security clearance)\s+(?:(?:is|are)\s+)?(?:required|mandatory|a must)\b|\b(?:must (?:hold|have|possess)|required to hold) [^.;\n]{0,60}\b(?:certifications?|security clearance)\b/i.test(job.description);
+  if (credential) concerns.push("Confirm the required certification or clearance.");
+  const bonusOnly = optionalStack(job, search.coreSkills);
+  if (bonusOnly) concerns.push("Your preferred stack appears only as an optional skill.");
   const pool = /\b(?:building|join|creating|growing) (?:our |a )?(?:candidate|talent) pool\b|\b(?:future openings|expression of interest)\b/i.test(job.description);
   if (pool) {
     concerns.push("This may be a talent pool for future work.");
@@ -109,10 +137,8 @@ function assess(job: Listing, search: Search, profile: Profile, now: number, loc
   else reasons.push(`Location includes ${countries.of(profile.country)}`);
   const years = requiredYears(job.description);
   if (years > profile.years) concerns.push(`Asks for ${years}+ years. You listed ${profile.years}.`);
-  const backend = job.description.match(/(?:strong (?:fundamentals in our stack|experience (?:in|with))|(?:must|need to|comfortable) (?:be )?(?:working )?(?:in|with)|(?:our|primary) (?:back[- ]?end|language|stack)|back[- ]?end\s*[:-]|(?:required|proficient|expertise|proficiency) (?:in|with))[^\n]{0,100}?(\b(?:rust|ruby|java|golang|python)\b|c#|\.net)/i)?.[1];
-  if (backend && !profile.skills.some(skill => clean(skill) === clean(backend))) {
-    concerns.push("Check the primary backend stack.");
-  }
+  const backend = unfamiliarBackend(job.description, profile);
+  if (backend) concerns.push("Check the backend requirements for " + backend + ".");
   const senior = /\b(senior|sr|principal|staff|lead|head of|director)\b/i.test(title)
     || /\b(?:looking for|hiring|seeking|we need) (?:an? )?(?:senior|staff|lead|principal)\b/i.test(job.description);
   if (profile.years < 5 && senior) {
@@ -134,7 +160,8 @@ function assess(job: Listing, search: Search, profile: Profile, now: number, loc
     + (location === "yes" ? 15 : 0) + (job.workMode === "remote" ? 5 : 0)
     + (recent ? 5 : 0) + (project ? 5 : 0));
   if (score < search.minScore) return "Below score threshold";
-  const stretch = pool || addressedToBot || years > profile.years || (profile.years < 5 && senior) || post < now - 21 * day;
+  const stretch = credential || bonusOnly || pool || addressedToBot || years > profile.years ||
+    (profile.years < 5 && senior) || post < now - 21 * day;
   return { searchId: search.id, score, reasons, concerns, skills, stretch, bucket: concerns.length ? "check" : "strong" };
 }
 

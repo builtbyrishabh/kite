@@ -297,3 +297,18 @@ test("conflicting copies of a new listing cannot override a country restriction"
     assert.equal(f.state.jobs.length, 0);
   }
 });
+
+test("automated work spends no model calls when review lacks evidence access", async t => {
+  let calls = 0;
+  const provider: AgentProvider = { ...demoAgent(), async run() { calls++; throw new Error("unexpected call"); } };
+  const f = setup(t, { agents: [provider] });
+  const settings = f.state.settings;
+  settings.dailyDrafts = 1;
+  settings.agents.reviewer.access = ["listing"];
+  await f.act({ type: "configure", settings });
+  await f.app.tick();
+  assert.equal(f.alerts, 1);
+  assert.equal(calls, 0);
+  assert.equal(f.state.jobs[0]?.draft, undefined);
+  assert.ok(f.state.activity.some(entry => entry.title === "Automatic drafts paused"));
+});

@@ -312,7 +312,12 @@ export class Kite {
         this.#activity("Digest unconfirmed", "Check Gmail before retrying.", true);
       }
     }
-    if (!settings.dailyDrafts || writer.autonomy !== "automatic" || reviewer.autonomy !== "automatic" || !settings.profile.evidence.length) return;
+    if (!settings.dailyDrafts || !settings.profile.evidence.length) return;
+    if (![writer, reviewer].every(a => a.autonomy === "automatic" &&
+      a.access.includes("listing") && a.access.includes("evidence"))) {
+      this.#activity("Automatic drafts paused", "Writer and Reviewer both need automatic mode, listings and confirmed examples.");
+      return;
+    }
     for (const job of strong) {
       signal.throwIfAborted();
       if (job.draft || !this.#db.reserveDraft(job.id, now(), settings.dailyDrafts)) continue;

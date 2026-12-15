@@ -64,3 +64,20 @@ test("core skills, role exclusions and an existing company suppress misleading m
   config.profile.skills.push("constructor");
   assert.doesNotThrow(() => matcher(config, now)({ ...job, company: "Another employer" }));
 });
+
+test("mandatory credentials and bonus-only core skills require confirmation", () => {
+  const credential = fit({ description: job.description + "\nCloud certification is required." });
+  assert.equal(credential.bucket, "check");
+  assert.match(credential.concerns.join(" "), /certification/);
+  assert.equal(fit({ description: job.description + "\nCertification is not required." }).bucket, "strong");
+  const optional = fit({
+    skills: ["TypeScript", "RAG", "PostgreSQL"],
+    description: "Build AI agents. Programming experience in Python; experience with JavaScript/TypeScript is a plus.",
+  });
+  assert.equal(optional.bucket, "check");
+  assert.match(optional.concerns.join(" "), /optional/);
+  assert.equal(fit({ description: job.description + "\nPython experience is a plus." }).bucket, "strong");
+  assert.equal(fit({ description: "Build React and TypeScript screens for an AI service. Build and extend the Java services and APIs behind those screens." }).bucket, "check");
+  assert.equal(fit({ description: "Build Next.js and TypeScript screens for an AI service. JavaScript services run on Node.js." }).bucket, "strong");
+  assert.equal(fit({ description: job.description + "\nContributions to open source TypeScript tools are a plus." }).bucket, "strong");
+});

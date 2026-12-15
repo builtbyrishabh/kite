@@ -54,7 +54,7 @@ Kite stores your profile, job history, notes, chat and drafts in local SQLite fi
 | `pnpm gate` | Run all of the above in order |
 | `pnpm package` | Build a local desktop bundle under `release/` |
 
-[Desktop CI](.github/workflows/desktop.yml) checks pull requests and main. Main also runs the sample workflows against the signed app before uploading a macOS arm64 zip for 14 days. To reproduce it locally, run `pnpm package` and then `KITE_TEST_APP="$PWD/release/Kite-darwin-arm64/Kite.app/Contents/MacOS/Kite" pnpm e2e`.
+[Desktop CI](.github/workflows/desktop.yml) typechecks, tests and builds on Linux and macOS. The macOS job exercises the desktop on pull requests and main. On main it also runs the sample workflows against the signed app before uploading a macOS arm64 zip for 14 days. To reproduce it locally, run `pnpm package` and then `KITE_TEST_APP="$PWD/release/Kite-darwin-arm64/Kite.app/Contents/MacOS/Kite" pnpm e2e`.
 
 The local build uses an ad-hoc signature without an Apple Developer ID or notarization. Its signing settings let Electron load its bundled framework without a shared Apple team identifier. For development from a checkout use [the contributor guide](AGENTS.md).
 
