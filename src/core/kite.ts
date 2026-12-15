@@ -31,6 +31,10 @@ function timeOfNextScan(settings: Settings | undefined, last: number | undefined
 
 class DeliveryUnknown extends Error {}
 
+function needsVerification(job: Opportunity, now: number) {
+  return job.source.checkable && (job.verifiedAt === undefined || now - job.verifiedAt >= 900_000);
+}
+
 export class Kite {
   #deps: Dependencies;
   #db: Store;
@@ -202,7 +206,7 @@ export class Kite {
     let job = this.#get(cmd.id);
     const useSource = cmd.type === "write" || cmd.type === "mailDraft" || cmd.type === "review";
     if (useSource && (job.stage === "closed" || job.withdrawn)) throw new Error("This opening is closed.");
-    if (cmd.type === "recheck" || (useSource && job.source.checkable && (!job.verifiedAt || now() - job.verifiedAt >= 900_000))) {
+    if (cmd.type === "recheck" || (useSource && needsVerification(job, now()))) {
       this.#progress("Confirming the opening");
       job = await verifyOpening(job, this.#sources(settings), settings, now(), signal);
       this.#db.put("opportunities", job);
@@ -275,22 +279,22 @@ export class Kite {
   }
 
   async #scan(settings: Settings, signal: AbortSignal) {
-    const { agents: { scout, writer, reviewer } } = settings;
+    const { agents: { scout } } = settings;
     if (scout.autonomy === "off" || !scout.access.includes("listing")) throw new Error("Enable Scout and listing access to search.");
     if (!settings.searches.some(s => s.enabled)) throw new Error("Enable a search first.");
     const { now, notify } = this.#deps;
+    const sources = this.#sources(settings);
     const scan = startScan(now());
     this.#db.put("scans", scan);
     this.#progress("Checking job boards");
-    let strong: Opportunity[];
+    let results: Awaited<ReturnType<typeof discover>>;
     try {
-      const results = await discover(this.#sources(settings), scan, settings, this.#db.list("opportunities"), signal);
-      strong = results.strong;
+      results = await discover(sources, scan, settings, this.#db.list("opportunities"), signal);
       scan.finished = now();
       this.#db.atomic(() => {
         for (const job of [...results.jobs, ...results.retired]) this.#db.put("opportunities", job);
         this.#db.put("scans", scan);
-        if (strong.length) this.#db.put("notices", newMatches(strong, now()));
+        if (results.strong.length) this.#db.put("notices", newMatches(results.strong, now()));
         this.#activity(`Checked ${scan.total} listings`, `${scan.added} new · ${scan.strong} strong matches`, scan.state !== "completed");
       });
     } catch (error) {
@@ -300,27 +304,43 @@ export class Kite {
       throw error;
     }
     if (scan.state === "failed") throw new Error("No job board responded. Your existing openings are unchanged.");
-    if (!strong.length) return;
-    if (settings.notify) {
+    const { strong, jobs } = results;
+    if (strong.length && settings.notify) {
       const { title, body } = newMatches(strong, now());
       try { notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See your Inbox.", true); }
     }
-    if (settings.email && this.#binding() && this.#binding() === this.#db.consent()) {
+    if (strong.length && settings.email && this.#binding() && this.#binding() === this.#db.consent()) {
       try { await this.#digest(strong.slice(0, 5), signal); }
       catch (error) {
         if (signal.aborted) throw error;
         this.#activity("Digest unconfirmed", "Check Gmail before retrying.", true);
       }
     }
-    if (!settings.dailyDrafts || !settings.profile.evidence.length) return;
+    if (settings.dailyDrafts && settings.profile.evidence.length) await this.#prepareDrafts(jobs, sources, settings, signal);
+  }
+
+  async #prepareDrafts(jobs: Opportunity[], sources: JobSource[], settings: Settings, signal: AbortSignal) {
+    const { now } = this.#deps;
+    const { agents: { writer, reviewer }, dailyDrafts } = settings;
+    // An alert happens once. An undrafted match can qualify again if it appears in a later scan.
+    const pending = jobs.filter(job => job.stage === "new" && job.announcedAt !== undefined &&
+      job.matches[0]?.bucket === "strong" && !job.draft);
+    if (!pending.length) return;
     if (![writer, reviewer].every(a => a.autonomy === "automatic" &&
       a.access.includes("listing") && a.access.includes("evidence"))) {
       this.#activity("Automatic drafts paused", "Writer and Reviewer both need automatic mode, listings and confirmed examples.");
       return;
     }
-    for (const job of strong) {
+    for (let job of pending) {
       signal.throwIfAborted();
-      if (job.draft || !this.#db.reserveDraft(job.id, now(), settings.dailyDrafts)) continue;
+      if (needsVerification(job, now())) {
+        if (!this.#db.canReserveDraft(job.id, now(), dailyDrafts)) continue;
+        this.#progress(`Confirming the opening at ${job.company}`);
+        job = await verifyOpening(job, sources, settings, now(), signal);
+        this.#db.put("opportunities", job);
+        if (job.matches[0]?.bucket !== "strong") continue;
+      }
+      if (stale(job, now()) || !this.#db.reserveDraft(job.id, now(), dailyDrafts)) continue;
       await this.#write(job, settings, signal);
     }
   }

@@ -40,7 +40,9 @@ Kite checks for a due scan at startup, every minute and on wake. The default int
 
 Scans use local rules to rank openings and send one desktop alert for up to five new strong matches. The system controls delivery of desktop notifications. Check the Inbox if notifications are muted. Openings can close quickly. Check the employer’s page before applying.
 
-Automatic drafting starts at **zero**. To enable it, add confirmed work examples, allow automatic writing and review, and choose a limit under **Specialists → Writer**. The limit counts automatic attempts in the previous 24 hours, including failures. Each draft can use one writing request and one separate review. Explicit requests are outside that limit. Kite never retries a model call with another provider.
+Automatic drafting starts at **zero**. To enable it, add confirmed work examples, allow automatic writing and review, and choose a limit under **Specialists → Writer**. The limit counts automatic attempts in the previous 24 hours, including failures. Each draft can use one writing request and one separate review. Explicit requests are outside that limit.
+
+If more jobs qualify than you have slots, Kite revisits them in rank order on later scans. A deferred opening must still appear in the results as a new, strong match. Kite checks the listing again where supported and skips withdrawn jobs without spending a slot. An opening gets one alert and at most one automatic writing attempt, even after a restart.
 
 ## Data and development
 

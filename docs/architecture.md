@@ -41,6 +41,8 @@ The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commit
 | `email_consent` | Account and digest recipient binding |
 | `deliveries` | Idempotency key, timestamp, action label, state and provider receipt |
 
+The app uses separate records for alerts and writing attempts. A scan announces an opening once. It can later prepare a draft for a previously announced opening if that job still appears in the scan, remains a strong match in the new stage, and has neither a draft nor an automatic attempt. The app checks budget availability before refreshing a deferred listing and reserves the slot atomically just before writing.
+
 The sample database is `sample.sqlite`. Personal data lives in `kite.sqlite`. The optional encrypted Composio connection lives in `mail.enc`. Executables, subscription credentials, raw résumé files and provider logs stay out of SQLite. Text selected and confirmed as evidence becomes part of the profile.
 
 ## Review another piece of work

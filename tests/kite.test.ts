@@ -138,6 +138,39 @@ test("the daily automatic budget is durable and an edit immediately invalidates 
   assert.equal(f.state.deliveries.length, 0);
 });
 
+test("a later scan rechecks deferred matches, skips a closed listing and uses the next daily slot once", async t => {
+  const rows = ["Orbit", "Birch", "Cedar"].map(company => ({ ...role, company, externalId: company }));
+  const checks: string[] = [];
+  let closed = false;
+  const source: JobSource = {
+    id: "board", name: "Board", website: role.url,
+    async fetch() { return rows; },
+    async verify(id) {
+      checks.push(id);
+      if (closed && id === "Birch") return null;
+      return rows.find(row => row.externalId === id)!;
+    },
+  };
+  const f = setup(t, { sources: () => [source] });
+  await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 1 } });
+  await f.app.tick();
+  assert.deepEqual(checks, ["Orbit", "Birch", "Cedar"]);
+  assert.deepEqual(f.state.jobs.filter(j => j.draft).map(j => j.company), ["Orbit"]);
+  f.restart();
+  f.advance(18);
+  await f.app.tick();
+  assert.equal(checks.length, 3, "No extra detail lookups while the writing budget is spent");
+  closed = true;
+  f.advance(6);
+  await f.app.tick();
+  assert.deepEqual(checks.slice(3), ["Birch", "Cedar"]);
+  assert.equal(f.state.jobs.find(j => j.company === "Birch")?.withdrawn, true);
+  assert.equal(f.state.jobs.find(j => j.company === "Cedar")?.review?.verdict, "pass");
+  assert.equal(f.state.jobs.filter(j => j.draft).length, 2);
+  assert.equal(f.state.inbox.length, 1);
+  assert.equal(f.alerts, 1);
+});
+
 test("manual approval is bound to reviewed text and duplicate Gmail drafts are refused", async t => {
   const f = setup(t);
   await f.act({ type: "scan" });

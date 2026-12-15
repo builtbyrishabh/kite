@@ -5,6 +5,9 @@ import { settingsSchema } from "../core/model.ts";
 type Records = { opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat };
 type Table = keyof Records;
 
+const availableDraft = `NOT EXISTS (SELECT 1 FROM automatic_drafts WHERE id = ?)
+  AND (SELECT COUNT(*) FROM automatic_drafts WHERE at > ?) < ?`;
+
 export class Store {
   #db: DatabaseSync;
 
@@ -79,11 +82,15 @@ export class Store {
     else this.#db.exec("DELETE FROM email_consent");
   }
 
-  // Reserve budget before any provider call, including attempts interrupted by a crash.
+  // Avoid fetching a fresh job description when no writing slot is available.
+  canReserveDraft(id: string, at: number, limit: number) {
+    return Boolean(this.#db.prepare(`SELECT 1 WHERE ${availableDraft}`).get(id, at - 86_400_000, limit));
+  }
+
+  // Check again and reserve in one statement before any provider call.
   reserveDraft(id: string, at: number, limit: number) {
-    return this.#db.prepare(`INSERT OR IGNORE INTO automatic_drafts(id,at)
-      SELECT ?,? WHERE (SELECT COUNT(*) FROM automatic_drafts WHERE at > ?) < ?`)
-      .run(id, at, at - 86_400_000, limit).changes === 1;
+    return this.#db.prepare(`INSERT INTO automatic_drafts(id,at) SELECT ?,? WHERE ${availableDraft}`)
+      .run(id, at, id, at - 86_400_000, limit).changes === 1;
   }
 
   // A transport timeout or crash is ambiguous. Keep the claim until manually reconciled.

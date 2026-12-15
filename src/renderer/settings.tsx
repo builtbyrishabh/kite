@@ -50,7 +50,7 @@ export function Specialists() {
           <option value="manual">Only when I ask</option><option value="off">Off</option>
         </select></label>
         {role === "writer" && <label>Automatic drafts per 24 hours<input type="number" name="dailyDrafts" min="0" max="5" required defaultValue={settings.dailyDrafts}/>
-          <small>Zero turns off automatic drafting. Each eligible new match costs at most one writing and one review request. Both roles must allow automatic work.</small>
+          <small>Zero turns this off. Strong matches can wait for the next available slot. Each attempt uses up to one writing and one review request. Both roles must allow automatic work.</small>
         </label>}
         <div className="two-fields">
           <label>Subscription<select name="provider" defaultValue={agent.provider}>{data.providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
