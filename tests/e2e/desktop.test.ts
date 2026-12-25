@@ -8,6 +8,7 @@ import { _electron as electron, type Dialog, type Locator, type Page } from "pla
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { initialSettings } from "../../src/core/model.ts";
+import { manualOpening } from "../../src/core/manual.ts";
 import { outgoingFingerprint, type Outgoing } from "../../src/core/outbox.ts";
 import { Store } from "../../src/storage/store.ts";
 import { agentBriefSchema } from "../../src/core/brief.ts";
@@ -1034,7 +1035,7 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     page.off("dialog", stay);
     page.once("dialog", dialog => void dialog.accept());
     await button(page, "Discard").click();
-    // Nothing is unsaved now, so there is nothing to ask.
+    // Nothing is unsaved now, so there is nothing to ask. The row that was opened in a list does not count.
     await button(page, "Sample workspace").click();
     await about.waitFor();
     const state = await page.evaluate(() => window.kite.snapshot());
@@ -1714,5 +1715,62 @@ test("without a contact page the client action opens the website and a held cont
     await button(page, "I sent it").press("Enter");
     await page.getByText("Contacted", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: /^Undo/ }).count(), 0);
+  });
+});
+
+test("long job and client lists search every result and return focus to the opened row", async t => {
+  await workspace(t, store => {
+    const now = Date.now();
+    store.atomic(() => {
+      for (const project of [true, false]) {
+        for (let i = 1; i <= 265; i++) {
+          store.put("opportunities", { ...manualOpening({ type: "addOpening", project, company: "Quarry " + i,
+            title: project ? "Design project" : "Designer", url: `https://quarry.example.test/${project}/${i}`,
+            description: "Design the booking form for the workshop." }, [], now - i), saved: !project });
+        }
+      }
+    });
+  })(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    for (const name of ["Jobs", "Clients"]) {
+      await button(page, name).press("Enter");
+      const search = page.getByLabel("Filter " + name.toLowerCase());
+      await search.fill("Quarry");
+      const rows = page.locator(".row-wrap .job-row");
+      const more = page.getByRole("button", { name: /^Show \d+ more/ });
+      await page.getByRole("status").filter({ hasText: "Showing 100 of 265" }).waitFor();
+      assert.equal(await rows.count(), 100);
+      const edge = rows.last();
+      await edge.focus();
+      const original = await edge.textContent();
+      const top = await edge.evaluate(el => el.getBoundingClientRect().top);
+      await page.evaluate(project => window.kite.act({ type: "addOpening", project, company: "Quarry New",
+        title: project ? "Design project" : "Designer", url: "https://quarry.example.test/new/" + project,
+        description: "Design a booking form for a series of workshops." }), name === "Clients");
+      await rows.first().filter({ hasText: "Quarry New" }).waitFor();
+      const focused = rows.and(page.locator(":focus"));
+      assert.equal(await focused.textContent(), original);
+      assert.ok(Math.abs(await focused.evaluate(el => el.getBoundingClientRect().top) - top) <= 1);
+      await more.press("Enter");
+      await rows.nth(101).and(page.locator(":focus")).waitFor();
+      await more.press("Enter");
+      await rows.nth(201).and(page.locator(":focus")).waitFor();
+      assert.equal(await rows.count(), 266);
+      const target = rows.nth(249);
+      const text = await target.textContent();
+      await target.press("Enter");
+      await button(page, "Back").press("Enter");
+      await target.and(page.locator(":focus")).waitFor();
+      assert.equal(await target.textContent(), text);
+      await search.fill("Quarry 1");
+      await page.getByRole("status").filter({ hasText: "Showing 100 of 111" }).waitFor();
+      await more.press("Enter");
+      await button(page, name === "Jobs" ? "Saved" : "Projects").press("Enter");
+      await page.getByRole("status").filter({ hasText: "Showing 100 of 111" }).waitFor();
+      assert.equal(await rows.count(), 100);
+      await search.fill("Quarry 199");
+      await rows.nth(1).waitFor({ state: "detached" });
+      assert.match(await rows.first().innerText(), /Quarry 199/);
+    }
   });
 });

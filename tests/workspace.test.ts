@@ -25,3 +25,8 @@ test("removed rows and fields never come back from the earlier snapshot", () => 
   assert.deepEqual(reuse({ value: [1, 2] }, { value: [2] }), { value: [2] });
   assert.deepEqual(reuse<{ row: object | null }>({ row: { id: 1 } }, { row: null }), { row: null });
 });
+
+test("replacing an optional field with an undefined field of another name removes the old value", () => {
+  type State = { warning?: string; problem?: string };
+  assert.deepEqual(reuse<State>({ warning: "Old warning" }, { problem: undefined }), { problem: undefined });
+});

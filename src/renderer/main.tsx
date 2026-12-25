@@ -203,6 +203,7 @@ function App() {
     // The save can finish before the snapshot containing the new opening arrives.
     if (place.job && !job) return;
     shown.current = place;
+    if (previous.from === place && document.activeElement?.matches(".row-wrap .job-row")) return;
     main.current.scrollTo({ top: 0 });
     // A tab keeps the focus. A new page, or a control that is gone, hands it to the heading.
     const moved = previous.page !== place.page || previous.client !== place.client || previous.job !== place.job;

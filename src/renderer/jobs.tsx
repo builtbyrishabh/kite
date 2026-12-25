@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
+import { projectOpening } from "../core/approach.ts";
 import type { Opportunity } from "../core/model.ts";
 import { Empty, Heading, Section, current, useActions, useKite, stageLabel } from "./ui.tsx";
 import { useData } from "./workspace.ts";
 import { counted } from "./words.ts";
 import { reviewed } from "./queue.ts";
-import { type ListProps, Filters, hasWork, listed, OpeningForm, OpeningRow, planFor, searchText, TrackApplication, useFilter } from "./openings.tsx";
+import { type ListProps, Filters, hasWork, listed, OpeningForm, OpeningRow, Results, searchText, TrackApplication, useFilter } from "./openings.tsx";
 
 function draftTab(job: Opportunity) {
   if (job.draft || job.materials || job.hold) return "Application";
@@ -89,7 +90,7 @@ function groups(job: Opportunity) {
   if (job.saved) keys.push("saved");
   if (hasWork(job)) keys.push("drafts");
   if (job.stage !== "new" || hasWork(job)) keys.push("pipeline");
-  if (!planFor(job).project || job.source.id === "application-record") {
+  if (!projectOpening(job) || job.source.id === "application-record") {
     if (listed(job)) keys.push("all");
     if (current(job)) keys.push(job.matches[0]!.bucket);
   }
@@ -116,10 +117,9 @@ export function Jobs({ view: filter = "all", list }: ListProps) {
     }
     if (filter === "pipeline") results.sort((a, b) => b.stageAt - a.stageAt);
     if (filter === "drafts") results.sort((a, b) => Number(!!b.hold) - Number(!!a.hold));
-    const drafts = filter === "drafts";
-    return { counts, rows: results.map(job => <OpeningRow job={job} key={job.id}
-      label={drafts && job.stage === "new" ? draftLabel(job) : undefined} tab={drafts ? draftTab(job) : undefined}/>) };
+    return { counts, rows: results };
   }, [index, filter, stage, needle]);
+  const drafts = filter === "drafts";
   return <>
     <Heading title="Jobs">{input}<AddOpening/></Heading>
     <SearchSummary/>
@@ -133,7 +133,9 @@ export function Jobs({ view: filter = "all", list }: ListProps) {
         </select>
         <button className="button" onClick={() => setTracking(true)}>Track an application</button>
       </div>}>
-      {rows.length ? <div className="list">{rows}</div>
+      {rows.length ? <Results key={JSON.stringify([filter, stage, needle])} list={list} rows={rows}
+        render={job => <OpeningRow job={job} key={job.id} label={drafts && job.stage === "new" ? draftLabel(job) : undefined}
+          tab={drafts ? draftTab(job) : undefined}/>}/>
         : needle || filter === "pipeline" && stage ? <Empty title="No matching records" copy="Try a different filter or clear your search.">
           <button className="button" onClick={() => { setStage(""); clear(); }}>Clear filters</button>
         </Empty> : filter === "pipeline" ? <Empty title="No applications or pitches yet" copy="Track an application above or prepare a draft from an opening."/>
