@@ -43,7 +43,7 @@ jobs:
           pnpm exec install-electron
           pnpm e2e
       - name: Package, exercise, seal and launch the signed app
-        if: runner.os == 'macOS' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         run: |
           node tools/package.ts --inspectable
           app="release/Kite-darwin-arm64/Kite.app"
@@ -68,7 +68,7 @@ jobs:
           unzip -tq release/Kite-macOS-arm64.zip
           shasum -a 256 release/Kite-macOS-arm64.zip >> "$GITHUB_STEP_SUMMARY"
       - name: Deliver the Apple silicon build
-        if: runner.os == 'macOS' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: runner.os == 'macOS' && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: release/Kite-macOS-arm64.zip
