@@ -17,6 +17,7 @@ import { automatic, socialPost, ask, checkDraft, hasCurrentPass, investigate, wr
 import { composeDigest, newMatches } from "./notifications.ts";
 import { fingerprint } from "./review.ts";
 import { SourceSession, type SourceConnections } from "./source-session.ts";
+import { readBrief } from "./setup.ts";
 import { sourcePlan } from "./search-plan.ts";
 import { webQuery } from "./sourcing.ts";
 
@@ -240,7 +241,7 @@ export class Kite {
     } catch (error) {
       const message = error instanceof DeliveryUnknown ? error.message
         : controller.signal.aborted ? "Task stopped." : error instanceof Error ? error.message : "Task failed.";
-      this.#activity(controller.signal.aborted ? "Stopped" : "Needs attention", message, true);
+      if (cmd.type !== "readBrief") this.#activity(controller.signal.aborted ? "Stopped" : "Needs attention", message, true);
       return { error: message };
     } finally {
       if (local) this.#deps.changed();
@@ -294,9 +295,10 @@ export class Kite {
     }
     switch (cmd.type) {
       case "findClients": case "approve": case "undo": case "editOutgoing": case "reviewOutgoing":
-      case "stopOutgoing": case "prospect": case "openProspect": case "readBrief":
+      case "stopOutgoing": case "prospect": case "openProspect":
         throw new Error("Not available yet.");
     }
+    if (cmd.type === "readBrief") return { proposal: await readBrief(cmd.text, this.#db.settings(), agents, signal) };
     if (cmd.type === "configure") return this.#configure(cmd.settings);
     if (cmd.type === "providers") {
       this.#progress("Checking subscriptions");
