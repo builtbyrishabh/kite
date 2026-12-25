@@ -42,7 +42,7 @@ Every scan checks for a strong match first seen after activation. The listing mu
 
 Writer drafts against one confirmed example. Reviewer must pass the exact draft. Kite signs the note with the profile name and renders the same text as a cover letter in a hidden view. Both the résumé and cover letter go with each live draft or application. Kite attempts each address once and records Applied when Gmail accepts a send. Changing accounts clears permission.
 
-While the permission is active, scans check pending threads for up to 30 days. Automatic receipts leave an application open. A screening request can surface later. Likely declines and failed deliveries have their own stages. Kite also searches for separate Google failure notices naming the recipient after the attempt. These checks use message metadata and snippets. Verify the result in Gmail, especially for archived replies, other languages, new threads or missing thread IDs. Kite never follows up on an email or submits a web form automatically.
+While the permission is active, scans check pending threads for up to 30 days. Automatic receipts leave an application open. A screening request can surface later. Likely declines and failed deliveries have their own stages. Kite also searches for separate Google failure notices naming the recipient after the attempt. These checks use message metadata and text. Verify the result in Gmail, especially for archived replies, other languages, new threads or missing thread IDs. Kite never follows up on an email or submits a web form automatically.
 
 ## Employer forms
 

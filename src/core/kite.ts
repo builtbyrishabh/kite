@@ -868,7 +868,7 @@ export class Kite {
           this.#db.suppress(address, status, now());
           if (status === "optout") this.#db.suppress(domain, status, now());
         }
-        const result = status === "optout" ? "declined" : status;
+        const result = status === "optout" ? "reply" : status;
         if (result === "none") continue;
         if (result === "acknowledged") {
           if (!thread.acknowledged) {
