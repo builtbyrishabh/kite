@@ -105,7 +105,8 @@ test("invalid settings, header injection, unauthorized recipients and cancellati
 
 test("unconfirmed actions never claim success, leak provider errors, or retry", async t => {
   const failures = [
-    () => Response.json({ successful: true, data: { id: "abc" } }, { status: 429 }),
+    () => Response.json({ successful: true, data: { id: "abc" } }, { status: 503 }),
+    () => Response.json({ successful: false, error: "429", data: {} }),
     () => Response.json({ successful: false, data: { id: "abc" }, error: options.apiKey }),
     () => Response.json({ successful: true, data: { id: "abc" }, error: application.to }),
     () => Response.json({ successful: true, data: { message: { id: "abc" } } }),
@@ -597,5 +598,16 @@ test("cancelling the pass cannot abort an in-flight Gmail send or reply", async 
     assert.equal(receipt.id, "message");
     assert.equal(aborted, false);
     mock.mock.restore();
+  }
+});
+
+test("Composio HTTP authorization and rate limits are explicit pre-dispatch refusals", async t => {
+  let status = 401;
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status, headers: { "Retry-After": "1200" } }));
+  const adapter = createComposio(options);
+  for (status of [401, 403, 429]) {
+    const refused = (e: unknown) => e instanceof MailNotSent && e.retryAfter === (status === 429 ? 1200000 : 3600000);
+    await assert.rejects(adapter.sendOutreach(application, signal), refused);
+    await assert.rejects(adapter.reply("abc", application, signal), refused);
   }
 });
