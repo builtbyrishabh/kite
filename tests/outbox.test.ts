@@ -150,6 +150,9 @@ test("an approval covers one sender, and nothing leaves while Gmail doesn't name
 
   // Back in the first mailbox, its conversation can go on, although nothing is due.
   f.gmail.account = "one@example.test";
+  f.minutes(14);
+  await f.app.tick();
+  assert.equal(f.item(running).problem, elsewhere);
   f.minutes(1);
   await f.app.tick();
   assert.equal(f.app.snapshot().mail.account, "one@example.test");
@@ -249,7 +252,7 @@ test("a click covers the address on the screen", async t => {
   assert.equal(f.item(id).sender, "two@example.test");
 });
 
-test("a blocked answer notices on the next check that its account is back", async t => {
+test("a blocked answer asks every 15 minutes whether its account is back", async t => {
   const f = live(t);
   await f.app.checkProviders();
   const id = f.add("hi@example.test", "Example", "reply");
@@ -260,12 +263,18 @@ test("a blocked answer notices on the next check that its account is back", asyn
   await f.app.tick();
   assert.deepEqual([f.item(id).state, f.item(id).problem, f.item(id).canApprove], ["waiting", elsewhere, false]);
   f.gmail.account = "one@example.test";
+  f.gmail.asked = 0;
+  for (let i = 0; i < 14; i++) { f.minutes(1); await f.app.tick(); }
+  assert.deepEqual([f.gmail.asked, f.item(id).problem], [0, elsewhere]);
   f.minutes(1);
   await f.app.tick();
-  assert.deepEqual([f.app.snapshot().mail.account, f.item(id).problem, f.item(id).canApprove], ["one@example.test", withdrawn, true]);
-  f.gmail.asked = 0;
+  assert.deepEqual([f.gmail.asked, f.app.snapshot().mail.account, f.item(id).problem, f.item(id).canApprove], [1, "one@example.test", withdrawn, true]);
   for (let i = 0; i < 30; i++) { f.minutes(1); await f.app.tick(); }
-  assert.equal(f.gmail.asked, 0, "Kite only asks while something depends on it.");
+  assert.equal(f.gmail.asked, 1, "Kite only asks while something depends on it.");
+  assert.deepEqual(await f.approve(id), {});
+  f.minutes(11);
+  await f.app.tick();
+  assert.deepEqual([f.item(id).state, f.item(id).sent.length], ["done", 1]);
 });
 
 test("what the user took back stays unticked after a restart, also once it is edited and checked", async t => {

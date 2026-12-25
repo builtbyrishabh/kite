@@ -356,9 +356,9 @@ export class Outbox {
     const { signal } = this.#controller = new AbortController();
     const stopped = () => signal.aborted || this.#db.outreach().paused;
     try {
-      // The account of a blocked conversation can come back at any time.
-      if (this.account ? this.#db.list("outbox").some(item => item.state !== "stopped" && item.state !== "done" && elsewhere(item, this.account))
-        : now() >= this.#askAt) await this.findAccount();
+      // Gmail may answer again, or name the account of a blocked conversation.
+      if (now() >= this.#askAt && (!this.account || this.#db.list("outbox").some(item =>
+        item.state !== "stopped" && item.state !== "done" && elsewhere(item, this.account)))) await this.findAccount();
       const items = this.#db.list("outbox").reverse();
       const ready = inOrder(items.filter(item => due(item, now())));
       const checked = new Set<string>();
