@@ -245,6 +245,7 @@ test("Kite reads the group again after the click and drops a request that is gon
     ["long and harmless", later("Some background. ".repeat(250))],
     ["forwarded refusal", later("Job filled", { row: { IsForwarded: true } }), over],
     ["taken back", later("Filled", { row: { Revoked: true, Text: "" } })],
+    ["the user’s own message", later("Filled", { row: { FromMe: true } })],
     ["reaction", later("", { row: { ReactionToID: "ask", ReactionEmoji: "x" } })],
     ["request with a picture", [message("ask", { row: { MediaType: "image" } })]],
     ["a very busy group", [message("ask"), ...Array.from({ length: 3000 }, (_, i) => message("n" + i, { at: start + 1, text: "gm" }))]],
@@ -389,6 +390,12 @@ test("quitting keeps the receipt of a reply that is leaving and starts nothing n
   await quitting;
   f.restart();
   assert.deepEqual([f.sent.length, f.db.deliveries().length, f.waiting.map(c => c.status)], [1, 1, ["open"]]);
+  // The user hears of a receipt that gets lost while Kite closes.
+  f.reading = () => {};
+  f.reply = async () => { quitting = f.close(); throw new Error("private detail"); };
+  assert.match((await f.send("other")).error ?? "", /didn’t confirm this reply/);
+  await quitting;
+  assert.match(f.state.activity[0]?.detail ?? "", /didn’t confirm this reply/);
 });
 
 test("an unknown outcome is shown and never sent again", async t => {
@@ -580,7 +587,8 @@ test("group adapter reads people’s own messages of one group and hands the exa
   const adapter = whatsapp(async args => {
     calls.push(args);
     if (args.includes("list")) return { success: true, data: { messages: [m, { ...m, MsgID: "edit", Edited: true, quoted_msg_id: "first" },
-      { ...m, ChatJID: "other" }, { ...m, FromMe: true }, { ...m, Revoked: true }, { ...m, DeletedForMe: true }, { ...m, IsForwarded: true }] } };
+      { ...m, ChatJID: "other" }, { ...m, FromMe: true }, { ...m, Revoked: true }, { ...m, DeletedForMe: true }, { ...m, IsForwarded: true },
+      { ...m, Text: "x".repeat(3001) }] } };
     return { success: true, data: { sent: true, to: args.includes("bad") ? "other" : group, id: "confirmed" } };
   });
   const row = { id: "abc", author: "user@lid", at: Date.parse(at), text: "Need a paid engineer", quoted: undefined, chat: "Example Builders" };

@@ -1,4 +1,5 @@
 import { WebContentsView } from "electron";
+import { withDeadline } from "../core/deadline.ts";
 import { safeLink } from "../core/match.ts";
 import type { CvDocument, Letter } from "../core/ports.ts";
 
@@ -87,19 +88,15 @@ async function printDocument(kind: "CV" | "Cover letter", name: string, style: s
   const view = new WebContentsView({
     webPreferences: { sandbox: true, javascript: false, nodeIntegration: false, contextIsolation: true, backgroundThrottling: false },
   });
-  const close = () => { if (!view.webContents.isDestroyed()) view.webContents.close(); };
   const stop = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-  stop.addEventListener("abort", close, { once: true });
   try {
-    await view.webContents.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
-    stop.throwIfAborted();
-    const pdf = await view.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, generateTaggedPDF: true });
-    stop.throwIfAborted();
-    return pdf;
+    return await withDeadline(stop, async () => {
+      await view.webContents.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
+      return view.webContents.printToPDF({ preferCSSPageSize: true, printBackground: true, generateTaggedPDF: true });
+    });
   } catch {
     throw new Error(`Could not render the ${kind} PDF. No application was sent.`);
   } finally {
-    stop.removeEventListener("abort", close);
-    close();
+    if (!view.webContents.isDestroyed()) view.webContents.close();
   }
 }

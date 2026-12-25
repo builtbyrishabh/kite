@@ -121,7 +121,6 @@ export class Outbox {
   #options: Options;
   #db: Store;
   #controller?: AbortController;
-  #idle?: PromiseWithResolvers<void>;
   #limitNotice?: number;
   #resumeAt = 0;
 
@@ -137,7 +136,6 @@ export class Outbox {
   }
 
   get busy() { return !!this.#controller; }
-  get idle() { return this.#idle?.promise; }
   cancel() { this.#controller?.abort(); }
 
   #get(id: string) {
@@ -312,7 +310,6 @@ export class Outbox {
     const { mail, binding } = this.#options.mailbox();
     if (!mail || !binding) return;
     const { now, changed, event } = this.#options;
-    this.#idle = Promise.withResolvers<void>();
     const { signal } = this.#controller = new AbortController();
     const stopped = () => signal.aborted || this.#db.outreach().paused;
     try {
@@ -353,8 +350,6 @@ export class Outbox {
       if (checked.size) changed();
     } finally {
       this.#controller = undefined;
-      this.#idle.resolve();
-      this.#idle = undefined;
     }
   }
 

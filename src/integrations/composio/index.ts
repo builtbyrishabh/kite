@@ -1,4 +1,4 @@
-import { withDeadline } from "../deadline.ts";
+import { withDeadline } from "../../core/deadline.ts";
 import { messageLimit, optedOut, replyText } from "./replies.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";

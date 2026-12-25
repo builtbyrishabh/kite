@@ -7,6 +7,7 @@ import { MailNotSent, type ThreadStatus } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
 import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, outdateDrafts, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
+import { withDeadline } from "./deadline.ts";
 import { clearReviews, discover, startScan, verifyOpening } from "./discovery.ts";
 import { canPrepare, followUpDue, stale } from "./freshness.ts";
 import { checkIntroduction, currentIntroduction, writeIntroduction } from "./introduction.ts";
@@ -109,7 +110,9 @@ export class Kite {
   #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
   #session: SourceSession;
   // WhatsApp replies on their way. They run beside other tasks.
-  #sending = new Map<string, { card: Conversation; stop: AbortController; sent: Promise<boolean> }>();
+  #sending = new Map<string, Conversation>();
+  // Everything that can still use the store
+  #tasks = new Map<AbortController, Promise<void>>();
 
   constructor({ connections, ...deps }: Dependencies) {
     this.#deps = deps;
@@ -177,10 +180,13 @@ export class Kite {
     try { this.#deps.notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See your Inbox.", true); }
   }
 
-  async #openPage(url: string | undefined) {
+  // The desktop may never answer.
+  #open(url: string, signal: AbortSignal) { return withDeadline(signal, () => this.#deps.open(url)); }
+
+  async #openPage(url: string | undefined, signal: AbortSignal) {
     if (this.#deps.demo) throw new Error("Sample links stay offline.");
     if (!url || !safeLink(url)) throw new Error("This link is unavailable.");
-    try { await this.#deps.open(url); }
+    try { await this.#open(url, signal); }
     catch { throw new Error("Could not open the page in your browser."); }
   }
 
@@ -249,7 +255,7 @@ export class Kite {
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
-        conversations: waiting(this.#db).map(c => this.#sending.get(c.id)?.card ?? c) },
+        conversations: waiting(this.#db).map(c => this.#sending.get(c.id) ?? c) },
       mail: {
         mode: mail?.mode ?? "unavailable", account: this.#account, recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
@@ -323,13 +329,29 @@ export class Kite {
     this.cancel();
     this.#lookup?.stop.abort();
     for (const check of this.#checks.keys()) check.abort();
-    // A reply that is not claimed yet stops here. One that is leaving keeps its receipt.
-    for (const { stop } of this.#sending.values()) stop.abort();
-    await Promise.allSettled([this.#outbox.idle, this.#lookup?.done, ...this.#checks.values(),
-      ...[...this.#sending.values()].map(reply => reply.sent)]);
+    // Everything stops here, except a message that is already leaving. It keeps its receipt.
+    // The user can still undo, stop or open something meanwhile, so look again.
+    while (this.#tasks.size) {
+      for (const stop of this.#tasks.keys()) stop.abort();
+      await Promise.all(this.#tasks.values());
+    }
+    await Promise.allSettled([this.#lookup?.done, ...this.#checks.values()]);
   }
 
-  async tick() {
+  async #task<T>(work: (stop: AbortController) => Promise<T>) {
+    const stop = new AbortController();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    this.#tasks.set(stop, promise);
+    try { return await work(stop); }
+    finally {
+      this.#tasks.delete(stop);
+      resolve();
+    }
+  }
+
+  tick() { return this.#task(stop => this.#tick(stop)); }
+
+  async #tick(stop: AbortController) {
     if (this.#closing || this.#outbox.busy) return;
     void this.#findAccount();
     await this.#outbox.sendDue();
@@ -340,7 +362,7 @@ export class Kite {
     if (this.#controller) return;
     const settings = this.#db.settings();
     const work = settings && !this.#db.outreach().paused && this.#clientWork(settings);
-    if (work && awaitingAnswer(work).length) await this.#run(signal => draftAnswers(work, signal));
+    if (work && awaitingAnswer(work).length) await this.#run(stop, signal => draftAnswers(work, signal));
     if (settings && this.#db.outreach().group) await this.act({ type: "pollGroup" });
     const due = timeOfNextScan(settings, this.#db.list("scans", 1)[0]?.at, this.#deps.now());
     // After a stopped or failed scan, the next tick goes on.
@@ -361,13 +383,12 @@ export class Kite {
       return { error: "Kite is paused. Resume to start this task." };
     }
     if (!local && this.#controller) return { error: "Finish or stop the current task first." };
-    return this.#run(signal => this.#dispatch(cmd, signal), { local, record: cmd.type !== "readBrief" });
+    return this.#task(stop => this.#run(stop, signal => this.#dispatch(cmd, signal), { local, record: cmd.type !== "readBrief" }));
   }
 
-  async #run(work: (signal: AbortSignal) => Promise<ActionResult | void>,
+  async #run(controller: AbortController, work: (signal: AbortSignal) => Promise<ActionResult | void>,
     { local = false, record = true } = {}): Promise<ActionResult> {
     if (this.#closing && !local) return { error: "Kite is closing." };
-    const controller = new AbortController();
     if (!local) this.#controller = controller;
     try {
       return await work(controller.signal) ?? {};
@@ -427,7 +448,7 @@ export class Kite {
   }
 
   async #dispatch(cmd: Command, signal: AbortSignal): Promise<ActionResult | void> {
-    const { agents, demo, open, now } = this.#deps;
+    const { agents, demo, now } = this.#deps;
     if (cmd.type === "pause") {
       this.#db.allow({ ...this.#db.outreach(), paused: cmd.paused || undefined });
       if (cmd.paused) this.cancel();
@@ -443,7 +464,7 @@ export class Kite {
         moveProspect(this.#db, cmd.id, cmd.stage, this.#blocked, now());
         for (const item of openMessages(this.#db, cmd.id)) this.#outbox.stop(item.id);
         return;
-      case "openProspect": return this.#openPage(prospectLink(this.#db, cmd.id, cmd.target));
+      case "openProspect": return this.#openPage(prospectLink(this.#db, cmd.id, cmd.target), signal);
     }
     if (cmd.type === "readBrief") {
       this.#progress("Recruiter is reading your brief", "recruiter");
@@ -475,7 +496,7 @@ export class Kite {
       if (cmd.browser) {
         if (demo) throw new Error("Sample searches stay offline.");
         const query = webQuery(cmd.term, cmd.intent, cmd.role);
-        try { return await open("https://www.google.com/search?" + new URLSearchParams({ q: query })); }
+        try { return await this.#open("https://www.google.com/search?" + new URLSearchParams({ q: query }), signal); }
         catch { throw new Error("Could not open the search in your browser."); }
       }
       this.#progress(cmd.id ? "Looking for team pages" : "Searching the web", "scout");
@@ -484,7 +505,7 @@ export class Kite {
     if (cmd.type === "openResult") {
       if (demo) throw new Error("Sample links stay offline.");
       const url = this.#session.link(cmd.session, cmd.index, now());
-      try { await open(url); }
+      try { await this.#open(url, signal); }
       catch { throw new Error("Could not open the source in your browser."); }
       return;
     }
@@ -531,12 +552,11 @@ export class Kite {
       const item = waiting(this.#db).find(c => c.id === cmd.id);
       if (!item) throw new Error("This request is no longer open.");
       if (this.#sending.has(cmd.id)) return { error: "Kite is already sending this reply." };
-      const stop = new AbortController();
-      const sent = sendReply(chat, cmd.id, cmd.fingerprint, this.#db, now, stop.signal);
-      this.#sending.set(cmd.id, { card: { ...item, status: "sending" }, stop, sent });
+      this.#sending.set(cmd.id, { ...item, status: "sending" });
       this.#deps.changed();
       try {
-        if (!await sent) throw new Error("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
+        const sent = await sendReply(chat, cmd.id, cmd.fingerprint, this.#db, now, signal);
+        if (!sent) throw new DeliveryUnknown("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
       } finally { this.#sending.delete(cmd.id); }
       this.#activity("WhatsApp reply sent", "You approved it. Kite tells you if someone answers it.");
       return;
@@ -740,7 +760,7 @@ export class Kite {
       case "open": {
         const url = cmd.target === "contact" ? job.contact?.url :
           cmd.target === "source" ? job.source.website : cmd.target === "apply" ? job.applyUrl ?? job.url : job.url;
-        return this.#openPage(url);
+        return this.#openPage(url, signal);
       }
       case "saved":
         this.#db.update("opportunities", job.id, current => ({ ...current, saved: cmd.saved }));

@@ -422,10 +422,13 @@ test("a WhatsApp CLI that ignores a request to end is gone at the time limit or 
   for (const { pid } of fake.calls()) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 });
 
-test("a failed WhatsApp CLI confirms nothing, whatever it printed", async t => {
+test("a failed WhatsApp CLI confirms nothing, and a long list arrives in full", async t => {
   const fake = emulate(t);
   fake.install("wacli", {}, { stdout: { success: true, data: { sent: true, to: "555555@g.us", id: "sent" } }, code: 1 });
   await assert.rejects(whatsapp().reply("555555@g.us", "ask", "Hello"));
+  // A busy group can fill more than the agents may print.
+  fake.install("wacli", {}, { stdout: { success: true, data: { messages: [], text: "x".repeat(2_000_000) } } });
+  assert.deepEqual(await whatsapp().read("555555@g.us", signal), []);
 });
 
 test("reject unsafe flags, oversized input and cancelled work before starting a process", async (t) => {

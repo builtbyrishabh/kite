@@ -1,4 +1,4 @@
-import { withDeadline } from "./deadline.ts";
+import { withDeadline } from "../core/deadline.ts";
 import type { Publisher } from "../core/ports.ts";
 
 export function linkedIn(member: string | undefined, token: string | undefined): Publisher | undefined {
