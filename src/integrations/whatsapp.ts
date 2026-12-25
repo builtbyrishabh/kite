@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
-import type { GroupChat } from "../core/ports.ts";
+import { SourceError, type GroupChat } from "../core/ports.ts";
 import { environment } from "./agents/process.ts";
 
 const execute = promisify(execFile);
@@ -14,10 +14,14 @@ async function cli(args: string[], signal?: AbortSignal): Promise<unknown> {
 
 const message = z.object({
   ChatJID: z.string(), MsgID: z.string().regex(/^[\w-]+$/), SenderJID: z.string().min(1),
-  Timestamp: z.iso.datetime({ offset: true }), FromMe: z.literal(false), Text: z.string().trim().min(1).max(3000),
+  Timestamp: z.iso.datetime({ offset: true }), FromMe: z.literal(false), Text: z.string().trim().min(1),
   quoted_msg_id: z.string().optional(), ChatName: z.string().optional(), Revoked: z.literal(false), DeletedForMe: z.literal(false),
-  IsForwarded: z.literal(false), ReactionToID: z.literal(""),
+  IsForwarded: z.boolean(), ReactionToID: z.literal(""), MediaType: z.string().optional(),
 });
+// None of these can end a request: a message its author took back, a reaction, or one from the user.
+const silent = [z.object({ Revoked: z.literal(true) }), z.object({ ReactionToID: z.string().min(1) }), z.object({ FromMe: z.literal(true) })];
+const unread = "They wrote something new that Kite can’t read completely, so nothing was sent. Check the group.";
+const pageSize = 1000;
 
 export function whatsapp(run = cli): GroupChat {
   async function data(args: string[], signal?: AbortSignal) {
@@ -31,13 +35,18 @@ export function whatsapp(run = cli): GroupChat {
         return z.object({ authenticated: z.literal(true), linked_jid: z.string().min(1) }).parse(status).linked_jid;
       } catch { throw new Error("Check that wacli is installed and linked to your account."); }
     },
-    async read(group, signal, from) {
-      const range = from ? ["--limit", "1000", "--sender", from.author, "--after", new Date(from.since).toISOString()] : ["--limit", "100"];
+    async read(group, signal, since) {
+      const range = since ? ["--limit", String(pageSize), "--sender", since.author, "--after", new Date(since.at - 1000).toISOString()] : ["--limit", "100"];
       const page = await data(["--read-only", "messages", "list", "--chat", group, ...range], signal);
-      return (z.object({ messages: z.array(z.unknown()).nullable() }).parse(page).messages ?? []).flatMap(row => {
+      const rows = z.object({ messages: z.array(z.unknown()).nullable() }).parse(page).messages ?? [];
+      if (since && rows.length >= pageSize) throw new SourceError(unread);
+      return rows.flatMap(row => {
         const m = message.safeParse(row).data;
-        if (!m || m.ChatJID !== group) return [];
-        return [{ id: m.MsgID, author: m.SenderJID, at: Date.parse(m.Timestamp), text: m.Text, quoted: m.quoted_msg_id, chat: m.ChatName || undefined }];
+        // The user has read the text of the request. Later media can say something that nobody has read.
+        const usable = m?.ChatJID === group && (since ? !m.MediaType || m.MsgID === since.id : !m.IsForwarded && m.Text.length <= 3000);
+        if (usable) return [{ id: m.MsgID, author: m.SenderJID, at: Date.parse(m.Timestamp), text: m.Text, quoted: m.quoted_msg_id, chat: m.ChatName || undefined }];
+        if (since && !silent.some(kind => kind.safeParse(row).success)) throw new SourceError(unread);
+        return [];
       });
     },
     async reply(group, id, text) {

@@ -2,7 +2,7 @@ import type { Store } from "../storage/store.ts";
 import { contains } from "./match.ts";
 import type { Conversation, Outreach, Settings } from "./model.ts";
 import { clean } from "./opening-key.ts";
-import type { GroupChat } from "./ports.ts";
+import { SourceError, type GroupChat, type GroupMessage } from "./ports.ts";
 import { fingerprint } from "./review.ts";
 
 // A request waits this long for the user. An older message is never picked up.
@@ -40,8 +40,8 @@ function written(db: Store, sender: string) {
 }
 
 // The account can change while Kite reads, so it is checked on both sides. Another one turns the group off.
-async function read(chat: GroupChat, group: NonNullable<Outreach["group"]>, db: Store, now: () => number, signal: AbortSignal,
-  from?: { author: string; since: number }) {
+async function read(chat: GroupChat, group: NonNullable<Outreach["group"]>, db: Store, signal: AbortSignal,
+  since?: Pick<GroupMessage, "id" | "author" | "at">) {
   async function check() {
     if (fingerprint(await chat.account(signal)) === group.account) return;
     const consent = db.outreach();
@@ -49,9 +49,9 @@ async function read(chat: GroupChat, group: NonNullable<Outreach["group"]>, db: 
     throw new AccountChanged("Another WhatsApp account is linked now, so Kite turned the group off. Nothing was sent.");
   }
   await check();
-  const messages = await chat.read(group.id, signal, from);
+  const messages = await chat.read(group.id, signal, since);
   await check();
-  return messages.filter(m => m.at <= now());
+  return messages;
 }
 
 // Finds requests and answers for the user. It never writes to the group.
@@ -59,7 +59,7 @@ export async function watchGroup(chat: GroupChat, db: Store, { name, skills }: S
   signal: AbortSignal, report: (title: string, detail: string) => void) {
   const { group, accounts = [] } = db.outreach();
   if (!group) return;
-  const messages = await read(chat, group, db, now, signal);
+  const messages = (await read(chat, group, db, signal)).filter(m => m.at <= now());
   if (signal.aborted || db.outreach().group?.since !== group.since) return;
   if (group.warned) db.allow({ ...db.outreach(), group: { ...group, warned: undefined } });
   const known = conversations(db);
@@ -103,8 +103,9 @@ export async function sendReply(chat: GroupChat, id: string, shown: string, db: 
     return { group, request, conversation };
   }
   const first = open();
-  const messages = await read(chat, first.group, db, now, signal, { author: first.request.author, since: first.conversation.at - 1000 }).catch(error => {
-    throw error instanceof AccountChanged ? error : new Error("Kite couldn’t read the group, so nothing was sent. Check wacli and try again.");
+  // With this computer’s clock behind, even a message they just wrote is dated in the future. It counts all the same.
+  const messages = await read(chat, first.group, db, signal, { ...first.request, at: first.conversation.at }).catch(error => {
+    throw error instanceof AccountChanged || error instanceof SourceError ? error : new Error("Kite couldn’t read the group, so nothing was sent. Check wacli and try again.");
   });
   const { group, request, conversation } = open();
   const original = messages.find(m => m.id === request.id);

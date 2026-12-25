@@ -186,8 +186,9 @@ export interface GroupMessage {
 
 export interface GroupChat {
   account(signal: AbortSignal): Promise<string>;
-  // The latest messages, or everything one person wrote since a time
-  read(group: string, signal: AbortSignal, from?: { author: string; since: number }): Promise<GroupMessage[]>;
+  // The latest messages Kite can read, or everything the author of a request wrote since.
+  // Then nothing is left out silently: a message that Kite can’t read completely is a SourceError.
+  read(group: string, signal: AbortSignal, since?: Pick<GroupMessage, "id" | "author" | "at">): Promise<GroupMessage[]>;
   reply(group: string, id: string, text: string): Promise<string>;
 }
 

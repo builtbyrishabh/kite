@@ -65,8 +65,12 @@ test("a clear request for text or no files leaves the post to the applicant", ()
 const hour = 3_600_000;
 const group = "555555@g.us";
 const start = 1000 * hour;
-const message = (id: string, changes: Partial<GroupMessage> = {}): GroupMessage =>
+type Message = GroupMessage & { row?: object };
+const message = (id: string, changes: Partial<Message> = {}): Message =>
   ({ id, author: id, at: start, text: "Need a paid TypeScript developer", chat: "Example Builders", ...changes });
+// As wacli prints it
+const listed = (to: string, m: Message) => ({ ChatJID: to, ChatName: m.chat, MsgID: m.id, SenderJID: m.author, Timestamp: new Date(m.at).toISOString(),
+  FromMe: false, Text: m.text, quoted_msg_id: m.quoted, IsForwarded: false, ReactionToID: "", MediaType: "", Revoked: false, DeletedForMe: false, ...m.row });
 
 async function watch(t: TestContext, prepare: (file: string) => void = () => {}) {
   const dir = mkdtempSync(join(tmpdir(), "kite-group-"));
@@ -74,21 +78,27 @@ async function watch(t: TestContext, prepare: (file: string) => void = () => {})
   const stores: Store[] = [];
   t.after(() => { for (const store of stores) store.close(); rmSync(dir, { recursive: true, force: true }); });
   const f = {
-    now: start, account: "linked", page: [] as GroupMessage[], sent: [] as string[][], alerts: [] as string[], sources: [] as JobSource[],
+    now: start, account: "linked", page: [] as Message[], sent: [] as string[][], alerts: [] as string[], sources: [] as JobSource[],
     checking() {}, reading() {}, reply: async (id: string) => "reply-" + id,
     open() {
       const store = new Store(file);
       stores.unshift(store);
       return new Kite({
         store, now: () => f.now, demo: false, agents: [demoAgent()], sources: () => f.sources, mail: createComposio(),
-        notify(title) { f.alerts.push(title); }, changed() {}, async open() {}, chat: {
-          async account() { f.checking(); return f.account; },
-          async read(_group, _signal, from) {
-            f.reading();
-            return from ? f.page.filter(m => m.author === from.author && m.at > from.since).slice(-1000) : f.page.slice(-100);
-          },
-          reply(to, id, text) { f.sent.push([to, id, text]); return f.reply(id); },
-        },
+        notify(title) { f.alerts.push(title); }, changed() {}, async open() {}, chat: whatsapp(async args => {
+          const option = (name: string) => args[args.indexOf("--" + name) + 1]!;
+          if (args.includes("status")) {
+            f.checking();
+            return { success: true, data: { authenticated: true, linked_jid: f.account } };
+          }
+          if (args.includes("send")) {
+            f.sent.push([option("to"), option("reply-to"), option("message")]);
+            return { success: true, data: { sent: true, to: option("to"), id: await f.reply(option("reply-to")) } };
+          }
+          f.reading();
+          const page = args.includes("--sender") ? f.page.filter(m => m.author === option("sender") && m.at > Date.parse(option("after"))) : f.page;
+          return { success: true, data: { messages: page.slice(-option("limit")).map(m => listed(option("chat"), m)) } };
+        }),
       });
     },
     get db() { return stores[0]!; },
@@ -100,7 +110,7 @@ async function watch(t: TestContext, prepare: (file: string) => void = () => {})
     get busy(): boolean { return kite.busy; },
     close: (): Promise<void> => kite.close(),
     restart() { kite = f.open(); },
-    async poll(page: GroupMessage[]) { f.page = page; assert.deepEqual(await kite.act({ type: "pollGroup" }), {}); },
+    async poll(page: Message[]) { f.page = page; assert.deepEqual(await kite.act({ type: "pollGroup" }), {}); },
     shown: (id: string): string => f.waiting.find(c => c.id === hashed(id))?.request?.fingerprint ?? "0".repeat(64),
     send: (id: string, shown: string = f.shown(id)) => kite.act({ type: "sendReply", id: hashed(id), fingerprint: shown }),
     end: (id: string) => kite.act({ type: "endConversation", id: hashed(id) }),
@@ -206,10 +216,10 @@ test("a click sends only the card that was on screen", async t => {
 });
 
 test("Kite reads the group again after the click and drops a request that is gone or taken back", async t => {
-  const later = (text: string, changes: Partial<GroupMessage> = {}) => [message("ask"), message("later", { author: "ask", at: start + 1, text, ...changes })];
+  const later = (text: string, changes: Partial<Message> = {}) => [message("ask"), message("later", { author: "ask", at: start + 1, text, ...changes })];
   const again = message("again", { author: "ask", at: start + 2 });
   const gone = /changed or deleted/, over = /need no answer any more/;
-  const cases: [string, GroupMessage[], RegExp?][] = [
+  const cases: [string, Message[], RegExp?][] = [
     ["deleted", [], gone],
     ["edited", [message("ask", { text: "Need a paid TypeScript developer in the office" })], gone],
     ["another sender", [message("ask", { author: "somebody" })], gone],
@@ -229,7 +239,14 @@ test("Kite reads the group again after the click and drops a request that is gon
     ["more details", later("We found an issue in the old code, and don’t mind remote")],
     ["somebody else", later("Filled? Do not reply!", { author: "reader" })],
     ["written before", later("Filled", { at: start - 1000 })],
-    ["dated in the future", later("Filled", { at: start + hour })],
+    ["written while this clock is behind", later("Filled", { at: start + hour }), over],
+    ["long refusal", later("Do not reply. Job filled. " + "Thanks to everyone who wrote. ".repeat(150)), over],
+    ["long edit", [message("ask", { text: "Need a paid TypeScript developer " + "on site ".repeat(500) })], gone],
+    ["long and harmless", later("Some background. ".repeat(250))],
+    ["forwarded refusal", later("Job filled", { row: { IsForwarded: true } }), over],
+    ["taken back", later("Filled", { row: { Revoked: true, Text: "" } })],
+    ["reaction", later("", { row: { ReactionToID: "ask", ReactionEmoji: "x" } })],
+    ["request with a picture", [message("ask", { row: { MediaType: "image" } })]],
     ["a very busy group", [message("ask"), ...Array.from({ length: 3000 }, (_, i) => message("n" + i, { at: start + 1, text: "gm" }))]],
   ];
   for (const [name, page, reason] of cases) {
@@ -252,6 +269,26 @@ test("Kite reads the group again after the click and drops a request that is gon
   assert.match((await f.send("ask")).error ?? "", /couldn’t read the group, so nothing was sent/);
   assert.deepEqual([f.sent, f.waiting[0]?.status], [[], "open"]);
   f.reading = () => {};
+  assert.deepEqual(await f.send("ask"), {});
+});
+
+test("a later message that Kite can’t read completely stops the reply and leaves the decision to the user", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask")]);
+  const rows: Record<string, object | undefined> = {
+    "voice note": { Text: "", MediaType: "audio" }, "picture with a caption": { Text: "See this", MediaType: "image" }, "no text": { Text: undefined },
+    "wrong type": { Text: 5 }, "unreadable time": { Timestamp: "yesterday" }, "deleted on this account": { DeletedForMe: true },
+    "unknown state": { Revoked: undefined }, "unknown sender": { SenderJID: undefined }, "unknown chat": { ChatJID: undefined },
+  };
+  const pages = Object.entries(rows).map(([name, row]): [string, Message[]] =>
+    [name, [message("ask"), message("later", { author: "ask", at: start + 1, text: "Fine", row })]]);
+  pages.push(["cut off", [message("ask"), ...Array.from({ length: 999 }, (_, i) => message("n" + i, { author: "ask", at: start + 1, text: "gm" }))]]);
+  for (const [name, page] of pages) {
+    f.page = page;
+    assert.match((await f.send("ask")).error ?? "", /can’t read completely, so nothing was sent\. Check the group/, name);
+    assert.deepEqual([f.sent, f.db.deliveries(), f.waiting.map(c => c.status)], [[], [], ["open"]], name);
+  }
+  f.page = [message("ask")];
   assert.deepEqual(await f.send("ask"), {});
 });
 
@@ -548,7 +585,7 @@ test("group adapter reads people’s own messages of one group and hands the exa
   });
   const row = { id: "abc", author: "user@lid", at: Date.parse(at), text: "Need a paid engineer", quoted: undefined, chat: "Example Builders" };
   assert.deepEqual(await adapter.read(group, signal), [row, { ...row, id: "edit", quoted: "first" }]);
-  await adapter.read(group, signal, { author: "user@lid", since: Date.parse(at) });
+  await assert.rejects(adapter.read(group, signal, { id: "abc", author: "user@lid", at: Date.parse(at) + 1000 }), /can’t read completely/);
   const text = "Hi, I’m Kite.\n\"Quotes\" & --flags";
   assert.equal(await adapter.reply(group, "abc", text), "confirmed");
   const list = ["--read-only", "messages", "list", "--chat", group, "--limit"];
