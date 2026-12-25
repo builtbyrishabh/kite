@@ -292,6 +292,9 @@ test("a company that doesn't fit is closed after one call and stays closed", asy
   f.advance(day);
   await f.find();
   assert.deepEqual([f.prospect()?.stage, f.prospect()?.held, f.calls.length], ["closed", "Not a fit. They sell the same service.", 1]);
+  const { instructions } = f.calls[0]!.request;
+  assert.match(instructions, /if they ask, in any words or language, not to get sales messages/);
+  assert.match(instructions, /The country of a customer, investor, owner or parent company is not theirs/);
 });
 
 test("one company is one prospect, whatever its hosts and names look like", async t => {
@@ -1167,6 +1170,57 @@ test("a public post that refuses sales messages counts like a page", async t => 
   assert.equal(f.prospect()?.held, "This company asks not to receive sales messages.");
 });
 
+test("a later post that refuses sales messages stops everything Kite wants to sell, but no answer to a person", async t => {
+  const refusal = "This company asks not to receive sales messages.";
+  const refuse = async (f: ReturnType<typeof setup>) => {
+    f.leads.push(lead(undefined, undefined, "We are hiring. No vendor emails."));
+    await f.find();
+  };
+  const waiting = setup(t);
+  await waiting.find();
+  const approved = setup(t);
+  await approved.find();
+  await approved.app.act({ type: "approve", items: approved.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
+  const byHand = setup(t, { pages: byForm });
+  await byHand.find();
+  const failed = setup(t);
+  failed.specialists.pitch = () => { throw new Error("Offline."); };
+  await failed.find();
+  for (const f of [waiting, approved, byHand, failed]) {
+    await refuse(f);
+    assert.deepEqual([f.prospect()?.stage, f.prospect()?.held, f.prospect()?.draft, f.app.snapshot().clientRun?.held], ["held", refusal, undefined, 1]);
+    assert.ok(f.app.snapshot().outbox.every(({ state, stopped }) => state === "stopped" && stopped === refusal));
+    assert.equal(f.store.suppressed([quill, "first:" + quill]), false, "An application to this company may still go out.");
+    f.advance(hour);
+    await f.app.tick();
+    assert.equal(f.sent.length, 0);
+    f.leads.length = 0;
+    await f.app.act({ type: "prospect", id: quill, stage: "found" });
+    await f.find();
+    assert.equal(f.prospect()?.held, refusal, "The post counts after it has left the feed.");
+  }
+
+  const contacted = setup(t);
+  await contacted.find();
+  await contacted.send();
+  await refuse(contacted);
+  contacted.advance(5 * day);
+  await contacted.app.tick();
+  assert.deepEqual([contacted.prospect()?.stage, contacted.sent.length, contacted.app.snapshot().outbox[0]?.stopped], ["contacted", 1, refusal]);
+
+  const answered = setup(t);
+  await replied(answered, "How does it link a source?");
+  await refuse(answered);
+  await answered.send();
+  assert.deepEqual([answered.prospect()?.stage, answered.sent.length], ["replied", 2]);
+
+  const two = setup(t, { leads: [lead(), lead("Cedar Loom")] });
+  await two.find();
+  await refuse(two);
+  await two.send();
+  assert.deepEqual([two.sent.map(({ to }) => to), two.asked("pitch")], [["hello@cedarloom.example"], 2], "The email to another company stays as it is.");
+});
+
 test("a failed message keeps neither its text nor the reason to send it yourself", async t => {
   const f = setup(t, { pages: byForm });
   f.specialists.pitch = () => { throw new Error("Offline."); };
@@ -1379,6 +1433,26 @@ test("a reply that quotes the user's address and contact line reaches no special
   assert.doesNotMatch(later, /Kite House|42 Kite Lane|IN 000000|example\.test\/work/i);
   assert.match(later, /How does it link a source\?/);
   assert.match(later, /your office\?/);
+});
+
+test("a reply that quotes an earlier postal address reaches no specialist with it", async t => {
+  const f = setup(t, { settings: ({ clients }) => { clients.address = "Kite House\n42 Kite Lane\nExample City, IN 000000"; } });
+  await f.find();
+  const { id, version, messages } = f.app.snapshot().outbox[0]!;
+  const edited = messages.map(message => ({ ...message, body: "I work at 42 Kite Lane. " + message.body }));
+  await f.app.act({ type: "editOutgoing", id, version, messages: edited });
+  await f.app.act({ type: "reviewOutgoing", id, version: f.app.snapshot().outbox[0]!.version });
+  await f.send();
+  const settings = f.store.settings()!;
+  await f.app.act({ type: "configure", settings: { ...settings, clients: { ...settings.clients, address: "76 Oak Path" } } });
+  f.thread({ status: "reply", latest: { from: "dana@quillharbor.example", id: "1", at: start,
+    text: "How does it link a source?\n> Kite House\n> 42 Kite Lane\n> Example City, IN 000000\nMay I write to 76 Oak Path?" } });
+  await f.app.tick();
+  assert.equal(f.asked("answer"), 1);
+  const requests = JSON.stringify(f.calls);
+  assert.doesNotMatch(requests, /Kite House|42 Kite Lane|IN 000000|76 Oak Path/);
+  assert.match(requests, /How does it link a source\?/);
+  assert.match(requests, /Would a small demo help\?/, "The rest of the first email stays.");
 });
 
 test("after an edit the Reviewer sees every word of the user but not the postal address", async t => {

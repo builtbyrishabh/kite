@@ -44,6 +44,7 @@ test("a mailbox doesn't count if its own line or its heading gives it to somebod
     recipient(id, { text, emails: [...new Set(text.toLowerCase().match(/[\w.]+@[\w.-]+\w/g))], links: links.map(name => ({ text: name, url: `https://${id}/x` })) });
   for (const text of [
     box + " · Existing clients only", "Careers only: " + box, "Careers\n" + box, "Jobs\nWe look for people who care.\n" + box, "For press: " + box, "Members only: " + box,
+    "Billing inquiries: " + box, "Billing\n" + box, "Media: " + box, "Legal and privacy requests\n" + box, "Security issues? " + box,
     "Applicants write to Hello@" + id, "Existing customers | " + box, "Support\n" + box, "Current clients\nWrite to us at any time.\n" + box,
     "Contact\n" + box + "\nCareers\n" + box,
   ]) assert.equal(await write(text), undefined, text);
@@ -53,6 +54,10 @@ test("a mailbox doesn't count if its own line or its heading gives it to somebod
   ]) assert.equal(await write(text), box, text);
   assert.equal(await write(`Careers\n${box}`, ["Careers"]), box, "A link in the menu is not a heading.");
   assert.equal(await write(`Careers · Press · ${box}`, ["Careers", "Press"]), box);
+  for (const footer of [`Legal · Privacy · ${box}`, `Legal Privacy ${box}`, `Legal\nPrivacy\n${box}`, `Privacy · Questions? ${box}`, `© 2026 Quill Harbor. Privacy. ${box}`]) {
+    assert.equal(await write(footer, ["Legal", "Privacy"]), box, footer);
+  }
+  assert.equal(await write(`Legal · Privacy · Questions? ${box}`), box, "A row without links.");
   assert.equal(await recipient("quill-jobs.example", { emails: ["hello@quill-jobs.example"] }), "hello@quill-jobs.example", "The domain itself limits nothing.");
   assert.equal(await write(`${box} · Existing clients only\ninfo@${id}`), "info@" + id, "Another general address can still be open.");
 });
@@ -117,12 +122,14 @@ test("a notice to senders closes a company, a promise to customers does not", ()
     "This address is not for marketing.", "Please do not send us sales emails.", "Cold emails will be deleted.", "We don't respond to sales inquiries.",
     "No cold calls.", "Please never send marketing offers to this address.", "Do not solicit.", "Solicitations are not welcome.", "Pas de démarchage commercial", "Ingen uønsket reklame",
     "No vendor emails", "No vendor inquiries please.", "Keine Werbung bitte", "Bitte keine Werbeanrufe", "Keine unaufgeforderte Werbung!",
+    "We ask vendors to refrain from contacting us.", "Vendors, please don’t email us.", "Please don't pitch your services to us.", "Never pitch us.",
   ]) assert.ok(refusesSales(text), text);
   for (const text of [
     "We never send unsolicited email.", "We do not solicit information from children.", "Your data will not be used for marketing.", "Try it. No sales calls.",
     "No spam, unsubscribe anytime.", "You will never receive marketing emails.", "Don't hesitate to write to us with sales inquiries.", "Sales inquiries: hello@quill.example",
     "This does not constitute an offer to sell or a solicitation of an offer to buy securities.", "We do not share your address\nSales inquiries",
     "No vendor lock-in.", "Never miss an email from a vendor.", "Wir zeigen keine Anzeigen.",
+    "We will never sell your data to anyone.", "Our vendors do not contact you.", "Vendors who have questions can contact us.", "Don't pitch your idea before you know your customers.",
   ]) assert.equal(refusesSales(text), false, text);
 });
 
@@ -142,6 +149,7 @@ test("a country counts if a line says where the company itself is", async () => 
     ["Quill Harbor Ltd is registered in England and Wales No. 01234567.", "GB"], ["Quay House, Dublin 2, D02 X285", "IE"],
     ["SARL Quill Harbor, 12 rue des Exemples, 75002 Paris, France", "FR"], ["US company based in Austin", "US"], ["US headquarters in Tampa", "US"],
     ["Quill Harbor is a US-based company.", "US"], ["We're a Canadian-owned company based in Example City, Canada.", "CA"], ["Storgata 5, 0155 Oslo, Norway", "NO"],
+    ["We are a family-owned company based in Austin, Texas.", "US"], ["We are a venture-backed startup based in Austin, Texas.", "US"],
   ] as const) {
     assert.equal(await hold(text), undefined, text);
     assert.equal(await hold(text, code), undefined, text);
@@ -158,6 +166,8 @@ test("a country in any other line stays unknown", async () => {
     "Hosted by Hoster Example Inc., 5 Pier Road, Columbus, OH 43004", "Our prices are in US dollars.",
     "Our customer Vale Bikes, 5 Pier Road, Columbus, OH 43004", "Our investors are based in Seattle, WA, USA", "Our team of investors is based in Austin, Texas", "US company formation made easy", "Investors: based in Austin, Texas",
     "Our backers are based in Columbus, Ohio", "Our users are based in the United States", "Our partners are located in Austin, Texas",
+    "We are funded by a company based in Austin, Texas.", "We are owned and operated by Vale Bikes, based in Austin, Texas.", "Our parent company is based in Austin, Texas.",
+    "Our parent company, 5 Pier Road, Columbus, OH 43004", "Our owner is a US company based in Austin", "We have a new owner, based in Austin, Texas.", "We have one funder, based in Austin, Texas.", "We were acquired by a US company based in Austin",
     "Their team is based in Austin, Texas", "Vale Bikes is a US company based in Austin", "Every US company needs boats", "Built for a US company", "Our US office: Tampa",
   ]) assert.equal(await hold(text, text.includes("Canada") ? "CA" : "US"), unknownCountry, text);
   const both = "We are based in Austin, Texas.\nWe serve customers across the United States";

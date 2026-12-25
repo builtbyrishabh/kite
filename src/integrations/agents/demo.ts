@@ -55,17 +55,17 @@ const samplePitches: Record<string, { need: string; subject: string; problem: st
     problem: "A skipper asks about depth or power, and someone at the harbour has to leaf through guide after guide. A search tool could find the right page for them.",
     question: "Which question do skippers ask most often?",
     followUps: [
-      "I could build a first search over a few of your harbour guides. Your staff would type a question and open the page that each answer comes from.",
-      "I could also list the questions that found no answer, so you know which guide to add next.",
+      "One thing I’d like to know: do skippers ask by phone, by radio or at the desk? That decides where the answer should appear.",
+      "A smaller start would be a single guide, the one your staff open most often. You’d see which questions it answers before you decide about the rest.",
     ],
   },
   "Pine Relay": {
     need: "Dispatchers have to find out which step of a route failed before they can restart it.", subject: "Failed routes",
-    problem: "A route breaks, and a dispatcher has to work out which step went wrong before anything moves again. A dashboard could show that step and restart it for them.",
+    problem: "A route breaks, and a dispatcher has to work out which step went wrong before anything moves again. A dashboard could show that step and why it failed.",
     question: "Which step fails most often?",
     followUps: [
-      "I could build a first dashboard for one type of route. It would list each failed step with its reason and restart it from the same page.",
-      "I could also add a search over past failures, so your dispatchers see how the same step was fixed before.",
+      "After a failure, how does a dispatcher tell whether it’s safe to run the step again? The answer decides what a dashboard has to show first.",
+      "A smaller start would be a list of failed steps for one type of route, each with its reason. You’d see which failures keep coming back before you decide about a dashboard.",
     ],
   },
   "Juniper Weave": {

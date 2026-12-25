@@ -895,6 +895,7 @@ export class Kite {
     if (!leads || !site) throw new Error("Client finding is unavailable.");
     return findClients({
       ...this.#clientWork(settings), sources: leads(), site, notify: (title, body) => this.#notify(title, body),
+      withdraw: (id, reason) => this.#outbox.invalidate(({ kind, owner }) => kind === "pitch" && owner.id === id, reason),
     }, signal);
   }
 
