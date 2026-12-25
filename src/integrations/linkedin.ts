@@ -1,5 +1,6 @@
 import { withDeadline } from "../core/deadline.ts";
 import type { Publisher } from "../core/ports.ts";
+import { discard } from "./body.ts";
 
 export function linkedIn(member: string | undefined, token: string | undefined): Publisher | undefined {
   if (!member || !/^[\w-]{1,100}$/.test(member) || !token) return;
@@ -18,7 +19,7 @@ export function linkedIn(member: string | undefined, token: string | undefined):
           visibility: { "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC" },
         }),
       }));
-      void response.body?.cancel().catch(() => {});
+      discard(response.body);
       const id = response.headers.get("x-restli-id");
       if (response.status !== 201 || !id) throw new Error("LinkedIn publication unconfirmed.");
       return id;
