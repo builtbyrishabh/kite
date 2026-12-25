@@ -234,7 +234,7 @@ export type Chat = {
   suggestion?: { id: string; request: MaterialRequest };
   next?: { tab: "contact"; id: string } | { tab: "jobs" | "clients" | "reddit" | "sources" | "agent" };
 };
-export type Provider = ProviderStatus & { id: string; name: string };
+export type Provider = ProviderStatus & { id: string; name: string; checking: boolean };
 
 export type Outreach = {
   paused?: true;
