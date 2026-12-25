@@ -33,7 +33,7 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("reviewOutgoing"), id: z.uuid(), version: z.uuid() }),
   z.strictObject({ type: z.literal("stopOutgoing"), id: z.uuid() }),
   z.strictObject({ type: z.literal("pause"), paused: z.boolean() }),
-  z.strictObject({ type: z.literal("prospect"), id: host, stage: z.enum(["won", "closed", "found"]) }),
+  z.strictObject({ type: z.literal("prospect"), id: host, stage: z.enum(["won", "closed", "found", "contacted", "ready"]) }),
   z.strictObject({ type: z.literal("openProspect"), id: host, target: z.enum(["website", "signal", "contact"]) }),
   z.strictObject({ type: z.literal("readBrief"), provider: id, text: z.string().max(briefLimit).regex(/\S/) }),
   z.strictObject({ type: z.literal("contact"), id, person: z.strictObject({

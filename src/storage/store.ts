@@ -93,6 +93,10 @@ export class Store {
     this.#db.prepare("INSERT OR IGNORE INTO suppressions(key,reason,at) VALUES(?,?,?)").run(key, reason, at);
   }
 
+  release(key: string, reason: string) {
+    this.#db.prepare("DELETE FROM suppressions WHERE key=? AND reason=?").run(key, reason);
+  }
+
   suppressed(keys: readonly string[]) {
     const check = this.#db.prepare("SELECT 1 FROM suppressions WHERE key=?");
     return keys.some(key => check.get(key));

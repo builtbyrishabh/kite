@@ -39,7 +39,7 @@ const packet = z.object({
   openings: z.array(z.object({ company: z.string(), title: z.string() })).optional(),
   work: z.string().optional(),
   company: z.string().optional(), example: z.string().optional(), reply: z.string().optional(),
-  pages: z.array(z.object({ text: z.string() })).optional(), quote: z.string().optional(),
+  pages: z.array(z.object({ text: z.string() })).optional(),
 });
 
 const sampleReview = z.object({
@@ -49,31 +49,61 @@ const sampleReview = z.object({
 
 const sampleCountries = Object.entries({ "United States": "US", "United Kingdom": "GB", Canada: "CA", Ireland: "IE", "New Zealand": "NZ" });
 
+const samplePitches: Record<string, { need: string; subject: string; problem: string; question: string; followUps: string[] }> = {
+  "Trellis Bay": {
+    need: "Harbour staff look through a pile of guides to answer one question from a skipper.", subject: "Answers for skippers",
+    problem: "A skipper asks about depth or power, and someone at the harbour has to leaf through guide after guide. A search tool could find the right page for them.",
+    question: "Which question do skippers ask most often?",
+    followUps: [
+      "One thing I’d like to know: do skippers ask by phone, by radio or at the desk? That decides where the answer should appear.",
+      "A smaller start would be a single guide, the one your staff open most often. You’d see which questions it answers before you decide about the rest.",
+    ],
+  },
+  "Pine Relay": {
+    need: "Dispatchers have to find out which step of a route failed before they can restart it.", subject: "Failed routes",
+    problem: "A route breaks, and a dispatcher has to work out which step went wrong before anything moves again. A dashboard could show that step and why it failed.",
+    question: "Which step fails most often?",
+    followUps: [
+      "After a failure, how does a dispatcher tell whether it’s safe to run the step again? The answer decides what a dashboard has to show first.",
+      "A smaller start would be a list of failed steps for one type of route, each with its reason. You’d see which failures keep coming back before you decide about a dashboard.",
+    ],
+  },
+  "Juniper Weave": {
+    need: "Mill managers dig through old loom reports before they can plan an order.", subject: "Old loom reports",
+    problem: "Before a mill can plan a new order, a manager has to dig through old loom reports. A search tool could put the right one in front of them.",
+    question: "What do managers look for first in those reports?",
+    followUps: [
+      "I could build a first search over the reports of one mill. A manager would ask a question and open the report that each answer comes from.",
+      "I could also build a small dashboard that puts similar orders next to each other, so a manager can compare them before planning.",
+    ],
+  },
+  "Dune Ledger": {
+    need: "Support staff have to hunt for an old invoice whenever a builder asks about a payment.", subject: "Finding old invoices",
+    problem: "A builder asks about a payment, and your support team has to hunt for the old invoice first. A search tool could find it from the question alone.",
+    question: "How do builders usually describe the invoice they mean?", followUps: [],
+  },
+  "Copper Fern": {
+    need: "Technicians keep a separate list of failed jobs in step with the app.", subject: "The list of failed jobs",
+    problem: "Every failed job ends up on another list that a technician has to keep up to date. A dashboard could keep that list for them.",
+    question: "Who works with that list today?",
+    followUps: [
+      "I could build a first dashboard for one kind of repair. It would list each failed job with its reason and open it again from the same page.",
+      "I could also add a search over past repairs, so a technician sees how the same failure was fixed before.",
+    ],
+  },
+};
+
 // Every sample website names one job that people still do by hand.
 function readSampleSite(company: string, pages: { text: string }[]) {
   const lines = pages.flatMap(({ text }, page) => text.split("\n").map(line => ({ line, page })));
   const manual = lines.find(({ line }) => line.includes("by hand"));
+  const need = manual && samplePitches[company]?.need;
   const [seat] = lines.flatMap(({ line }) =>
     sampleCountries.filter(([name]) => line.replace(/\.$/, "").endsWith(name)).map(([, code]) => ({ line, code })));
   return {
-    fit: !!manual, reason: manual ? "They describe manual work that the offer replaces." : "Their website describes no matching work.",
-    need: manual ? company + " still does this work by hand and could hand part of it to software." : "",
-    quote: manual?.line ?? "", page: manual?.page ?? 0,
+    fit: !!need, reason: need ? "They describe manual work that the offer replaces." : "Their website describes no matching work.",
+    need: need ?? "", quote: manual?.line ?? "", page: manual?.page ?? 0,
     country: seat?.code ?? "", countryQuote: seat?.line ?? "",
-  };
-}
-
-function sampleEmail(company: string, quote: string, example: string) {
-  const retry = /retry/i.test(example);
-  return {
-    subject: retry ? "Failed steps at " + company : "Search at " + company,
-    bodies: [
-      `Hello,\n\nYour website says: “${quote}” I work on this kind of problem. ${example}\n\n`
-        + (retry ? "Which failed step costs your team the most time?" : "Which question does your team look up most often?"),
-      retry ? "One idea that works without new software: note for a week which steps fail and why. The most common reason is usually the best one to fix first."
-        : "One idea that works without new software: note the questions your team looks up for a week. The most common ones are the best place to start.",
-      "If this becomes useful later, a small demo with a few of your own examples would show whether it fits.",
-    ],
   };
 }
 
@@ -91,7 +121,7 @@ export function demoAgent(): AgentProvider {
     async run(request, signal, onEvent) {
       signal.throwIfAborted();
       onEvent?.("started");
-      const { text, role, kind, listing, evidence, openings, work, question, letter, questions, profile, experience, brief, company, example, reply, pages, quote: siteQuote } = packet.parse(request.input);
+      const { text, role, kind, listing, evidence, openings, work, question, letter, questions, profile, experience, brief, company, example, reply, pages } = packet.parse(request.input);
       const description = listing?.description ?? "";
       const firstLine = description.split(/(?<=[.?!])\s+/)[0]!;
       const quote = (firstLine.length >= 12 ? firstLine : description).slice(0, 250).trim();
@@ -106,10 +136,15 @@ export function demoAgent(): AgentProvider {
         : "I’d let researchers check an answer against its source without leaving the results page.";
       onEvent?.("completed");
       if (role === "client-research" && company && pages) return readSampleSite(company, pages);
-      if (role === "pitch" && company && siteQuote && example) return sampleEmail(company, siteQuote, example);
+      const sample = role === "pitch" && company && samplePitches[company];
+      if (sample) {
+        const { subject, problem, question, followUps } = sample;
+        return { subject, bodies: [`Hello,\n\n${problem} ${example}\n\n${question}`, ...followUps] };
+      }
       if (role === "answer" && reply && example) {
         return {
-          body: `Thank you for the reply. The closest project I can describe is this one. ${example}\n\nWhat should a first demo show your team?`,
+          body: `The closest project is this one. ${example}`
+            + (/availab/i.test(reply) ? "\n\nI still have to check my availability and will confirm it separately." : ""),
           decide: /availab/i.test(reply) ? ["When could you start, and how much time do you have each week?"] : [],
         };
       }
@@ -202,7 +237,7 @@ export function demoAgent(): AgentProvider {
         const summary = copy.cv?.summary;
         const summaryMatches = !summary || (summary === recoverySummary && supportsRecovery(evidence)) ||
           evidence.slice(1).some(fact => fact.includes(summary));
-        if ((copy.body && /^(?:For |I’m following up on my note about |Hello,|Thank you for the reply\.)/.test(copy.body) && supported(copy.body)) ||
+        if ((copy.body && /^(?:For |I’m following up on my note about |Hello,|The closest project is )/.test(copy.body) && supported(copy.body)) ||
           (copy.answers && (!copy.letter || copy.letter.startsWith("I’d ") && supported(copy.letter)) &&
             copy.answers.every(supported) && summaryMatches)) {
           return { verdict: "pass", summary: "The sample uses a confirmed example to show how the applicant would approach the work.", findings: [] };

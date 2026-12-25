@@ -5,7 +5,7 @@ import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
 import { MailNotSent, type ThreadStatus } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
-import { awaitingAnswer, draftAnswers, findClients, mayWrite, moveProspect, openMessages, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
+import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, outdateDrafts, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
 import { clearReviews, discover, startScan, verifyOpening } from "./discovery.ts";
 import { canPrepare, followUpDue, stale } from "./freshness.ts";
@@ -46,9 +46,13 @@ export type Dependencies = {
   now: () => number;
 };
 
+function timeOfNextRun({ intervalHours }: Settings, last: number | undefined, now: number) {
+  return last === undefined ? now : last + intervalHours * 3_600_000;
+}
+
 function timeOfNextScan(settings: Settings | undefined, last: number | undefined, now: number) {
   if (!settings || settings.agents.scout.autonomy !== "automatic" || !settings.searches.some(s => s.enabled)) return null;
-  return last === undefined ? now : last + settings.intervalHours * 3_600_000;
+  return timeOfNextRun(settings, last, now);
 }
 
 class DeliveryUnknown extends Error {}
@@ -74,7 +78,7 @@ const blockedWhilePaused = new Set<Command["type"]>([
   "prepareMaterials", "mailDraft", "digest",
 ]);
 
-function teamActivity(activity: Snapshot["activity"], busy: string, active: Role | undefined, nextScan: number | null): Snapshot["team"] {
+function teamActivity(activity: Snapshot["activity"], busy: string, active: Role | undefined, plans: Record<string, number | null>): Snapshot["team"] {
   function status(role: Role) {
     const last = activity.find(row => row.role === role);
     return {
@@ -86,7 +90,8 @@ function teamActivity(activity: Snapshot["activity"], busy: string, active: Role
     recruiter: status("recruiter"), scout: status("scout"), researcher: status("researcher"),
     writer: status("writer"), cv: status("cv"), reviewer: status("reviewer"),
   };
-  if (nextScan !== null) team.scout.next = "Scan job boards at " + new Date(nextScan).toLocaleTimeString([], { timeStyle: "short" });
+  const [next] = Object.entries(plans).flatMap(([task, at]) => at === null ? [] : [{ task, at }]).sort((a, b) => a.at - b.at);
+  if (next) team.scout.next = next.task + " at " + new Date(next.at).toLocaleTimeString([], { timeStyle: "short" });
   return team;
 }
 
@@ -112,7 +117,7 @@ export class Kite {
       attachments: (item, signal) => this.#applicationFiles(item, signal),
       reviewContext: item => item.owner.type === "opening"
         ? { task: applicationFilesRule, evidence: [JSON.stringify(listing(this.#get(item.owner.id)))] }
-        : { task: "", evidence: [] },
+        : clientContext(deps.store, item),
       event: event => this.#outboxEvent(event),
     });
     this.#session = new SourceSession(connections);
@@ -179,6 +184,7 @@ export class Kite {
       if (event.latest && (type === "reply" || type === "screening") &&
           this.#db.get("prospects", item.owner.id)?.reply?.id === event.latest.id) return;
       prospectEvent(this.#db, event);
+      if (type === "unclear") this.#unclear(item.label);
       if (type !== "reply" && type !== "screening") return;
       this.#activity("Reply received", item.label);
       return this.#notify(item.label + " replied", "Open Kite to see it and answer.");
@@ -205,6 +211,7 @@ export class Kite {
     const scans = this.#db.list("scans", 20);
     const history = this.#db.mailHistory();
     const nextScan = permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now());
+    const nextClientRun = permission.paused ? null : this.#timeOfNextClientRun(settings);
     const jobs = this.#db.list("opportunities").sort(rank);
     const holds = jobs.filter(job => job.stage !== "new" || hasManualWork(job));
     const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history,
@@ -224,7 +231,7 @@ export class Kite {
     return {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
       jobs, scans, inbox: this.#db.list("notices", 80), activity,
-      team: teamActivity(activity, this.#busy, this.#active, nextScan), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
+      team: teamActivity(activity, this.#busy, this.#active, { "Scan job boards": nextScan, "Look for clients": nextClientRun }), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
       prospects: this.#db.list("prospects"), outbox, clientRun: this.#db.list("client_runs", 1)[0],
       discovery: this.#session.snapshot(now()),
       chat: this.#db.list("chat", 40), providers: this.#providers,
@@ -302,7 +309,10 @@ export class Kite {
     if (work && awaitingAnswer(work).length) await this.#run(signal => draftAnswers(work, signal));
     if (settings && this.#db.outreach().group) await this.act({ type: "pollGroup" });
     const due = timeOfNextScan(settings, this.#db.list("scans", 1)[0]?.at, this.#deps.now());
-    if (due !== null && due <= this.#deps.now()) await this.act({ type: "scan" });
+    // After a stopped or failed scan, the next tick goes on.
+    if (due !== null && due <= this.#deps.now() && (await this.act({ type: "scan" })).error) return;
+    const clientsDue = this.#timeOfNextClientRun(settings);
+    if (clientsDue !== null && clientsDue <= this.#deps.now()) await this.act({ type: "findClients" });
   }
 
   cancel() { this.#controller?.abort(); this.#outbox.cancel(); }
@@ -360,6 +370,7 @@ export class Kite {
         const client = previous.clients.address !== settings.clients.address || previous.clients.enabled !== settings.clients.enabled;
         this.#outbox.invalidate(item => signature || !settings.profile.evidence.includes(item.proof) ||
           (client && item.kind !== "application"), "Your signature, example or permission changed. Prepare a new message.");
+        outdateDrafts(this.#db, settings.profile, previous.profile);
       }
       this.#db.configure(settings);
       const { social, ...permission } = this.#db.outreach();
@@ -402,7 +413,7 @@ export class Kite {
       case "reviewOutgoing": return this.#outbox.review(cmd.id, cmd.version, signal);
       case "stopOutgoing": return this.#outbox.stop(cmd.id);
       case "prospect":
-        moveProspect(this.#db, cmd.id, cmd.stage, this.#blocked);
+        moveProspect(this.#db, cmd.id, cmd.stage, this.#blocked, now());
         for (const item of openMessages(this.#db, cmd.id)) this.#outbox.stop(item.id);
         return;
       case "openProspect": return this.#openPage(prospectLink(this.#db, cmd.id, cmd.target));
@@ -865,16 +876,14 @@ export class Kite {
       await this.#publish(settings, signal);
       await this.#prepareDrafts(jobs, sources, settings, signal);
     }
-    if (settings.clients.enabled && this.#deps.leads && this.#deps.site) {
-      try {
-        if (!unattended(settings)) throw new Error("Set the Researcher, Writer and Reviewer to automatic to look for clients after each scan.");
-        await this.#findClients(settings, signal);
-      } catch (error) {
-        // The scan itself is complete.
-        signal.throwIfAborted();
-        this.#activity("Client search", error instanceof Error ? error.message : "Task failed.", true);
-      }
-    }
+  }
+
+  #timeOfNextClientRun(settings: Settings | undefined) {
+    const { leads, site, agents, now } = this.#deps;
+    if (!settings || !leads || !site || !unattended(settings, agents)) return null;
+    const [last] = this.#db.list("client_runs", 1);
+    // Companies that waited for the postal address don't also wait for the interval.
+    return timeOfNextRun(settings, last?.waitingForAddress && settings.clients.address ? undefined : last?.at, now());
   }
 
   #blocked = (to: string) => this.#outbox.blocked({ to, kind: "pitch", sent: [] });
@@ -894,6 +903,7 @@ export class Kite {
     if (!leads || !site) throw new Error("Client finding is unavailable.");
     return findClients({
       ...this.#clientWork(settings), sources: leads(), site, notify: (title, body) => this.#notify(title, body),
+      withdraw: (id, reason) => this.#outbox.invalidate(({ kind, owner }) => kind === "pitch" && owner.id === id, reason),
     }, signal);
   }
 
@@ -935,14 +945,20 @@ export class Kite {
     }
   }
 
+  #unclear(company: string) {
+    this.#activity("Check a conversation", `Something arrived in the conversation with ${company} that doesn't look like a person's answer. ` +
+      "Kite stopped the follow-ups. Check it in Gmail, including Spam.");
+  }
+
   #applicationResponse(job: Opportunity, status: ThreadStatus) {
     const thread = job.sentThread;
     if (!thread || status === "none") return;
-    if (status === "acknowledged") {
-      if (!thread.acknowledged) {
+    if (status === "acknowledged" || status === "unclear") {
+      if (!thread[status]) {
         this.#db.update("opportunities", job.id, current => current.sentThread?.id === thread.id
-          ? { ...current, sentThread: { ...current.sentThread, acknowledged: true } } : current);
-        this.#activity("Automatic acknowledgment", job.company + " · Watching for a reply.");
+          ? { ...current, sentThread: { ...current.sentThread, [status]: true } } : current);
+        if (status === "unclear") this.#unclear(job.company);
+        else this.#activity("Automatic acknowledgment", job.company + " · Watching for a reply.");
       }
       return;
     }

@@ -155,7 +155,8 @@ export interface MailReceipt {
   threadId?: string;
 }
 
-export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "optout" | "acknowledged" | "none";
+// "unclear" is spam or a report that no rule explains. It ends the follow-ups but is nobody's answer.
+export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "optout" | "unclear" | "acknowledged" | "none";
 
 export interface ThreadState {
   status: ThreadStatus;
