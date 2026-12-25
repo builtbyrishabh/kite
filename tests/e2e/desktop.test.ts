@@ -890,6 +890,24 @@ if (process.argv.includes("auth")) {
       assert.equal(await field.isVisible(), true);
       assert.equal(await field.inputValue(), text);
     }
+    // A number corrected in the work history is corrected in the example too. A deleted line leaves it, and the page says so.
+    const work = page.getByLabel("What you did", { exact: true });
+    const example = page.getByLabel("Example", { exact: true });
+    await work.press("ControlOrMeta+Home");
+    for (let i = 0; i < "Cut checkout errors by 45".length; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("1");
+    assert.equal(await work.inputValue(), "Cut checkout errors by 41% for a bike shop.");
+    assert.equal(await example.inputValue(), "Cut checkout errors by 41% for a bike shop.");
+    await work.press("ControlOrMeta+a");
+    await page.keyboard.press("Delete");
+    await page.getByText(/^No longer in this role, but still an example above/).waitFor();
+    assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
+    await page.keyboard.type("Cut errors in half.");
+    assert.equal(await example.inputValue(), "Cut errors in half.");
+    await work.fill("Cut checkout errors by 45% for a bike shop.");
+    assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
+    assert.equal(await page.getByText(/^No longer in this role/).count(), 0);
     await page.getByText("Last résumé read: taylor.docx.").waitFor();
     await page.getByText("Compare with your text").click();
     await page.getByRole("list", { name: "taylor.docx" }).getByText("- Cut checkout errors by 30% for a bike shop.").waitFor();

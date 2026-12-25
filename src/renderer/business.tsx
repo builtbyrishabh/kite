@@ -1,7 +1,9 @@
-import { createContext, use, useId, useState, type ReactNode } from "react";
+import { createContext, use, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowUp, Plus, Trash2 } from "lucide-react";
-import { addFound, addWaiting, changeExample, lines, waitingAt, waitingIn, type Business, type Example, type Job, type Listed } from "./business-draft.ts";
+import {
+  addFound, addWaiting, changeExample, changeLines, leftBehind, lines, waitingAt, waitingIn, type Business, type Example, type Job, type LineEdit, type Listed,
+} from "./business-draft.ts";
 import { CountrySelect, Field, Input, ListProblem, TextArea, type Problems } from "./fields.tsx";
 
 type Form = {
@@ -171,7 +173,7 @@ export function Examples() {
     document.getElementById("example " + id)?.focus();
   }
   return <fieldset className="stack"><legend>Proof of your work</legend>
-    <small>Kite quotes only the examples you tick. Unticking or correcting one does the same to that line in your work history.</small>
+    <small>Kite quotes only the examples you tick. Unticking or correcting one does the same to that line in your work history, and correcting that line corrects the example.</small>
     <div>{business.examples.map(row => <ExampleRow key={row.id} row={row}/>)}</div>
     <ListProblem>{problems.evidence}</ListProblem>
     <button type="button" className="button self" onClick={add}><Plus size={15}/>Add an example</button>
@@ -183,6 +185,7 @@ function JobRow({ job, index }: { job: Job; index: number }) {
   const { jobs, examples } = business;
   const waiting = examples.filter(row => !row.use && row.out?.some(place => place.job === job.id)).length;
   const change = (next: Partial<Job>) => edit({ jobs: jobs.map(other => other === job ? { ...job, ...next } : other) });
+  const line = useRef<LineEdit>(undefined);
   return <fieldset className="stack" id={"job " + job.id}><legend>Role {index + 1}</legend>
     <Field label="Role, employer and dates" problem={problems[`job ${job.id} heading`]}>
       <Input placeholder="Designer · Example Studio · 2023–2025" value={job.heading} onChange={e => change({ heading: e.target.value })}/>
@@ -191,8 +194,18 @@ function JobRow({ job, index }: { job: Job; index: number }) {
       job.emptied ? "This role has no text, so your CV leaves it out." : "One fact per line, up to eight lines.",
       waiting > 0 && `Tick its ${waiting === 1 ? "example" : "examples"} above to bring back ${waiting === 1 ? "1 line" : waiting + " lines"}.`,
     ].filter(Boolean).join(" ")}>
-      <TextArea rows={2} value={job.bullets} onChange={e => change({ bullets: e.target.value, emptied: undefined })}/>
+      <TextArea rows={2} value={job.bullets} onBlur={() => { line.current = undefined; }} onChange={e => {
+        const next = changeLines(business, job, e.target.value, line.current);
+        line.current = next.line;
+        edit(next.change);
+      }}/>
     </Field>
+    {leftBehind(business, job).map(row => <p className="hint" key={row.id}>
+      <span className="grow" role="status">No longer in this role, but still an example above. Correct or untick it if it isn’t true: “{row.text}”</span>
+      <button type="button" className="link" aria-label={"Untick this example: " + row.text.slice(0, 60)} onClick={event => {
+        event.currentTarget.closest("fieldset")?.querySelector("textarea")?.focus(); // This button goes with its example
+        edit(changeExample(business, row, { use: false }));
+      }}>Untick</button></p>)}
     <Found items={waitingAt(business, job)} thing="line" add={() => change(addWaiting(business, job))}/>
     <div className="inline">
       {index > 0 && <button type="button" className="link" aria-label={`Move role ${index + 1} up`}

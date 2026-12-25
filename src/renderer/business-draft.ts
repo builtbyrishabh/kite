@@ -8,6 +8,7 @@ import { suggestName } from "./resume.ts";
 export interface Example {
   id: string; text: string; use: boolean; from?: { place: string; text: string };
   out?: { job: string; at: number }[]; // Where its line belongs in the work history while it is taken out
+  left?: string; // The role where the person took its line away and left the example
 }
 export interface Job {
   id: string; heading: string; bullets: string;
@@ -111,6 +112,50 @@ export function changeExample(business: Business, row: Example, change?: Partial
   });
   return { jobs, examples: put(next && { ...next, out: out.length ? out : undefined }) };
 }
+
+// One go at the lines of a role, until the person leaves the field: the business as it was, and which example each line is.
+export interface LineEdit { from: Business; owners: (string | undefined)[] }
+
+function ownersOf(rows: string[], examples: Example[]) {
+  const free = examples.filter(row => row.use && flat(row.text));
+  return rows.map(line => {
+    const at = free.findIndex(row => flat(row.text) === flat(line));
+    return at < 0 ? undefined : free.splice(at, 1)[0]!.id;
+  });
+}
+
+// The other direction: an example follows its line. A line that was deleted, split or joined is nobody's line any more.
+// Its example stays, and an emptied line gives back the words it had, because deleting goes letter by letter too.
+export function changeLines(business: Business, job: Job, bullets: string, started?: LineEdit): { change: Pick<Business, "examples" | "jobs">; line: LineEdit } {
+  const before = job.bullets.split("\n"), after = bullets.split("\n");
+  const { from, owners } = started ?? { from: business, owners: ownersOf(before, business.examples) };
+  let now = owners;
+  if (after.length !== before.length) {
+    const shorter = Math.min(before.length, after.length);
+    let start = 0, end = 0; // The lines above and below the change
+    while (start < shorter && before[start] === after[start]) start++;
+    while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
+    const above = owners.slice(0, start), below = owners.slice(before.length - end);
+    const free = business.examples.filter(row => !above.includes(row.id) && !below.includes(row.id));
+    now = [...above, ...ownersOf(after.slice(start, after.length - end), free), ...below];
+  }
+  const corrected = new Map<string, string>(); // The same sentence can stand under another role
+  const examples = business.examples.map(row => {
+    const at = now.indexOf(row.id);
+    if (at < 0) return owners.includes(row.id) ? { ...row, left: job.id } : row;
+    const old = from.examples.find(other => other.id === row.id)?.text ?? row.text, line = after[at]!;
+    if (!flat(line)) return { ...row, text: old, left: job.id };
+    corrected.set(flat(old), flat(line));
+    return { ...row, text: line, left: undefined };
+  });
+  const jobs = business.jobs.map(row => row.id === job.id ? { ...row, bullets, emptied: undefined } : { ...row,
+    bullets: (from.jobs.find(other => other.id === row.id) ?? row).bullets.split("\n").map(line => corrected.get(flat(line)) ?? line).join("\n") });
+  return { change: { examples, jobs }, line: { from, owners: now } };
+}
+
+// Ticked examples whose line the person took out of this role. They still count, so the page has to say it.
+export const leftBehind = ({ examples }: Business, job: Job) =>
+  examples.filter(row => row.use && row.left === job.id && !lines(job.bullets).includes(flat(row.text)));
 
 const allLines = ({ examples, jobs }: Pick<Business, "examples" | "jobs">) =>
   unique([...examples.flatMap(row => [row.id, row.text]), ...jobs.flatMap(job => [...lines(job.bullets), ...job.waiting ?? []])]);

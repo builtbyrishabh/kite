@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { initialSettings, profileSchema } from "../src/core/model.ts";
 import { clientsSchema, defaultClients } from "../src/core/clients/model.ts";
 import {
-  addFound, addReading, addWaiting, blank, changeExample, check, fromReading, fromSettings, jobsOnly, merge, startSettings, waitingAt, whatIsNew, type Business, type Example,
+  addFound, addReading, addWaiting, blank, changeExample, changeLines, check, fromReading, fromSettings, jobsOnly, leftBehind, merge, startSettings, waitingAt, whatIsNew, type Business, type Example, type LineEdit,
 } from "../src/renderer/business-draft.ts";
 import { countries } from "../src/renderer/countries.ts";
 import { summarize } from "../src/renderer/resume.ts";
@@ -94,6 +94,57 @@ test("a corrected example corrects the same line in the work history, letter by 
   card = edited(edited(card, errors + " Twice.", { use: false }), errors + " Twice.", { text: "Tested with five shops." });
   assert.deepEqual(history(card), [[errors]]);
   assert.deepEqual(history(edited(card, "Tested with five shops.", { use: true })), [[errors, "Tested with five shops."]]);
+});
+
+// Each text is what the field holds after one key.
+function typed(card: Business, role: number, ...texts: string[]): Business {
+  let line: LineEdit | undefined;
+  for (const text of texts) {
+    const next = changeLines(card, card.jobs[role]!, text, line);
+    line = next.line;
+    card = { ...card, ...next.change };
+  }
+  return card;
+}
+const backspace = (text: string) => [...text].map((_, i) => text.slice(0, text.length - 1 - i));
+const proof = (card: Business) => check({ ...card, country: "GB" }).confirmed?.profile.evidence;
+
+test("a corrected line of the work history corrects its example, letter by letter", () => {
+  const card = read(), better = errors.replace("30%", "45%");
+  const both = (first: string) => first + "\n" + tests;
+  const keys = [both(errors.replace("30%", "3%")), both(errors.replace("30%", "%")), both(errors.replace("30%", "4%")), both(better)];
+  assert.deepEqual(proof(typed(card, 0, ...keys)), [better, tests]);
+  assert.deepEqual(proof(typed(card, 0, ...keys, "\n" + both(better), "New\n" + both(better), both(better))), [better, tests]);
+  // Halfway, the text equals the other line. Both keep their own example.
+  const mixed = typed(card, 0, both(tests), both(tests + " Twice."));
+  assert.deepEqual([proof(mixed), history(mixed)], [[tests + " Twice.", tests], [[tests + " Twice.", tests]]]);
+  // An unticked example is not in the work history, and the same sentence under another role follows.
+  const one = edited(card, tests, { use: false });
+  const twice = { ...one, jobs: [...one.jobs, { id: "b", heading: "Editor · Elm Shop", bullets: "Wrote the guide.\n" + errors }] };
+  const next = typed(twice, 0, better);
+  assert.deepEqual([proof(next), next.jobs[1]!.bullets], [[better], "Wrote the guide.\n" + better]);
+});
+
+test("a line that is deleted, split or joined leaves its example alone, and the role says so", () => {
+  const card = read(), role = card.jobs[0]!;
+  const left = (next: Business) => leftBehind(next, next.jobs[0]!).map(row => row.text);
+  const emptied = backspace(errors).map(text => text + "\n" + tests);
+  for (const keys of [emptied, [...emptied, tests], [tests]]) {
+    const next = typed(card, 0, ...keys);
+    assert.deepEqual([proof(next), history(next), left(next)], [[errors, tests], [[tests]], [errors]]);
+  }
+  const split = role.bullets.replace(" with", "\nwith"), joined = role.bullets.replace("\n", " ");
+  assert.deepEqual([proof(typed(card, 0, split)), left(typed(card, 0, split))], [[errors, tests], [errors]]);
+  assert.deepEqual([proof(typed(card, 0, joined)), left(typed(card, 0, joined))], [[errors, tests], [errors, tests]]);
+  // Taking it back, or a new sentence in the emptied line, connects the two again.
+  const better = "Cut checkout errors by 45%.";
+  const back = typed(card, 0, split, role.bullets);
+  assert.deepEqual([JSON.stringify(back.examples), left(back)], [JSON.stringify(card.examples), []]);
+  assert.deepEqual(proof(typed(card, 0, split, role.bullets, better + "\n" + tests)), [better, tests]);
+  assert.deepEqual(proof(typed(card, 0, ...emptied, better + "\n" + tests)), [better, tests]);
+  // The person unticks what they no longer claim.
+  const deleted = typed(card, 0, tests);
+  assert.deepEqual(left(edited(deleted, errors, { use: false })), []);
 });
 
 test("reading again keeps an unticked example out of every role", () => {
