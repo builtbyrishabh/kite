@@ -21,7 +21,7 @@ Mark **Payment received** yourself when the money arrives. Kite counts paid reco
 
 ## Finding clients
 
-Turn on client finding, describe your offer and add keywords. Kite then looks for companies when you ask. Set Researcher, Writer and Reviewer to automatic, and it also looks on its own, as often as it scans for jobs. This works without a job search too. Every sales email has to show your postal address. Without one, Kite only collects companies. Once you fill it in, Kite reads their websites and writes the first emails.
+Turn on client finding, describe your offer and add keywords. Kite then looks for companies when you ask. Set Researcher, Writer and Reviewer to automatic, and it also looks on its own, as often as it scans for jobs. This works without a job search too. Every sales email has to show your postal address. Without one, Kite only prepares messages to send yourself, for companies it may not email. The other companies wait and cost no start. Once you fill in the address, Kite writes to them too.
 
 Under Specialists, Researcher needs access to public pages and your profile. Writer and Reviewer also need your confirmed examples. If access is missing, Kite names it and stops before the first request.
 

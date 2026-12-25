@@ -139,9 +139,15 @@ function byRank(a: Prospect, b: Prospect) {
   return Number(b.stage === "drafting") - Number(a.stage === "drafting") || Number(!!a.attempts) - Number(!!b.attempts) || b.score - a.score;
 }
 
+// A checked company that Kite may email. Every sales email has to show the postal address, so without one it isn't read again.
+function waitsForAddress({ clients }: Settings, { stage, contact }: Prospect) {
+  return !clients.address && stage === "found" && !!contact && "to" in contact;
+}
+
 function candidates({ store, settings, now }: Work) {
   return store.list("prospects").flatMap(prospect => {
     if (prospect.stage === "drafting") return [prospect];
+    if (waitsForAddress(settings, prospect)) return [];
     const fit = rankSignal(prospect.signal, settings.clients, now());
     return prospect.stage === "found" && fit && !((prospect.retryAt ?? 0) > now()) ? [{ ...prospect, ...fit }] : [];
   }).sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id)).slice(0, passLimit);
@@ -283,6 +289,10 @@ async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
         checking += fresh;
         try {
           const site = next.site ?? await inspect(work, prospect, signal);
+          if (site && !site.manual && !settings.clients.address) {
+            advance(store, id, prospect.stage, { stage: "found", manual: undefined, contact: site.contact });
+            continue;
+          }
           // At equal rank, a company that Kite can email comes first.
           const others = waiting.findIndex(other => byRank(prospect, other.prospect));
           const position = others < 0 ? waiting.length : others;
@@ -320,10 +330,10 @@ async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
 }
 
 function checkSetup(settings: Settings, agents: AgentProvider[]) {
-  const { enabled, offer, keywords, address } = settings.clients;
+  const { enabled, offer, keywords } = settings.clients;
   if (!enabled) throw new Error("Turn on client finding first.");
   if (!offer || !keywords.length) throw new Error("Describe your offer and add keywords before looking for clients.");
-  if (address) checkSpecialists(settings, agents);
+  checkSpecialists(settings, agents);
 }
 
 // Whether a pass may start without the user asking for it. An unfinished setup waits quietly.
@@ -341,7 +351,8 @@ export async function findClients(work: Search, signal: AbortSignal) {
   const { store, settings, agents, sources, now, progress, activity, notify } = work;
   checkSetup(settings, agents);
   const [previous] = store.list("client_runs", 1);
-  const run: ClientRun = { id: crypto.randomUUID(), at: now(), state: "running", sources: [], total: 0, added: 0, ready: 0, held: 0 };
+  const countWaiting = () => store.list("prospects").filter(prospect => waitsForAddress(settings, prospect)).length || undefined;
+  const run: ClientRun = { id: crypto.randomUUID(), at: now(), state: "running", sources: [], total: 0, added: 0, ready: 0, held: 0, waitingForAddress: countWaiting() };
   store.put("client_runs", run);
   try {
     progress("Scout is looking for companies", "scout");
@@ -353,17 +364,10 @@ export async function findClients(work: Search, signal: AbortSignal) {
       saveLeads(work, leads, run);
       store.put("client_runs", run);
     });
-    if (settings.clients.address) {
-      await pursue(work, run, signal);
-      run.full = unsent(work) >= unsentLimit;
-      if (run.full && !previous?.full) {
-        activity("Enough messages are waiting", "Kite looks further once fewer than five are unsent.", false, "scout");
-      }
-    } else {
-      run.collected = true;
-      if (!store.list("client_runs").some(({ id, collected }) => collected && id !== run.id)) {
-        activity("Your postal address is missing", "Kite writes the first emails once you fill it in. Every sales email has to show it.", false, "scout");
-      }
+    await pursue(work, run, signal);
+    run.full = unsent(work) >= unsentLimit;
+    if (run.full && !previous?.full) {
+      activity("Enough messages are waiting", "Kite looks further once fewer than five are unsent.", false, "scout");
     }
     run.state = failed ? "partial" : "completed";
   } catch (error) {
@@ -372,12 +376,16 @@ export async function findClients(work: Search, signal: AbortSignal) {
   } finally {
     // Messages that passed before a stop still wait for the user.
     run.finished = now();
+    run.waitingForAddress = countWaiting();
     const { byHand = 0 } = run;
     const count = (messages: number, noun: string, rest: string) => messages ? [`${messages} ${noun}${messages === 1 ? " is" : "s are"} ready ${rest}.`] : [];
     const title = [...count(run.ready - byHand, "email", "for your approval"), ...count(byHand, "message", "to send yourself")].join(" ");
     const body = "Check the recipients and texts in Kite. Nothing is sent before you approve it.";
     store.atomic(() => {
       store.put("client_runs", run);
+      if (run.waitingForAddress && !previous?.waitingForAddress) {
+        activity("Your postal address is missing", "Kite emails some companies only once you fill it in. Every sales email has to show it.", false, "scout");
+      }
       if (run.ready) store.put("notices", { id: crypto.randomUUID(), at: now(), title, body, opportunityIds: [], read: false });
       activity(`Checked ${run.total} companies`, `${run.added} new · ${run.ready} ready · ${run.held} held`, run.state !== "completed", "scout");
     });
