@@ -149,13 +149,17 @@ test("hidden elements stay hidden until they end, also in malformed markup", asy
     ["a<div hidden><!-- </div> -->b</div>c", "ac"],
     ["a<div hidden>b", "a"],
     ["a<p style='color:red; DISPLAY : none!important'>b</p><p style=visibility:hidden>c</p><p style='display:block'>d</p>", "a\nd"],
-    ["a<p style='opacity:0'>b</p><p style='opacity: 0.0;'>c</p><p style='opacity:0%'>d</p><p style='opacity:0.5'>e</p><p style='fill-opacity:0'>f</p>", "a\ne\nf"],
     ["a<video>b</video><audio>c</audio><object>d</object><canvas>e</canvas><datalist><option>f</datalist><details>g</details>", "a\ng"],
     ["a<dialog>b</dialog><dialog open>c</dialog><div popover>d</div>", "a\nc"],
   ] as const) assert.equal(await text(body), expected, body);
   assert.deepEqual(await read("<div hidden><title>a</title><base href=/x/><a href=b>c</a><a href=mailto:d@example.org>e</a>f@example.org</div><a href=/i style=display:none>i</a><a href=g>h</a>"), {
     url: home, title: "", text: "h", emails: [], links: [{ text: "h", url: "https://example.org/g" }],
   });
+});
+
+test("a section that fades in keeps its text and its address", async () => {
+  const page = await read("<section style='opacity:0;transform:translateY(20px)'>No solicitation. info@example.org</section>");
+  assert.deepEqual([page.text, page.emails], ["No solicitation. info@example.org", ["info@example.org"]]);
 });
 
 test("only a complete address that a reader can see is published", async () => {
