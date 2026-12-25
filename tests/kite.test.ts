@@ -36,6 +36,14 @@ function setup(t: TestContext, changes: Partial<Dependencies> = {}) {
   t.after(() => { deps.store.close(); rmSync(dir, { recursive: true, force: true }); });
   return {
     get app() { return kite; }, get alerts() { return alerts; },
+    async approveAndSend() {
+      const latest = kite.snapshot().outbox[0]!;
+      assert.ok(latest.canApprove);
+      const { id, fingerprint } = latest;
+      assert.deepEqual(await kite.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+      clock += 600_000;
+      await kite.tick();
+    },
     advance(hours: number) { clock += hours * 3_600_000; },
     feed(jobs: Listing[]) { listings = jobs; },
     async act(input: unknown) { assert.deepEqual(await kite.act(input), {}); },
@@ -549,6 +557,9 @@ test("only authorized, verified invitations send once and a thread response surv
   await f.act({ ...enable, resumeId: f.state.applicationResume?.id });
   listing.externalId = "post-2";
   await f.act({ type: "scan" });
+  assert.equal(sent, 0);
+  assert.equal(f.state.outbox[0]?.source, listing.url);
+  await f.approveAndSend();
   assert.equal(sent, 1);
   f.restart();
   await f.act({ type: "scan" });
@@ -583,10 +594,13 @@ test("automatic applications require both PDFs and a stop request ends polling a
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
   await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
   await f.act({ type: "scan" });
+  assert.equal(renders, 0);
+  await f.approveAndSend();
   assert.equal(renders, 1);
   assert.equal(sends, 0);
   listing.externalId = "post-2";
   await f.act({ type: "scan" });
+  await f.approveAndSend();
   assert.equal(sends, 1);
   await f.act({ type: "scan" });
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "declined");

@@ -124,6 +124,9 @@ export async function writeDraft(job: Opportunity, settings: Settings, providers
   return value.data;
 }
 
+export const applicationFilesRule = "This email carries a résumé and a cover letter as PDF files. " +
+  "Return revise if the listing title or description refuses files or asks for plain text only.";
+
 export function applicationPacket(job: Opportunity, draft: Draft, settings: Settings): ReviewPacket {
   const agent = settings.agents.reviewer;
   const profile = reader(agent, settings.profile);
@@ -132,7 +135,7 @@ export function applicationPacket(job: Opportunity, draft: Draft, settings: Sett
     throw new Error("This draft no longer matches your confirmed facts or the listing. Prepare a new one.");
   }
   return {
-    task: "Check the subject and standalone application email. " + readerBrief,
+    task: "Check the subject and standalone application email. " + applicationFilesRule + " " + readerBrief,
     work: JSON.stringify(draft),
     evidence: [JSON.stringify(listing(job)), draft.proof, ...(profile ? [JSON.stringify(profile)] : [])],
   };

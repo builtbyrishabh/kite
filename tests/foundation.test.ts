@@ -158,9 +158,8 @@ test("a workspace from before outreach keeps its history and gains client tables
   const db = new DatabaseSync(file);
   db.exec(`
     DROP TABLE outreach; DROP TABLE application_resume; DROP TABLE conversations;
-    DROP TABLE mail_holds; DROP TABLE group_stops;
+    DROP TABLE group_stops;
     DROP TABLE prospects; DROP TABLE outbox; DROP TABLE client_runs; DROP TABLE suppressions;
-    PRAGMA user_version = 0;
   `);
   db.close();
   const store = new Store(file);

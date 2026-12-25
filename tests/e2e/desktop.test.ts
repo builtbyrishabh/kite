@@ -383,6 +383,9 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     await page.getByLabel("Recipient email").fill("person@example.test");
     await button(page, "Simulate draft").click();
     await page.getByText("Draft simulated. Nothing sent.").waitFor();
+    const workspace = await page.evaluate(() => window.kite.snapshot());
+    assert.ok(!workspace.outbox.some(item => item.kind === "application"));
+    assert.ok(!workspace.deliveries.some(delivery => delivery.key.startsWith("outreach-email-")));
     await text.fill("I built this for 70 clients. Can I send an example?");
     await button(page, "Save changes").click();
     await page.getByRole("heading", { name: "Review required" }).waitFor();
