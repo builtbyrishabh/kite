@@ -16,6 +16,7 @@ export interface Prospect {
   contact?: { to: string; page: string } | { form: string };
   outgoing?: string;
   answer?: string;
+  decide?: string[]; // What the drafted answer leaves to the user, such as a price or a date
   reply?: { at: number; text: string };
   stage: "found" | "drafting" | "ready" | "contacted" | "replied" | "won" | "held" | "closed";
   held?: string;

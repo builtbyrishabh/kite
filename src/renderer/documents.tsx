@@ -102,8 +102,8 @@ function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: (
   const formIssues = questions.map(q => formQuestionIssue(job.form, q));
   const invalid = (!writing && !cv) || formIssues.some(Boolean) || questions.some(q => !q.text.trim() || !Number.isInteger(q.limit) || q.limit < 1 || q.limit > 5000);
   const fields = { id: job.id, version: prior?.version, keep, includeIntro, request: { ...request, fact: request.fact?.trim() || undefined } };
-  async function saveBrief(next?: "Profile" | "Specialists") {
-    if (await run({ type: "saveBrief", ...fields }, "Brief saved in Opportunities → Drafts") && next) go(next);
+  async function saveBrief(open?: () => void) {
+    if (await run({ type: "saveBrief", ...fields }, "Brief saved in Jobs → Drafts")) open?.();
   }
   function changeQuestion(index: number, change: Partial<typeof blankQuestion>) {
     setRequest({ ...request, questions: questions.map((q, i) => index === i ? { ...q, ...change } : q) });
@@ -177,7 +177,7 @@ function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: (
         <div className="inline"><button className="primary" disabled={!!data.busy}>Confirm rewrite</button>
           <button className="button" type="button" onClick={() => setConfirming(false)}>Cancel</button></div>
       </div> : !cv && !writing ? <p className="muted">Choose a document or add a form question.</p>
-        : !canWrite || !canMakeCv ? <button type="button" className="button self" disabled={invalid || !!data.busy} onClick={() => void saveBrief("Specialists")}>Enable {!canWrite ? "Writer" : "CV writer"} in Specialists</button>
+        : !canWrite || !canMakeCv ? <button type="button" className="button self" disabled={invalid || !!data.busy} onClick={() => void saveBrief(() => go("Team", canWrite ? "cv" : "writer"))}>Enable {!canWrite ? "Writer" : "CV writer"} in Team</button>
         : <div className="inline wrap">
           <button className="primary" disabled={!!data.busy || !!held || needsProof || invalid}>
             {job.materials ? "Rewrite documents" : cv && writing ? "Prepare documents" : cv ? "Prepare CV" :
@@ -208,7 +208,7 @@ function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: (
         <p><strong>Reviewer</strong> {automatic ? "checks the drafts independently before download." : agents.reviewer.autonomy === "off" ? "is off. Turn it on before downloading." : "will wait for you to request a review."}</p>
         {cv && (!profile.cv?.experience.length || !profile.cv.contact) && <div className="warning">
           <div>Your CV will omit {!profile.cv?.experience.length && !profile.cv?.contact ? "work history and contact details" : !profile.cv?.experience.length ? "work history" : "contact details"}.
-            <br/><button className="link" disabled={!!data.busy || invalid} onClick={() => void saveBrief("Profile")}>Save brief and open Profile</button></div>
+            <br/><button className="link" disabled={!!data.busy || invalid} onClick={() => void saveBrief(() => go("You", "business"))}>Save brief and open Profile</button></div>
         </div>}
         <small>{data.demo ? "Sample responses illustrate the workflow." : "Your selected providers receive the listing, instructions and permitted facts. Keep private details out of this brief."}</small>
         <AgentBrief job={job} request={fields.request} disabled={invalid || !!data.busy}/>
@@ -296,7 +296,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
         {review?.findings.map((f, i) => <div className="finding" key={i}><strong>{f.issue}</strong><p>{f.evidence}</p>{f.fix !== f.issue && <p>{f.fix}</p>}</div>)}
         {review && <small>{review.reviewer} · {data.demo ? "Simulated review" : "Text review only"}</small>}
         {active && !pass && !dirty && !m.outdated && (agents.reviewer.autonomy === "off" ?
-          <button className="button" onClick={() => go("Specialists")}>Enable Reviewer</button> :
+          <button className="button" onClick={() => go("Team", "reviewer")}>Enable Reviewer</button> :
           <button className="primary" disabled={blocked} onClick={() => void run({ type: "reviewMaterials", id: job.id, version: m.version })}>Review documents</button>)}
         {active && pass && <>
           {m.cv && m.request.letter && <>

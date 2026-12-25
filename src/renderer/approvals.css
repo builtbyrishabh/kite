@@ -1,0 +1,26 @@
+.approvals ul.list, ul.batches { list-style: none; padding: 0; }
+.approvals .list { overflow: visible; }
+.approval { padding: 18px 20px 20px; display: grid; gap: 12px; }
+.approval + .approval, .batch + .batch { border-top: 1px solid var(--rule); }
+.approval h3 { font-size: 16px; }
+.approval h3 .check { gap: 11px; }
+.approval figure { margin: 0; }
+.approval figcaption, .approval .why { font-size: 13px; }
+.approval blockquote { margin-bottom: 0; max-width: 76ch; }
+.approval .hint, .approval > .warning { margin-top: 0; }
+.approval .why strong { margin-right: 5px; }
+.approval .why .link { padding: 0; margin-left: 4px; }
+.approval :is(button, input, textarea, summary) { scroll-margin-block: 20px 110px; }
+.approve-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px;
+  margin-top: 10px; padding: 12px 16px; border: 1px solid var(--rule); border-radius: 12px; background: white;
+}
+.approve-bar.ready { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -4px 16px #24394a0f; }
+.approve-bar p { flex: 1 1 300px; font-size: 13px; color: #415360; }
+.batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 20px; }
+.batch .grow { flex-basis: 260px; }
+.batch .muted, .countdown { font-size: 13px; }
+.countdown { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.before-sending { gap: 12px; }
+.before-sending p { font-size: 13px; color: #415360; }
+.before-sending .grow { flex-basis: 260px; }

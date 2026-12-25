@@ -77,7 +77,7 @@ function DraftPanel({ job }: { job: Opportunity }) {
     <p>Kite will pair one specific requirement with one of your confirmed examples. The draft stays here until you decide what to do with it.</p>
     {settings.profile.evidence.length ?
       <button className="primary" disabled={!canWrite || disabled} onClick={() => void run({ type: "write", id })}>Prepare draft</button>
-      : <button className="primary" onClick={() => go("Profile")}>Add an example</button>}
+      : <button className="primary" onClick={() => go("You", "business")}>Add an example</button>}
   </div>;
   const dirty = body !== draft.body || subject !== draft.subject;
   const verdict = active && !dirty && review;
@@ -116,7 +116,7 @@ function DraftPanel({ job }: { job: Opportunity }) {
         <h3><Mail size={16}/>{mail.mode === "emulator" ? "Try a Gmail draft" : "Save to Gmail"}</h3>
         {applicationResume
           ? <small>{applicationResume.name} and a PDF cover letter using the reviewed note</small>
-          : <button className="link" onClick={() => go("Connections")}>Choose an application résumé in Connections</button>}
+          : <button className="link" onClick={() => go("You", "accounts")}>Choose an application résumé</button>}
         <small>{!pass ? "Pass review on this version to create a Gmail draft." : mail.mode === "emulator" ? "Runs locally with a simulated Gmail response. Nothing is sent." : "Saves an unsent draft in your connected mailbox. You send it yourself."}</small>
         <form className="inline wrap" onSubmit={e => {
           e.preventDefault();
