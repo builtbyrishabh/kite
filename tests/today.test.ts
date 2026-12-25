@@ -110,7 +110,7 @@ test("a CLI that is not ready names the specialists that wait for it, and scans 
   const settings = initialSettings("claude", false);
   settings.agents.cv.autonomy = "off";
   settings.agents.reviewer.provider = "codex";
-  const providers = [{ id: "claude", name: "Claude Code", ready: false, message: "Sign in" }, { id: "codex", name: "Codex", ready: true, message: "Connected" }];
+  const providers = [{ id: "claude", name: "Claude Code", checking: false, ready: false, message: "Sign in" }, { id: "codex", name: "Codex", checking: false, ready: true, message: "Connected" }];
   assert.deepEqual(notReady({ providers, settings }).map(({ id, waiting }) => [id, ...waiting]), [["claude", "recruiter", "researcher", "writer"]]);
   for (const role of ["recruiter", "researcher", "writer"] as const) settings.agents[role].provider = "codex";
   assert.deepEqual(notReady({ providers, settings }), []);

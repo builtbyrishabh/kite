@@ -42,6 +42,7 @@ let engine: Kite;
 let database: Store;
 let demo = demoOnly;
 let switching = false;
+let quitting = false;
 let timer: NodeJS.Timeout | undefined;
 
 function show() {
@@ -60,8 +61,7 @@ function update() {
 }
 
 async function workspace(sample: boolean) {
-  const connection = await loadMail(vault, sample);
-  const connections = await loadSources(home, sample);
+  const [connection, connections] = await Promise.all([loadMail(vault, sample), loadSources(home, sample)]);
   const db = new Store(join(home, sample ? "sample.sqlite" : "kite.sqlite"));
   const boards = new Map<string, JobSource>();
   const leads = new Map<string, LeadSource>();
@@ -84,14 +84,21 @@ async function workspace(sample: boolean) {
       notification.show();
     },
   });
+  await engine?.close();
+  clearInterval(timer);
+  timer = undefined;
   database?.close();
   database = db;
   engine = next;
   demo = sample;
-  clearInterval(timer);
-  timer = setInterval(tick, sample ? 1_000 : 60_000).unref();
-  await engine.checkProviders();
-  if (sample) await engine.tick();
+}
+
+async function startSchedule() {
+  if (quitting) return;
+  const current = engine;
+  await current.checkProviders();
+  if (quitting || engine !== current) return;
+  timer = setInterval(tick, demo ? 1_000 : 60_000).unref();
 }
 
 function trusted(event: IpcMainInvokeEvent) {
@@ -116,6 +123,9 @@ function bindIPC() {
     switching = true;
     try {
       await workspace(sample);
+      await startSchedule();
+      if (quitting) return {};
+      if (sample) await engine.tick();
       window?.reload();
       return {};
     } catch {
@@ -175,7 +185,7 @@ function createWindow() {
 }
 
 function tick() {
-  if (!switching) void engine.tick();
+  if (timer && !switching && !quitting) void engine.tick();
 }
 
 async function start() {
@@ -186,9 +196,21 @@ async function start() {
   createWindow();
   app.on("activate", () => window ? show() : createWindow());
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.on("before-quit", () => engine.cancel());
+  let readyToQuit = false;
+  app.on("before-quit", event => {
+    if (readyToQuit) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    clearInterval(timer);
+    void engine.close().then(() => {
+      readyToQuit = true;
+      app.quit();
+    });
+  });
   app.on("will-quit", () => database.close());
   powerMonitor.on("resume", tick);
+  await startSchedule();
   tick();
 }
 

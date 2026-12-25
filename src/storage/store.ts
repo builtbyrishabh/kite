@@ -176,10 +176,11 @@ export class Store {
     return row && Number(row.at) + 86_400_000;
   }
 
+  releaseFailed(key: string) {
+    this.#db.prepare("DELETE FROM deliveries WHERE key=? AND status='failed'").run(key);
+  }
+
   claimOutreach(key: string, label: string, at: number, limit: number) {
-    if (key.startsWith("email-") || key.startsWith("reply-")) {
-      this.#db.prepare("DELETE FROM deliveries WHERE key=? AND status='failed'").run("outreach-" + key);
-    }
     return this.#db.prepare(`INSERT OR IGNORE INTO deliveries(key,label,at,status)
       SELECT ?,?,?,'pending' WHERE (${outreachAttempts}) < ?`)
       .run("outreach-" + key, label, at, at, limit).changes === 1;

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
+import { outgoingFingerprint } from "../src/core/outbox.ts";
 import { Kite } from "../src/core/kite.ts";
 import { fingerprint } from "../src/core/review.ts";
 import { initialSettings } from "../src/core/model.ts";
@@ -355,7 +356,7 @@ test("pause or revocation during a real adapter upload prevents Gmail dispatch",
     mock.mock.restore();
     assert.deepEqual(requests, ["POST", "PUT"]);
     assert.equal(f.app.snapshot().deliveries.length, 0);
-    assert.equal(f.app.snapshot().outbox[0]?.state, command.type === "pause" ? "waiting" : "stopped");
+    assert.equal(f.app.snapshot().outbox[0]?.state, command.type === "pause" ? "approved" : "stopped");
     assert.equal(f.job().stage, "new");
   }
 });
@@ -578,4 +579,98 @@ test("an invalidated unsent application can be prepared again within the next dr
   await f.refresh();
   assert.deepEqual(f.app.snapshot().outbox.map(item => item.state), ["waiting", "stopped"]);
   assert.ok(f.app.snapshot().outbox[0]?.canApprove);
+});
+
+test("a changed invitation address at the board prevents an approved send", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  f.advance(1);
+  f.source.verify = async () => ({ ...f.listing, invitation: "different@example.org" });
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+});
+
+test("a manual stop never causes a replacement application draft", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  const { id } = f.app.snapshot().outbox[0]!;
+  assert.deepEqual(await f.app.act({ type: "stopOutgoing", id }), {});
+  const writer = t.mock.method(f.agent, "run");
+  await f.refresh();
+  assert.equal(writer.mock.callCount(), 0);
+  assert.deepEqual(f.app.snapshot().outbox.map(i => i.state), ["stopped"]);
+});
+
+test("a stage change stops a waiting application immediately", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  assert.deepEqual(await f.app.act({ type: "stage", id: f.job().id, stage: "closed" }), {});
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+});
+
+test("a failed manual recheck during a board outage recovers before sending", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  f.advance(1);
+  f.source.verify = async () => { throw new Error("offline"); };
+  await f.app.tick();
+  assert.ok((await f.app.act({ type: "recheck", id: f.job().id })).error);
+  assert.ok(f.job().verificationFailed);
+  f.source.verify = async () => f.listing;
+  f.advance(1);
+  await f.app.tick();
+  assert.deepEqual(f.sent, ["jobs@example.org"]);
+});
+
+test("a snapshot loads all openings once for twenty waiting applications", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  const job = f.job();
+  const item = f.app.snapshot().outbox[0]!;
+  f.store.atomic(() => {
+    for (let i = 1; i < 3000; i++) {
+      const id = "opening-" + i;
+      f.store.put("opportunities", { ...job, id, review: undefined, draft: i < 20 ? job.draft : undefined });
+      if (i < 20) {
+        const copy = { ...item, id, owner: { type: "opening" as const, id } };
+        const key = outgoingFingerprint(copy, f.store.outreach().email!.binding);
+        f.store.put("outbox", { ...copy, review: { ...item.review!, fingerprint: key } });
+      }
+    }
+  });
+  const list = t.mock.method(f.store, "list");
+  const start = performance.now();
+  const result = f.app.snapshot();
+  t.diagnostic("Snapshot ms " + (performance.now() - start).toFixed(1));
+  assert.equal(result.jobs.length, 3000);
+  assert.equal(result.outbox.filter(row => row.canApprove).length, 20);
+  assert.equal(list.mock.calls.filter(call => call.arguments[0] === "opportunities").length, 1);
+});
+
+test("quitting waits for a dispatched application to save its receipt before restart", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  const started = Promise.withResolvers<void>();
+  const receipt = Promise.withResolvers<{ id: string; threadId: string }>();
+  f.mail.sendOutreach = async () => { started.resolve(); return receipt.promise; };
+  const tick = f.app.tick();
+  await started.promise;
+  let closed = false;
+  const closing = f.app.close().then(() => { closed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  receipt.resolve({ id: "late", threadId: "abc" });
+  await closing;
+  f.restart();
+  await tick;
+  assert.equal(f.job().stage, "applied");
+  assert.equal(f.job().sentThread?.id, "abc");
+  const { outbox, deliveries } = f.app.snapshot();
+  assert.equal(outbox[0]?.state, "done");
+  assert.equal(outbox[0]?.sent[0]?.id, "late");
+  assert.deepEqual(deliveries.map(row => row.status), ["confirmed"]);
 });

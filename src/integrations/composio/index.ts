@@ -219,6 +219,17 @@ export function createComposio(options?: Options): MailAdapter {
         }
         throw error;
       });
+      // Composio rejects these requests at its API boundary. A tool error in a 200 response is ambiguous.
+      if (request.url.startsWith("https://backend.composio.dev/")) {
+        if (response.status === 401 || response.status === 403) {
+          throw new MailNotSent("Check your Composio API key and reconnect Gmail before Kite tries again.", 3_600_000);
+        }
+        if (response.status === 429) {
+          const seconds = Number(response.headers.get("retry-after"));
+          const delay = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 86_400) * 1000 : 900_000;
+          throw new MailNotSent("Composio reached its rate limit, so Kite will try again later.", delay);
+        }
+      }
       if (!response.ok || (request.url.startsWith(endpoint) && response.status !== 200)) throw new Error();
       return request.method === "PUT" ? response.body?.cancel() : response.json();
     });
@@ -275,6 +286,7 @@ export function createComposio(options?: Options): MailAdapter {
         stop.throwIfAborted();
       } catch (error) {
         if (error instanceof MailNotSent) throw error;
+        if (signal.aborted) throw new MailNotSent("The upload was interrupted, so Kite will try again when it resumes.", 0);
         throw new MailNotSent("Document upload failed. No request was sent to Gmail.");
       }
     }

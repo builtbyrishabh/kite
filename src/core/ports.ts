@@ -105,7 +105,7 @@ export type AgentEvent = "started" | "working" | "completed";
 export interface AgentProvider {
   id: string;
   name: string;
-  status(): Promise<ProviderStatus>;
+  status(signal?: AbortSignal): Promise<ProviderStatus>;
   run(request: AgentRequest, signal: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<unknown>;
 }
 

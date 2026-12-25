@@ -806,3 +806,32 @@ test("pause interrupts discovery and blocks scheduled and manual work until expl
   await f.app.tick();
   assert.equal(f.state.jobs.length, 1);
 });
+
+test("a new provider check cancels the old one and ignores its late result", async t => {
+  const late = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  const agent: AgentProvider = { ...demoAgent(), async status(signal) {
+    assert.ok(signal);
+    signals.push(signal);
+    if (signals.length === 1) {
+      await late.promise;
+      return { ready: false, message: "Timed out" };
+    }
+    return { ready: true, message: "Connected" };
+  } };
+  const f = setup(t, { agents: [agent] });
+  const opening = f.app.checkProviders();
+  assert.equal(f.state.providers[0]?.checking, true);
+  await f.act({ type: "providers" });
+  assert.ok(signals[0]?.aborted);
+  assert.equal(signals[1]?.aborted, false);
+  const connected = f.state.providers;
+  assert.partialDeepStrictEqual(connected[0], { checking: false, ready: true, message: "Connected" });
+  late.resolve();
+  await opening;
+  assert.deepEqual(f.state.providers, connected);
+  const refresh = f.app.checkProviders();
+  assert.partialDeepStrictEqual(f.state.providers[0], { checking: true, ready: false });
+  await refresh;
+  assert.deepEqual(f.state.providers, connected);
+});
