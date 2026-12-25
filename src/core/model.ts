@@ -247,7 +247,7 @@ export type Outreach = {
 };
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
-  status: "scope" | "timing" | "handoff" | "stopped" | "unknown";
+  status: "scope" | "timing" | "handoff" | "finished" | "stopped" | "unknown";
   lastReply?: string;
 };
 
