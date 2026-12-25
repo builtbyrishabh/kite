@@ -1,6 +1,6 @@
 import { useFocusAfter } from "./focus.ts";
 import { copy } from "./clipboard.ts";
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Clipboard, Download, FileText, FileUser, Mail, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { directContact, planFor } from "./openings.tsx";
 import { unsaved, useSaving } from "./unsaved.ts";
@@ -293,7 +293,10 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
           if (await save(() => run({ type: "editMaterials", id: job.id, version: m.version, copy }, "Edits saved. Review this version before downloading.")))
             copies.clear(m.version, copy);
         }}>Save edits</button>
-        <button className="button" disabled={blocked} onClick={() => copies.hold(m.version, undefined)}>Discard edits</button>
+        <button className="button" disabled={blocked} onClick={event => {
+          event.currentTarget.closest("main")?.querySelector("h1")?.focus({ preventScroll: true });
+          copies.hold(m.version, undefined);
+        }}>Discard edits</button>
       </div>}
       {m.request.brief && <details><summary>Writing instructions</summary><p className="listing">{m.request.brief}</p></details>}
     </div>
@@ -336,10 +339,13 @@ export function ApplicationDocuments(props: Props) {
   const { job } = props;
   const held = requests.useHeld(job.id);
   const [editing, setEditing] = useState(!!job.hold || !!held);
-  const focus = useFocusAfter<HTMLDivElement>(root => root.querySelector<HTMLElement>("[data-brief-focus]"));
   const existing = job.materials;
+  const writing = !existing || editing && canPrepare(job, Date.now());
+  const shown = useRef(writing);
+  const focus = useFocusAfter<HTMLDivElement>(root => shown.current === writing ? null : root.querySelector<HTMLElement>("[data-brief-focus]"));
+  useEffect(() => { shown.current = writing; });
   if (!existing && !canPrepare(job, Date.now())) return <p className="muted">An active opening is required to prepare documents.</p>;
-  if (!existing || editing && canPrepare(job, Date.now())) {
+  if (writing) {
     return <div {...focus}><RequestForm {...props}
       back={existing ? () => {
         if (held && !confirm("Discard your unsaved brief and return to the current documents?")) return;

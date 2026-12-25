@@ -72,6 +72,7 @@ export function Results<T extends { id: string }>({ rows, list, render }: {
 }) {
   const follow = useFocusAfter<HTMLDivElement>((root, index) =>
     (root.children[index] ?? root.lastElementChild)?.querySelector<HTMLElement>(".job-row"));
+  const more = useFocusAfter<HTMLDivElement>(() => follow.ref.current?.lastElementChild?.querySelector<HTMLElement>(".job-row"));
   const [back] = useState(() => {
     const id = list.peek("row");
     if (!id) return -1;
@@ -103,13 +104,13 @@ export function Results<T extends { id: string }>({ rows, list, render }: {
           list.hold("limit", String(limit));
         }
       }}>{rows.slice(0, shown).map(render)}</div>
-    {rows.length > pageSize && <div className="list-more">
+    <div {...more}>{rows.length > pageSize && <div className="list-more">
       <span role="status">Showing {shown} of {rows.length}</span>
       {left > 0 && <button className="button" onClick={() => {
         focus.current = shown;
         setLimit(shown + pageSize);
       }}>Show {Math.min(pageSize, left)} more <span className="muted">({left} left)</span></button>}
-    </div>}
+    </div>}</div>
   </div>;
 }
 
