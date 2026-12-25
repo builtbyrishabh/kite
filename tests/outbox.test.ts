@@ -563,6 +563,17 @@ test("an answer ignores history warnings but a newer inbound id at the same time
   assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
 });
 
+test("an approved answer stays here if Gmail shows two messages from them at the same time", async t => {
+  const f = setup(t);
+  await f.approve(f.add("team@example.test", "reply"));
+  gmail(t, f, () => Response.json({ successful: true, data: { messages: [
+    inbound("inbound", "Can we talk?"), inbound("ab", "We have already hired someone."),
+  ] } }));
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+});
+
 test("a public mailbox is trusted only when the reply comes from the same address", t => {
   const f = setup(t);
   const { id } = f.add("person@gmail.com", "reply");

@@ -167,7 +167,7 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
   const dated = messages.map(message => ({ message, at: Date.parse(message.messageTimestamp ?? "") || 0 }));
   for (const { message, at } of dated.sort((a, b) => b.at - a.at)) {
     if (!message.labelIds) throw new Error("Thread unavailable.");
-    const older = state.status === "optout" && at > 0 && state.latest && at <= state.latest.at;
+    const older = state.status === "optout" && at > 0 && state.latest && at < state.latest.at;
     const from = senderAddress(message);
     const system = mailSystem.test(from);
     if (older && !system) continue;
@@ -190,7 +190,7 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     else if (!state.latest || at > state.latest.at) {
       state.latest = { id, at, from, text: text.slice(0, 8000) };
       scan.answerable = request !== "unsure";
-    }
+    } else if (at === state.latest.at && id !== state.latest.id) scan.answerable = false;
   }
 }
 

@@ -362,6 +362,28 @@ test("no reply target is offered when the latest sender is missing or ambiguous"
   }
 });
 
+test("no message is the latest when people sent several at the same newest time", async t => {
+  const first = { ...incoming, messageText: "Can we talk?" };
+  const second = { ...incoming, messageId: "bc", messageText: "We have already hired someone." };
+  const later = "2026-05-01T00:00:00Z";
+  let pages: unknown[][] = [];
+  t.mock.method(globalThis, "fetch", async (request: Request) => {
+    const page = Number((await request.json()).arguments.page_token ?? 0);
+    return Response.json({ successful: true, data: { messages: pages[page], nextPageToken: pages[page + 1] && String(page + 1) } });
+  });
+  const read = () => createComposio(options).readThread("abc", signal);
+  for (pages of [[[first, second]], [[second, first]], [[first], [second]], [[first, second], [first]],
+    [[{ ...first, messageTimestamp: "2026-03-01T10:00:00Z" }, first], [second]]]) assert.deepEqual(await read(), { status: "reply" });
+  pages = [[first], [{ ...second, messageText: "Please remove me from your list." }]];
+  assert.deepEqual(await read(), { status: "optout" });
+  // One message can come twice, and only people's messages count.
+  for (pages of [[[first], [first]], [[first, { ...second, labelIds: ["SENT"] }]], [[first, { ...second, subject: "Automatic reply: Project" }]]]) {
+    assert.equal((await read()).latest?.id, first.messageId);
+  }
+  pages = [[first, second], [{ ...first, messageId: "cd", messageTimestamp: later }]];
+  assert.equal((await read()).latest?.id, "cd");
+});
+
 test("spam and machine mail can stop follow-ups without replacing a person's reply target", async t => {
   const person = { ...incoming, messageText: "When are you free?" };
   const newer = { ...incoming, messageId: "bc", messageTimestamp: "2026-05-01T00:00:00Z", messageText: "No details" };
