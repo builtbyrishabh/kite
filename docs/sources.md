@@ -4,7 +4,7 @@ Start in **Jobs** or **Clients**. Job sources are set up under **You → Searche
 
 ## What a scan reads
 
-The [search plan](../src/core/search-plan.ts) selects feeds by work type. **Any work type** includes both groups.
+The [search plan](../src/core/search-plan.ts) selects feeds by work type. **Jobs and client projects** includes both groups.
 
 | Enabled searches | Public feeds |
 | --- | --- |

@@ -12,7 +12,7 @@ export const copySchema = z.strictObject({
   summary: z.string().trim().max(700),
 });
 
-export type MaterialCopy = z.infer<typeof copySchema>;
+type MaterialCopy = z.infer<typeof copySchema>;
 type Support = { quote: string; proofs: string[] };
 export interface Materials {
   version: string;

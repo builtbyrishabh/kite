@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Bot, CircleCheck, FileText, LockKeyhole, RefreshCw } from "lucide-react";
+import { dailySends } from "../core/model.ts";
 import { edits } from "./edits.ts";
 import { Field, Input } from "./fields.tsx";
 import { account, providerState } from "./providers.ts";
@@ -30,7 +31,7 @@ function Limits() {
   const { data, go } = useKite();
   const { settings, sentToday } = data;
   return <Section title="Limits"><div className="list">
-    <div className="service"><div className="grow"><strong>5 sends in 24 hours</strong>
+    <div className="service"><div className="grow"><strong>{dailySends} sends in 24 hours</strong>
       <p className="muted">Every attempt counts: email, WhatsApp and LinkedIn. {sentToday} used in the last 24 hours.</p></div></div>
     <div className="service"><div className="grow"><strong>{settings.clients.perDay} {settings.clients.perDay === 1 ? "company" : "companies"} a day</strong>
       <p className="muted">{settings.clients.enabled ? "Each gets one email with up to two follow-ups after your approval, or a message you send yourself." : "Kite is not looking for companies now."}</p></div>

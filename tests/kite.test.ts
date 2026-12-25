@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
 import { Kite, type Dependencies } from "../src/core/kite.ts";
-import { initialSettings, readSettings } from "../src/core/model.ts";
-import type { AgentProvider, JobSource, Listing, MailAdapter, ThreadState } from "../src/core/ports.ts";
+import { dailySends, initialSettings, readSettings } from "../src/core/model.ts";
+import type { AgentProvider, JobSource, Listing, Mail, MailAdapter, ThreadState } from "../src/core/ports.ts";
 import { Store } from "../src/storage/store.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
@@ -648,20 +648,57 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
 
 async function sentApplication(t: TestContext, readThread: MailAdapter["readThread"], deliveryFailures: MailAdapter["deliveryFailures"]) {
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
+  const letters: string[] = [];
+  const emails: Mail[] = [];
   const f = setup(t, { mailboxId: "account", recipient: "me@example.test",
     sources: () => [{ id: "hn-hiring", name: "Hiring", website: role.url, async fetch() { return [listing]; }, async verify() { return listing; } }],
     mail: { ...createComposio(), mode: "live",
-      async sendOutreach() { return { id: "abc", threadId: "def" }; }, readThread, deliveryFailures,
+      async sendOutreach(email) { emails.push(email); return { id: "abc", threadId: "def" }; }, readThread, deliveryFailures,
     },
-    async renderLetter() { return samplePDF(); },
+    async renderLetter({ body }) { letters.push(body); return samplePDF(); },
   });
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
   await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   await f.act({ type: "scan" });
   await f.approveAndSend();
-  return { f, listing };
+  return { f, listing, letters, emails };
 }
+
+test("a broken CV PDF stops the application", async t => {
+  let bytes = new Uint8Array();
+  const f = setup(t, { async renderLetter() { return samplePDF(); }, async renderCv() { return bytes; } });
+  const { openingId: id } = await f.app.act({ type: "addOpening", company: role.company, title: role.title, url: role.url, description: role.description });
+  await f.act({ type: "prepareMaterials", id, request: { letter: true, cv: true, brief: "", questions: [] } });
+  const { version, review } = f.state.jobs[0]!.materials!;
+  const download = (part: string) => f.app.act({ type: "downloadMaterials", id, version, fingerprint: review?.fingerprint, part });
+  for (const broken of [new Uint8Array(), samplePDF().slice(0, -20)]) {
+    bytes = broken;
+    for (const part of ["cv", "both"]) assert.deepEqual(await download(part), { error: "Could not prepare the requested CV." });
+  }
+  bytes = samplePDF();
+  assert.equal((await download("both")).documents?.length, 2);
+});
+
+test("a name of symbols gives a readable file name", async t => {
+  const f = setup(t, { async renderCv() { return samplePDF(); } });
+  const { openingId: id } = await f.app.act({ type: "addOpening", company: role.company, title: role.title, url: role.url, description: role.description });
+  for (const [name, file] of [["***", "Applicant-CV.pdf"], ["(Ada) Quill.", "Ada-Quill-CV.pdf"]]) {
+    const { settings } = f.state;
+    await f.act({ type: "configure", settings: { ...settings, profile: { ...settings.profile, name } } });
+    await f.act({ type: "prepareMaterials", id, version: f.state.jobs[0]?.materials?.version, request: { letter: false, cv: true, brief: "", questions: [] } });
+    const { version, review } = f.state.jobs[0]!.materials!;
+    const { documents } = await f.app.act({ type: "downloadMaterials", id, version, fingerprint: review?.fingerprint, part: "cv" });
+    assert.deepEqual(documents?.map(({ name }) => name), [file]);
+  }
+});
+
+test("the letter PDF leaves out the signature that ends the email", async t => {
+  const { f, letters, emails } = await sentApplication(t, async () => ({ status: "none" }), async () => new Set());
+  const { body } = f.state.jobs[0]!.draft!;
+  assert.deepEqual(letters, [body]);
+  assert.deepEqual(emails.map(email => email.body), [body + "\n\n" + f.state.settings.profile.name]);
+});
 
 test("a delivery failure outside the application thread blocks the address", async t => {
   const failures = new Set<string>();
@@ -760,6 +797,24 @@ test("public posts use a selected fact once and wait 72 hours between publicatio
   f.advance(73);
   await f.act({ type: "scan" });
   assert.equal(new Set(posts).size, 2);
+});
+
+test("a LinkedIn post takes one of the sends in 24 hours and waits when none is left", async t => {
+  for (const [used, published] of [[dailySends - 1, 1], [dailySends, 0]] as const) {
+    let posts = 0;
+    const f = setup(t, { publisher: { member: "demo", async publish() { posts++; return "ok"; } },
+      agents: [{ ...demoAgent(), async run(request) {
+        const input = request.input as { role?: string; evidence: string[] };
+        return input.role === "social" ? { body: input.evidence[0] + " Would that help your team?" }
+          : { verdict: "pass", findings: [], summary: "Supported" };
+      } }] });
+    f.feed([]);
+    await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 3 } });
+    await f.act({ type: "publicPosts", examples: f.state.settings.profile.evidence });
+    for (let i = 0; i < used; i++) assert.ok(f.store.claimOutreach("email-" + i, "Email", Date.now(), dailySends));
+    await f.act({ type: "scan" });
+    assert.deepEqual([posts, f.state.sentToday], [published, dailySends]);
+  }
 });
 
 test("an example that leaves the profile takes its publishing permission along", async t => {

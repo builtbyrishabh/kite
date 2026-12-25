@@ -123,7 +123,7 @@ export async function sendReply(chat: GroupChat, id: string, shown: string, db: 
   // The claim comes first, so a crash or a lost receipt never leads to a second reply.
   const key = "group-" + fingerprint(request.author);
   db.atomic(() => {
-    if (!db.claimOutreach(key, "WhatsApp · " + item.skill, now(), dailySends)) throw new Error("Kite has used its five sends in 24 hours. Send this one later.");
+    if (!db.claimOutreach(key, "WhatsApp · " + item.skill, now(), dailySends)) throw new Error(`Kite has used its ${dailySends} sends in 24 hours. Send this one later.`);
     db.put("conversations", { ...item, request: undefined, status: "unknown" });
   });
   try {

@@ -7,13 +7,13 @@ export function fingerprint(value: unknown): string {
 }
 
 const text = z.string().regex(/\S/);
-export const packetSchema = z.strictObject({
+const packetSchema = z.strictObject({
   task: text.max(6_000),
   work: text.max(120_000),
   evidence: z.array(text.max(30_000)).max(30),
 });
 
-export const verdictSchema = z.strictObject({
+const verdictSchema = z.strictObject({
   verdict: z.enum(["pass", "revise", "needs_context"]),
   summary: z.string(),
   findings: z.array(z.strictObject({
@@ -24,7 +24,7 @@ export const verdictSchema = z.strictObject({
 });
 
 export type ReviewPacket = z.input<typeof packetSchema>;
-export type Verdict = z.infer<typeof verdictSchema>;
+type Verdict = z.infer<typeof verdictSchema>;
 export type Review = Verdict & { fingerprint: string; reviewer: string };
 
 // Problems that Kite finds itself don't use a subscription.
