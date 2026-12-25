@@ -348,7 +348,8 @@ test("a letter-only chat follow-up preserves the current CV, form limits and job
     assert.equal(await page.getByLabel("Confirmed fact for this opening").inputValue(), fact);
     assert.equal(await page.getByLabel("Keep my current CV and form answers unchanged").isChecked(), true);
     await button(page, "Rewrite documents").click();
-    await button(page, "Confirm rewrite").click();
+    await button(page, "Confirm rewrite").and(page.locator(":focus")).waitFor({ timeout: 2000 });
+    await button(page, "Confirm rewrite").press("Enter");
     await button(page, "Download PDF bundle").waitFor();
     assert.ok((await page.getByLabel("Letter body").inputValue()).length < original.length);
     await button(page, "CV").click();
@@ -1720,6 +1721,87 @@ test("without a contact page the client action opens the website and a held cont
     await button(page, "I sent it").press("Enter");
     await page.getByText("Contacted", { exact: true }).waitFor();
     assert.equal(await page.getByRole("button", { name: /^Undo/ }).count(), 0);
+  });
+});
+
+test("Clear filters returns focus to search on both lists", async t => {
+  await workspace(t)(async page => {
+    for (const name of ["Jobs", "Clients"]) {
+      await button(page, name).press("Enter");
+      const search = page.getByLabel("Filter " + name.toLowerCase());
+      await search.fill("not-a-match");
+      await button(page, "Clear filters").press("Enter");
+      await search.and(page.locator(":focus")).waitFor({ timeout: 2000 });
+    }
+  });
+});
+
+function savedJobs(t: TestContext) {
+  return workspace(t, store => {
+    const now = Date.now();
+    store.atomic(() => {
+      for (let i = 1; i <= 105; i++) {
+        store.put("opportunities", manualOpening({ type: "addOpening", company: "Slate " + i, title: "Designer",
+          url: "https://slate.example.test/" + i, description: "Design a booking form for workshops." }, [], now - i));
+      }
+    });
+  });
+}
+
+test("Saved focuses the next row when a bookmark is removed", async t => {
+  await savedJobs(t)(async page => {
+    await button(page, "Jobs").press("Enter");
+    await button(page, "Saved").press("Enter");
+    await page.getByLabel("Filter jobs").fill("Slate");
+    await button(page, "Saved").and(page.locator('[aria-pressed="true"]')).waitFor();
+    await page.getByText("Showing 100 of 105").waitFor();
+    await button(page, "Remove from saved").nth(3).press("Enter");
+    await page.getByText("Showing 100 of 104").waitFor();
+    await page.locator(".job-row:focus").filter({ hasText: "Slate 5" }).waitFor({ timeout: 2000 });
+  });
+});
+
+test("Back after dismissal focuses the replacement or the last row", async t => {
+  await savedJobs(t)(async page => {
+    await button(page, "Jobs").press("Enter");
+    await page.getByLabel("Filter jobs").fill("Slate");
+    await page.getByRole("button", { name: /^Show 5 more/ }).press("Enter");
+    const rows = page.locator(".row-wrap .job-row");
+    for (const [at, next] of [[101, 103], [103, 104]] as const) {
+      await rows.nth(at).press("Enter");
+      await page.getByLabel("Application stage").selectOption("closed");
+      await button(page, "Update stage").press("Enter");
+      await button(page, "Undo").waitFor();
+      await button(page, "Back").press("Enter");
+      await rows.and(page.locator(":focus")).filter({ hasText: "Slate " + next }).waitFor({ timeout: 2000 });
+    }
+  });
+});
+
+test("equal additions and removals keep the focused result mounted", async t => {
+  await savedJobs(t)(async page => {
+    await button(page, "Jobs").press("Enter");
+    await page.getByLabel("Filter jobs").fill("Slate");
+    await page.getByText("Showing 100 of 105").waitFor();
+    await page.locator(".row-wrap .job-row").last().focus();
+    await page.evaluate(async () => {
+      const job = (await window.kite.snapshot()).jobs.find(j => j.company === "Slate 105")!;
+      await window.kite.act({ type: "addOpening", company: "Slate New", title: "Designer",
+        url: "https://slate.example.test/new", description: "Design a new booking form for workshops." });
+      await window.kite.act({ type: "stage", id: job.id, stage: "closed" });
+    });
+    await page.locator(".job-row").first().filter({ hasText: "Slate New" }).waitFor();
+    await page.getByText(/Showing \d+ of 105/).waitFor();
+    await page.locator(".job-row:focus").filter({ hasText: "Slate 100" }).waitFor({ timeout: 2000 });
+    await page.getByLabel("Filter jobs").focus();
+    await page.getByText("Showing 100 of 105").waitFor();
+    await page.evaluate(async () => {
+      for (let i = 0; i < 12; i++) {
+        await window.kite.act({ type: "addOpening", company: "Slate Extra " + i, title: "Designer",
+          url: "https://slate.example.test/extra/" + i, description: "Design a booking form for workshops." });
+      }
+    });
+    await page.getByText("Showing 100 of 117").waitFor();
   });
 });
 
