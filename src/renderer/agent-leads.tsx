@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ArrowUpRight, Clipboard, Plus } from "lucide-react";
 import { existingOpening } from "../core/opening-key.ts";
 import { discoveryTerm } from "../core/sourcing.ts";
-import { OpeningForm } from "./home.tsx";
+import { OpeningForm } from "./jobs.tsx";
 import { Section, Time, useKite } from "./ui.tsx";
 
 const example = {

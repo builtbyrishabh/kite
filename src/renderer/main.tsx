@@ -227,7 +227,7 @@ function App() {
         if (result.error) { toast(result.error, true); return; }
         if (command.type === "addOpening" && result.openingId) {
           const id = result.openingId;
-          navigate(current => open(current, { job: { id, tab: "Application" } }));
+          navigate(current => open(current, { job: { id, tab: command.project ? "Contact" : "Application" } }));
         }
         if (command.type === "applicationFiles" || command.type === "downloadMaterials") {
           if (!result.documents) throw new Error("Missing application files");

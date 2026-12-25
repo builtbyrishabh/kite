@@ -52,7 +52,7 @@ export function ReviewResult({ review, children }: { review?: Review; children?:
       <p><strong>{review ? verdicts[review.verdict] : "Not checked yet"}</strong>
         {review ? " · " + review.summary : " · The Reviewer compares the text with your facts before you can approve it."}</p>
       {!!review?.findings.length && <ul className="bullets">{review.findings.map((finding, i) =>
-        <li key={i}>{finding.issue}{finding.fix !== finding.issue && " " + finding.fix}</li>)}</ul>}
+        <li key={i}>{finding.issue} {finding.evidence}{finding.fix !== finding.issue && " " + finding.fix}</li>)}</ul>}
       {children}
     </div>
   </div>;
