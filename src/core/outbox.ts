@@ -222,7 +222,7 @@ export class Outbox {
       if (problem) return problem;
     }
     if (item.review?.verdict !== "pass" || item.review.fingerprint !== outgoingFingerprint(item, binding)) {
-      return "Review the latest message before approving it.";
+      return "Check it again before you approve it.";
     }
   }
 
@@ -291,7 +291,7 @@ export class Outbox {
     this.#db.atomic(() => {
       const item = this.#get(id);
       if (item.state !== "approved" || item.pending) throw new Error("This message can no longer be undone.");
-      this.#withdraw(item);
+      this.#withdraw(item, `You took this ${item.kind === "reply" ? "answer" : "email"} back. Tick it on Today to send it.`);
     });
   }
 
@@ -316,7 +316,7 @@ export class Outbox {
       const item = this.#get(id);
       if (item.version !== version || item.pending || !["waiting", "approved"].includes(item.state) ||
           (item.kind !== "pitch" && messages.length !== 1)) throw new Error("Reopen the latest message.");
-      this.#withdraw({ ...item, messages, version: crypto.randomUUID(), review: undefined });
+      this.#withdraw({ ...item, messages, version: crypto.randomUUID(), review: undefined }, item.problem);
     });
   }
 

@@ -32,7 +32,7 @@ test("the emulator sends, drafts and reads a deterministic reply without network
   assert.ok(threadId);
   const state = await adapter.readThread!(threadId, signal);
   assert.equal(state.status, "reply");
-  assert.equal(state.latest?.from, "team@example.test");
+  assert.equal(state.latest?.from, application.to);
   assert.ok(state.latest.text);
   assert.ok(state.latest.at > before);
   assert.deepEqual(await adapter.readThread!(threadId, signal), state);

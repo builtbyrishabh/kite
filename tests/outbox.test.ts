@@ -8,6 +8,7 @@ import { MailNotSent, type MailAdapter, type MailReceipt, type ThreadStatus } fr
 import { fingerprint } from "../src/core/review.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
+import { newChoices } from "../src/renderer/queue.ts";
 import { Store } from "../src/storage/store.ts";
 
 const day = 86_400_000;
@@ -265,6 +266,36 @@ test("a blocked answer notices on the next check that its account is back", asyn
   f.gmail.asked = 0;
   for (let i = 0; i < 30; i++) { f.minutes(1); await f.app.tick(); }
   assert.equal(f.gmail.asked, 0, "Kite only asks while something depends on it.");
+});
+
+test("what the user took back stays unticked after a restart, also once it is edited and checked", async t => {
+  const f = setup(t);
+  const one = f.add("hi@one.test"), two = f.add("hi@two.test"), answer = f.add("hi@four.test", "reply");
+  const files: Outgoing = { ...f.store.get("outbox", f.add("hi@three.test", "application").id)!, attachments: true, resumeId: "resume" };
+  files.messages.length = 1;
+  const application = { id: files.id, fingerprint: outgoingFingerprint(files, "emulator") };
+  f.store.put("outbox", { ...files, review: { ...files.review!, fingerprint: application.fingerprint } });
+  const all = [one, two, application, answer];
+  const item = ({ id }: { id: string }) => f.app.snapshot().outbox.find(row => row.id === id)!;
+  // The window starts without any choices.
+  const ticked = () => newChoices(f.app.snapshot().outbox, new Map(), true).filter(([, choice]) => choice.ticked).map(([id]) => id).sort();
+  assert.deepEqual(ticked(), [one.id, two.id, application.id].sort());
+  await f.approve(...all);
+  for (const { id } of all) assert.deepEqual(await f.app.act({ type: "undo", id }), {});
+  const back = "You took this email back. Tick it on Today to send it.";
+  assert.deepEqual(all.map(row => item(row).problem), [back, back, back, "You took this answer back. Tick it on Today to send it."]);
+  assert.ok(all.every(row => item(row).canApprove));
+  assert.deepEqual(ticked(), []);
+
+  f.store.put("prospects", { id: "one.test", company: "Example", website: "https://one.test", source: { id: "demo", name: "Launches" }, reasons: [], score: 1,
+    signal: { kind: "launch", text: "Launched", url: "https://one.test", at: "" }, firstSeen: 1, lastSeen: 1, stage: "ready", outgoing: one.id });
+  const { version, messages, proof } = item(one);
+  assert.deepEqual(await f.app.act({ type: "editOutgoing", id: one.id, version, messages: messages.map(row => ({ ...row, body: "Hello,\n" + proof + footer })) }), {});
+  assert.equal(item(one).problem, "Check it again before you approve it.");
+  assert.deepEqual(await f.app.act({ type: "reviewOutgoing", id: one.id, version: item(one).version }), {});
+  assert.deepEqual([item(one).canApprove, item(one).problem, ticked()], [true, back, []]);
+  await f.approve({ id: one.id, fingerprint: item(one).fingerprint }, two);
+  assert.deepEqual([item(one), item(two)].map(row => [row.state, f.store.get("outbox", row.id)?.problem]), [["approved", undefined], ["approved", undefined]]);
 });
 
 test("a late answer about the account never replaces a newer one", async t => {

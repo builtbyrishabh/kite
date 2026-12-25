@@ -112,11 +112,12 @@ test("the sample goes from public leads to an answered reply without an account 
   const store = new Store(":memory:");
   t.after(() => store.close());
   const alerts: string[] = [];
+  const bodies: string[] = [];
   let minutes = 0;
   const app = new Kite({ store, now: () => Date.now() + minutes * 60_000, demo: true, agents: [demoAgent()], sources: () => [{
     id: "empty", name: "Empty", website: "https://example.test", async fetch() { return []; },
   }], mail: createComposio(), leads: () => createLeadSources({ demo: true, transport: async () => assert.fail("network") }), site: demoSite(),
-    changed() {}, notify(title) { alerts.push(title); }, async open() { assert.fail("browser"); } });
+    changed() {}, notify(title, body) { alerts.push(title); bodies.push(body); }, async open() { assert.fail("browser"); } });
   const minuteLater = () => { minutes++; return app.tick(); };
   const stages = () => Object.fromEntries(app.snapshot().prospects.map(({ company, stage }) => [company, stage]));
 
@@ -128,7 +129,8 @@ test("the sample goes from public leads to an answered reply without an account 
   });
   assert.deepEqual([clientRun?.state, clientRun?.ready, clientRun?.held, clientRun?.added], ["completed", 4, 2, 9]);
   assert.deepEqual(alerts, ["3 emails are ready for your approval. 1 message is ready to send yourself."]);
-  assert.equal(inbox[0]?.title, alerts[0]);
+  assert.deepEqual(bodies, ["Check the recipients and texts in Kite. Nothing is sent before you approve it. You send the other message yourself."]);
+  assert.deepEqual([inbox[0]?.title, inbox[0]?.body], [alerts[0], bodies[0]]);
   assert.ok(prospects.every(({ stage, held }) => (stage === "held") === !!held));
   assert.ok(outbox.every(({ canApprove, messages }) => canApprove && messages.length === 3));
   assert.deepEqual(new Set(activity.map(({ role }) => role)), new Set(["scout", "researcher", "writer", "reviewer"]));
@@ -151,7 +153,8 @@ test("the sample goes from public leads to an answered reply without an account 
     assert.match(body, /^The closest project is this one\.[^]*still have to check my availability and will confirm/);
     assert.doesNotMatch(body, /demo|\?/);
     assert.match(decide?.[0] ?? "", /start/);
-    assert.ok(app.snapshot().outbox.find(({ id }) => id === answer)?.canApprove);
+    const { canApprove, to, originalTo, warning } = app.snapshot().outbox.find(({ id }) => id === answer)!;
+    assert.deepEqual([canApprove, to, warning], [true, originalTo, undefined]);
   }
   const { id, fingerprint } = app.snapshot().outbox.find(({ kind }) => kind === "reply")!;
   await app.act({ type: "approve", sender: app.snapshot().mail.account, items: [{ id, fingerprint }] });
@@ -1222,6 +1225,7 @@ test("a company without a general address gets one message that the user sends",
   assert.deepEqual([attempts, research?.quote], [[start], manual], "It costs a start and needs the same evidence.");
   assert.equal(f.app.snapshot().outbox.length, 0);
   assert.deepEqual(f.alerts, ["1 message is ready to send yourself."]);
+  assert.equal(f.store.list("notices")[0]?.body, "Check the recipients and texts in Kite. You send the message yourself.");
   const requests = JSON.stringify(f.calls.filter(({ input }) => input.role !== "client-research"));
   assert.match(requests, /contact form/);
   assert.doesNotMatch(requests, /42 Kite Lane|Alex|line about refusing|up to two follow-ups|search over old orders/);
