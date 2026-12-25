@@ -3,6 +3,7 @@ import type { Prospect } from "../core/clients/model.ts";
 import type { Outgoing } from "../core/outbox.ts";
 import type { ClientRun, Conversation, Outreach, Activity, Chat, MailHold, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
 import { readSettings, settingsSchema } from "../core/model.ts";
+import { companyKey } from "../core/opening-key.ts";
 import { fingerprint } from "../core/review.ts";
 
 type Records = {
@@ -41,7 +42,8 @@ export class Store {
       UPDATE deliveries SET status='unknown' WHERE status='pending';
       UPDATE scans SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
     `);
-    this.#holdEarlierMail();
+    const version = Number(this.#db.prepare("PRAGMA user_version").get()?.user_version);
+    if (version < 1) this.#holdEarlierMail(1);
     if (Number(this.#db.prepare("PRAGMA user_version").get()?.user_version) < 2) {
       this.atomic(() => this.#db.exec(`
         CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -51,20 +53,25 @@ export class Store {
         PRAGMA user_version = 2;
       `));
     }
+    if (version < 3) this.#holdEarlierMail(3);
     this.#db.exec("UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running'");
   }
 
-  // Earlier versions kept an unknown email without holding its opening. Run once, so a released hold stays released.
-  #holdEarlierMail() {
-    if (this.#db.prepare("PRAGMA user_version").get()?.user_version) return;
+  // Earlier versions kept an unknown email without holding its opening. Every opening with a draft that could be the
+  // one is held. Step 1 goes by the address. Step 3 covers a listing that has lost or changed it since, and goes by
+  // the company on the delivery. Each runs once, so a released hold stays released.
+  #holdEarlierMail(step: 1 | 3) {
     this.atomic(() => {
-      const unknown = new Set(this.#db.prepare("SELECT key FROM deliveries WHERE key LIKE 'outreach-email-%' AND status='unknown'")
-        .all().map(row => row.key));
-      for (const job of unknown.size ? this.list("opportunities") : []) {
-        // Openings can share an address. Any of them with a draft may be the one Kite emailed.
-        if (job.draft && job.invitation && unknown.has("outreach-email-" + fingerprint(job.invitation.toLowerCase()))) this.holdMail(job);
+      const unknown = this.#db.prepare("SELECT key, label FROM deliveries WHERE key LIKE 'outreach-email-%' AND status='unknown'").all();
+      const keys = new Set(unknown.map(row => row.key));
+      const companies = new Set(unknown.map(row => companyKey(String(row.label).replace("Application · ", ""))));
+      for (const job of unknown.length ? this.list("opportunities") : []) {
+        if (!job.draft) continue;
+        const addressed = job.invitation && keys.has("outreach-email-" + fingerprint(job.invitation.toLowerCase()));
+        const untracked = job.stage === "new" || job.stage === "closed";
+        if (step === 1 ? addressed : !addressed && untracked && companies.has(companyKey(job.company))) this.holdMail(job);
       }
-      this.#db.exec("PRAGMA user_version = 1");
+      this.#db.exec("PRAGMA user_version = " + step);
     });
   }
 
