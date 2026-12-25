@@ -12,8 +12,8 @@ const wanted = /\b(?:hir(?:e|ing)|freelanc\w*|contract\w*|devs?|developers?|engi
 // Somebody offers work, tells about the past or does not pay.
 const other = /\b(?:for hire|hire me|(?:anyone|who(?:['’]s| is)|was|were|not|\w+n['’]t|no longer) hiring|open to work|(?:^|i(?:['’]m| am) )available|i offer|looking for (?:\S+ ){0,2}(?:work|jobs?|roles?|gigs?|clients|opportunit\w+)|unpaid|volunteer\w*|intern(?:s|ships?)?|for free|free help)\b/i;
 // Neither a request nor something to answer. A later message like this ends a request, and so does one like "filled".
-const over = /\b(?:hired|found (?:some(?:one|body)|(?:an?|our) (?:\S+ ){0,2}(?:dev\w*|engineer|freelancer|expert|person))|(?:do not|don['’]?t) (?:reply|answer|respond|contact|write|message)|no bots)\b|^\W*stop\W*$/i;
-const filled = /\b(?:filled|closed|taken|sorted|no longer|not needed|never ?mind)\b/i;
+const over = /\b(?:(?<!(?:not|n['’]t)(?: yet| been)? )(?:hired|found (?:some(?:one|body)|(?:an?|our) (?:\S+ ){0,2}(?:dev\w*|engineer|freelancer|expert|person)))|(?:do not|don['’]?t)\s+(?:reply|answer|respond|contact|write|message|send (?:\S+ )?(?:repl(?:y|ies)|messages?))|(?<!(?:got|had|still|were) )no (?:bots|replies)|leave me alone)\b|^\W*stop\W*$/i;
+const filled = /(?<!(?:not|n['’]t)(?: yet| been)? )\b(?:filled|closed|taken|sorted|no longer|not needed|never ?mind)\b/i;
 
 export class AccountChanged extends Error {}
 
@@ -24,9 +24,19 @@ function requestedSkill(text: string, skills: string[]) {
 }
 
 // What Kite knows about the group it may watch now, with the account it was allowed for
-export function conversations(db: Store) {
+function conversations(db: Store) {
   const { group } = db.outreach();
   return db.list("conversations").filter(c => c.group === group?.id && (!c.request || c.request.account === group.account));
+}
+
+// The cards on Today. Earlier versions had more states, and nothing waits for the user in those.
+export function waiting(db: Store) {
+  return conversations(db).filter(c => ["open", "unknown", "handoff"].includes(c.status));
+}
+
+// One reply per person, ever, in whichever group. Conversations of earlier versions count too.
+function written(db: Store, sender: string) {
+  return db.list("conversations").some(c => c.status !== "open" && c.status !== "dismissed" && c.author === fingerprint([c.group, sender]));
 }
 
 // The account can change while Kite reads, so it is checked on both sides. Another one turns the group off.
@@ -67,8 +77,8 @@ export async function watchGroup(chat: GroupChat, db: Store, { name, skills }: S
     const author = fingerprint([group.id, m.author]);
     const skill = m.at > Math.max(group.since, now() - requestLife) && requestedSkill(m.text, skills);
     // Earlier versions kept a receipt by message and a request for no replies by account.
-    if (!skill || known.some(c => c.id === id || (c.author === author && c.status !== "dismissed")) ||
-        [fingerprint(m.author), id].some(key => db.hasDelivery("outreach-group-" + key)) ||
+    if (!skill || known.some(c => c.id === id || (c.author === author && c.status === "open")) ||
+        written(db, m.author) || db.hasDelivery("outreach-group-" + id) ||
         accounts.some(account => db.repliesStopped(fingerprint([group.id, account, m.author])))) continue;
     const reply = "Hi, I’m Kite, an automated assistant for " + name + ". This looks relevant to their " + skill +
       " work. What would you like the first version to do?";
@@ -104,9 +114,9 @@ export async function sendReply(chat: GroupChat, id: string, shown: string, db: 
     db.put("conversations", { ...conversation, status: "dismissed" });
     throw new Error(reason + " Kite closed the request and sent nothing.");
   }
-  // One reply per person, ever, in whichever group. The claim comes first, so a crash or a lost receipt never leads to a second one.
+  if (written(db, request.author)) throw new Error("Kite has already written to this person. Nothing was sent.");
+  // The claim comes first, so a crash or a lost receipt never leads to a second reply.
   const key = "group-" + fingerprint(request.author);
-  if (db.hasDelivery("outreach-" + key)) throw new Error("Kite has already written to this person. Nothing was sent.");
   db.atomic(() => {
     if (!db.claimOutreach(key, "WhatsApp · " + conversation.skill, now(), 5)) throw new Error("Kite has used its five sends in 24 hours. Send this one later.");
     db.put("conversations", { ...conversation, status: "unknown" });

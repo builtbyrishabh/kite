@@ -1,6 +1,6 @@
 import { Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
 import { selectExample } from "./outgoing-text.ts";
-import { AccountChanged, conversations, requestLife, sendReply, watchGroup } from "./group.ts";
+import { AccountChanged, requestLife, sendReply, waiting, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
 import { MailNotSent, type ThreadStatus } from "./ports.ts";
@@ -237,8 +237,7 @@ export class Kite {
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
-        // Earlier versions had more states. Nothing waits for the user in those.
-        conversations: conversations(this.#db).filter(c => ["open", "unknown", "handoff"].includes(c.status)).map(c => this.#sending.get(c.id)?.card ?? c) },
+        conversations: waiting(this.#db).map(c => this.#sending.get(c.id)?.card ?? c) },
       mail: {
         mode: mail?.mode ?? "unavailable", recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
@@ -319,7 +318,6 @@ export class Kite {
     const parsed = commands.safeParse(input);
     if (!parsed.success) return { error: "Check your entries. A required field is missing or invalid." };
     const cmd = parsed.data;
-    if (this.#closing) return { error: "Kite is closing." };
     if (cmd.type === "cancel") { this.cancel(); return {}; }
     const local = localCommands.has(cmd.type) || (cmd.type === "outreach" && !cmd.email && !cmd.group);
     if (this.#db.outreach().paused && blockedWhilePaused.has(cmd.type)) {
@@ -483,15 +481,16 @@ export class Kite {
       return;
     }
     if (cmd.type === "endConversation") {
-      const thread = conversations(this.#db).find(c => c.id === cmd.id);
-      if (!thread) throw new Error("Conversation unavailable.");
+      const thread = waiting(this.#db).find(c => c.id === cmd.id);
+      if (!thread) return; // A second click. The card is gone already.
       this.#db.put("conversations", { ...thread, request: undefined, status: thread.status === "open" ? "dismissed" : "answered" });
       return;
     }
     if (cmd.type === "sendReply") {
       const { chat } = this.#deps;
+      if (this.#closing) return { error: "Kite is closing." };
       if (!chat || demo) throw new Error("WhatsApp unavailable.");
-      const item = conversations(this.#db).find(c => c.id === cmd.id);
+      const item = waiting(this.#db).find(c => c.id === cmd.id);
       if (!item) throw new Error("This request is no longer open.");
       if (this.#sending.has(cmd.id)) return { error: "Kite is already sending this reply." };
       const stop = new AbortController();

@@ -136,6 +136,7 @@ const requests = [
   "Seeking technical cofounder or contractor, stack is Node and React",
   "Can anyone fix our React checkout for $500?",
   "Small fee for whoever sets up Postgres backups for us",
+  "We haven't found a TypeScript developer yet, still looking", "Got no replies yesterday, so again: who can help with React? Paid",
   "Friend's company wants a chatbot over their PDFs (RAG). Anyone up for it?",
 ];
 const chatter = [
@@ -149,6 +150,7 @@ const chatter = [
   "We are not hiring React developers anymore", "We hired a React dev last month, finally", "My old boss was hiring Node developers by the dozen",
   "Paid React internship at our office", "Looking for a React dev for an unpaid side project", "Can someone review my React homework for free?",
   "Need a paid TypeScript developer. Please do not reply here, my site has a form", "Hiring a React dev, no bots please",
+  "Hiring a React dev. No replies please, use the form", "Need a React dev. Please do not send any replies", "React devs get paid nothing here, leave me alone",
   "Looking for feedback on my RAG article", "Is Next.js still the best choice for a blog?", "Can someone share the link to the Next.js meetup?",
   "The React workshop costs $15 at the door",
 ];
@@ -215,6 +217,14 @@ test("Kite reads the group again after the click and drops a request that is gon
     ["found", later("We found a great TypeScript dev"), over],
     ["refused", later("Don’t contact me here"), over],
     ["only stop", later("Stop!!"), over],
+    ["no replies", later("No replies please"), over],
+    ["please none", later("Please, no replies"), over],
+    ["no messages", later("Don’t send me messages"), over],
+    ["none yet", later("Still no replies? Don’t send a CV, a link is enough")],
+    ["any replies", later("Please do not\nsend any replies"), over],
+    ["alone", later("Leave me alone"), over],
+    ["not filled", later("Not filled yet, still looking. It hasn’t been taken")],
+    ["not found", later("We have not hired anyone and haven’t found a dev")],
     ["another stop", later("Where is the bus stop?")],
     ["more details", later("We found an issue in the old code, and don’t mind remote")],
     ["somebody else", later("Filled? Do not reply!", { author: "reader" })],
@@ -462,8 +472,8 @@ test("one person’s repeated or renumbered messages make one request", async t 
   await f.poll([message("ask"), message("ask"), renamed, message("repeat", { author: "ask", at: start - hour })]);
   await f.poll([renamed, message("ask")]);
   assert.deepEqual([f.waiting.length, f.alerts.length], [1, 1]);
-  // Once it is not relevant, a different request from the same person may be.
-  await f.end("ask");
+  // Once it is not relevant, a different request from the same person may be. A second click changes nothing.
+  assert.deepEqual([await f.end("ask"), await f.end("ask")], [{}, {}]);
   await f.poll([message("ask"), message("next", { author: "ask" })]);
   assert.deepEqual(f.waiting.map(c => c.id), [hashed("next")]);
 });
@@ -500,12 +510,11 @@ test("people from earlier versions stay respected", async t => {
       author: fingerprint([group, status]), skill: "TypeScript", at: 10, status, lastReply: "first-" + status }));
     old.prepare("INSERT INTO group_stops VALUES(?)").run(fingerprint([group, fingerprint("linked"), "opted-out"]));
     // A crash in between left a claim without a conversation.
-    const receipt = old.prepare("INSERT INTO deliveries VALUES(?,?,?,?,NULL)");
-    for (const key of [hashed("claimed"), fingerprint("claimed-person")]) receipt.run("outreach-group-" + key, "WhatsApp", 10, "unknown");
+    old.prepare("INSERT INTO deliveries VALUES(?,?,?,?,NULL)").run("outreach-group-" + hashed("claimed"), "WhatsApp", 10, "unknown");
     old.close();
   });
   assert.deepEqual(f.waiting.map(c => c.status), ["unknown", "handoff"]);
-  const page = [...states, "opted-out", "claimed-person", "newcomer"].map(author => message("new-" + author, { author })).concat(message("claimed", { author: "claimer" }));
+  const page = [...states, "opted-out", "newcomer"].map(author => message("new-" + author, { author })).concat(message("claimed", { author: "claimer" }));
   await f.poll(page);
   assert.deepEqual(f.waiting.map(c => c.status), ["open", "unknown", "handoff"]);
   for (const id of ["claimed", ...states.map(status => "old-" + status)]) assert.match((await f.send(id)).error ?? "", /no longer open/);
@@ -519,6 +528,11 @@ test("people from earlier versions stay respected", async t => {
   f.db.allow({ ...f.db.outreach(), group: { ...f.db.outreach().group!, since: 0 } });
   await f.poll(page);
   assert.deepEqual(f.waiting.filter(c => c.request).map(c => c.id), [hashed("new-newcomer")]);
+  // Another group has the same people too. Kite never wrote to the newcomer.
+  await f.watch("666666@g.us");
+  f.now++;
+  await f.poll([...states, "newcomer"].map(author => message("there-" + author, { author, at: f.now })));
+  assert.deepEqual(f.waiting.map(c => c.request?.id), ["there-newcomer"]);
 });
 
 test("group adapter reads people’s own messages of one group and hands the exact reply to the companion", async () => {
