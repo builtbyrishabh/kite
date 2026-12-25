@@ -162,6 +162,8 @@ export class Kite {
     const settings = this.#db.settings();
     const permission = this.#db.outreach();
     const scans = this.#db.list("scans", 20);
+    const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings));
+    const sending = outbox.find(item => item.pending && item.owner.type === "opening")?.owner.id;
     const jobs = this.#db.list("opportunities").sort(rank);
     const activity = this.#db.list("activity", 100);
     // A previous version of Kite may have reviewed the same text against different criteria.
@@ -179,12 +181,13 @@ export class Kite {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
       jobs, scans, inbox: this.#db.list("notices", 80), activity,
       team: teamActivity(activity, this.#busy), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
-      prospects: this.#db.list("prospects"), outbox: this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings)), clientRun: this.#db.list("client_runs", 1)[0],
+      prospects: this.#db.list("prospects"), outbox, clientRun: this.#db.list("client_runs", 1)[0],
       discovery: this.#session.snapshot(now()),
       chat: this.#db.list("chat", 40), providers: this.#providers,
       busy: this.#busy, nextScan: permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now()),
       deliveries: this.#db.deliveries(),
-      mailHolds: this.#db.list("mail_holds").map(hold => hold.id),
+      // An email still on its way has no outcome to check yet.
+      mailHolds: this.#db.list("mail_holds").map(hold => hold.id).filter(id => id !== sending),
       applicationResume: this.#db.applicationResume(),
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
