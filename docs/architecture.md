@@ -76,7 +76,7 @@ The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commit
 | `email_consent` | Account and digest recipient binding |
 | `application_resume` | One optional PDF selected for employers, filename and version ID. Only the name and ID enter workspace snapshots. |
 | `outreach` | Channel permissions and account bindings |
-| `conversations` | One row per WhatsApp request: hashed message and person, skill, time and state. The request text, the sender ID and the prepared reply stay only while the user decides. Kite removes them from the workspace after a day, or at the next start if it was closed. |
+| `conversations` | One row per WhatsApp request: hashed message and person, skill, time and state. The request text, what the person wrote since, the sender ID and the prepared reply stay only while the user decides. Kite removes them from the workspace after a day, or at the next start if it was closed. |
 | `group_stops` | Hashed group, account and author of everyone who asked an earlier version for no replies. Kite only reads it, for every account that was ever allowed. |
 | `prospects` | Companies, public buying signals, research, contact evidence and current stage |
 | `client_runs` | Client searches, source results and counts of new, ready and held prospects |

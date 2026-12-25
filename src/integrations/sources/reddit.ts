@@ -1,4 +1,4 @@
-import { withDeadline } from "../deadline.ts";
+import { withDeadline } from "../../core/deadline.ts";
 import { z } from "zod";
 import { SourceError, type CommunityPost, type CommunitySource } from "../../core/ports.ts";
 import { communityName } from "../../core/sourcing.ts";

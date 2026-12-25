@@ -35,7 +35,7 @@ function setup(t: TestContext, changes: Partial<Dependencies> = {}) {
   let kite = new Kite(deps);
   t.after(() => { deps.store.close(); rmSync(dir, { recursive: true, force: true }); });
   return {
-    get app() { return kite; }, get alerts() { return alerts; },
+    get app() { return kite; }, get alerts() { return alerts; }, get store() { return deps.store; },
     async approveAndSend() {
       const latest = kite.snapshot().outbox[0]!;
       assert.ok(latest.canApprove);
@@ -892,6 +892,58 @@ test("a new provider check cancels the old one and ignores its late result", asy
   assert.partialDeepStrictEqual(f.state.providers[0], { checking: true, ready: false });
   await refresh;
   assert.deepEqual(f.state.providers, connected);
+});
+
+test("closing stops whatever runs and waits until nothing uses the store any more", { timeout: 20_000 }, async t => {
+  let started = Promise.withResolvers<void>();
+  // Needs a moment after it was asked to stop, like a program that is being ended
+  const hang = (signal: AbortSignal) => {
+    started.resolve();
+    return new Promise<never>((_, reject) => signal.addEventListener("abort", () => setTimeout(reject, 20, signal.reason)));
+  };
+  const never = async () => { started.resolve(); return new Promise<never>(() => {}); };
+  const board: JobSource = { id: "sample", name: "Sample", website: "https://jobs.example.org", fetch: hang };
+  const chat = { account: hang, read: async () => [], reply: async () => assert.fail("No reply") };
+  const scan = { type: "scan" };
+  const cases: Record<string, [Partial<Dependencies>, object?]> = {
+    "connecting a WhatsApp group": [{ chat }, { type: "outreach", email: false, group: "555555@g.us" }],
+    "a scan": [{ sources: () => [board] }, scan],
+    "a due scan": [{ sources: () => [board] }],
+    "a specialist": [{ agents: [{ ...demoAgent(), run: (_request, signal) => hang(signal) }] }, { type: "chat", question: "Which roles use TypeScript?" }],
+    "a page that never opens": [{ open: never }, { type: "searchWeb", browser: true, intent: "jobs", term: "TypeScript" }],
+  };
+  for (const [name, [changes, command]] of Object.entries(cases)) {
+    started = Promise.withResolvers();
+    const f = setup(t, changes);
+    const work = command ? f.app.act(command) : f.app.tick();
+    await started.promise;
+    await f.app.close();
+    assert.equal(f.app.busy, false, name);
+    f.restart(); // Closes the store
+    assert.deepEqual(await work, command && { error: "Task stopped." }, name);
+    assert.equal(f.state.activity[0]?.title, "Stopped", name);
+  }
+  // The user opens a company's website while Kite is closing already, whatever it still waits for.
+  const waits: Record<string, [Partial<Dependencies>, (app: Kite) => Promise<unknown>]> = {
+    "a scan": [{ sources: () => [board] }, app => app.act(scan)],
+    "a provider check": [{ agents: [{ ...demoAgent(), status: hang }] }, app => app.checkProviders().catch(() => {})],
+    "the account lookup": [{ mail: { ...createComposio(), mode: "live", account: hang }, mailboxId: "mailbox", recipient: "owner@example.test" }, app => app.checkProviders()],
+  };
+  for (const [name, [changes, start]] of Object.entries(waits)) {
+    started = Promise.withResolvers();
+    const f = setup(t, { ...changes, open: never });
+    f.store.put("prospects", { id: "example.test", company: "Example", website: "https://example.test", firstSeen: 1, lastSeen: 1, stage: "found",
+      signal: { kind: "launch", text: "Launch", url: "https://news.example", at: new Date(1).toISOString() }, source: { id: "news", name: "News" }, score: 0, reasons: [] });
+    const running = start(f.app);
+    await started.promise;
+    const closing = f.app.close();
+    await new Promise(resolve => setImmediate(resolve));
+    const opening = f.app.act({ type: "openProspect", id: "example.test", target: "website" });
+    await closing;
+    f.restart();
+    assert.deepEqual(await opening, { error: "Task stopped." }, name);
+    await running;
+  }
 });
 
 test("a digest and a scan cannot start while closing waits for a provider", async t => {

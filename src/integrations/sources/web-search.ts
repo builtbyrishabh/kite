@@ -1,4 +1,4 @@
-import { withDeadline } from "../deadline.ts";
+import { withDeadline } from "../../core/deadline.ts";
 import { z } from "zod";
 import { excludedSearchDomains, publicResult } from "../../core/sourcing.ts";
 import { SourceError, type WebHit, type WebSearch } from "../../core/ports.ts";

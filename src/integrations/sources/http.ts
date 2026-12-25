@@ -1,4 +1,4 @@
-import { withDeadline } from "../deadline.ts";
+import { withDeadline } from "../../core/deadline.ts";
 import type { JobSource, Listing } from "../../core/ports.ts";
 
 export type Transport = (url: string, options: RequestInit) => Promise<Response>;

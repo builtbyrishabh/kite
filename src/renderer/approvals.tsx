@@ -70,19 +70,23 @@ export function ChatCard({ item: { id, at, skill, status, request } }: { item: C
   const { run } = useActions();
   const paused = useData(data => data.paused);
   const sending = status === "sending";
+  const later = request?.later ?? [];
   const about = "chat-" + id; // Every card has the same buttons. A screen reader also says which request they belong to.
+  const described = later.length ? about + " " + about + "-later" : about;
   return <li className="approval">
     <h3 id={request ? undefined : about}>{skill} request in {request?.chat ?? "your WhatsApp group"}</h3>
     {request ? <>
-      <figure><figcaption className="muted">They wrote {moment(at)}</figcaption><blockquote id={about}>{request.text}</blockquote></figure>
+      <figure><figcaption className="muted">They wrote {moment(at)}</figcaption><blockquote dir="auto" id={about}>{request.text}</blockquote></figure>
+      {!!later.length && <figure id={about + "-later"}><figcaption className="muted">They also wrote</figcaption>
+        {later.map(({ id, text }) => <blockquote dir="auto" key={id}>{text}</blockquote>)}</figure>}
       <figure><figcaption className="muted">Kite would reply, for everyone in the group to see</figcaption><blockquote>{request.reply}</blockquote></figure>
     </> : <p>{status === "handoff" ? "Someone answered Kite’s reply. Read it in the group and answer there."
       : "WhatsApp didn’t confirm Kite’s reply. Check the group. Kite won’t send it again."}</p>}
     <div className="inline wrap">
-      {request && <button className="primary" aria-describedby={about} disabled={sending || paused}
+      {request && <button className="primary" aria-describedby={described} disabled={sending || paused}
         onClick={() => void run({ type: "sendReply", id, fingerprint: request.fingerprint }, "Reply sent")}>
         <Send size={15} aria-hidden/>{sending ? "Sending" : "Send reply"}</button>}
-      <button className="button" aria-describedby={about} disabled={sending} onClick={() => void run({ type: "endConversation", id })}>{request ? "Not relevant" : "Done"}</button>
+      <button className="button" aria-describedby={described} disabled={sending} onClick={() => void run({ type: "endConversation", id })}>{request ? "Not relevant" : "Done"}</button>
       {request && paused && !sending && <small>Kite is paused. Resume to send.</small>}
     </div>
   </li>;
