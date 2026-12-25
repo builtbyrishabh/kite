@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Lead } from "../ports.ts";
+import type { Lead, ThreadState } from "../ports.ts";
 
 export interface Prospect {
   id: string;
@@ -17,7 +17,7 @@ export interface Prospect {
   outgoing?: string;
   answer?: string;
   decide?: string[]; // What the drafted answer leaves to the user, such as a price or a date
-  reply?: { at: number; text: string };
+  reply?: ThreadState["latest"];
   stage: "found" | "drafting" | "ready" | "contacted" | "replied" | "won" | "held" | "closed";
   held?: string;
   attempts?: number[]; // Every start that spends today's budget, even if it failed

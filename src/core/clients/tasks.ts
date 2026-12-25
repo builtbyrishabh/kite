@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { roles, type Agent, type Role, type Settings } from "../model.ts";
 import { clean, publicListingText } from "../opening-key.ts";
-import { safeOutgoingText, selectExample, type Outgoing } from "../outbox.ts";
+import type { Outgoing } from "../outbox.ts";
+import { optOutLine, safeOutgoingText, selectExample } from "../outgoing-text.ts";
 import type { AgentProvider, SitePage } from "../ports.ts";
 import { reviewWork, type Review } from "../review.ts";
 import { copyIssues, literal, required, task } from "../specialists.ts";
@@ -93,10 +94,10 @@ function inventedWords(text: string, evidence: string[]) {
     .map(word => `“${word}” is not in the evidence. Remove it.`);
 }
 
-function copyProblems(text: string, limit: number, example: string, facts: string[], { profile }: Settings) {
+function copyProblems(text: string, limit: number, example: string, facts: string[], company: string, { profile }: Settings) {
   const problems = copyIssues(text, [example, ...facts], profile.years);
   if (text.trim().split(/\s+/).length > limit) problems.push(`Shorten this text to ${limit} words or fewer.`);
-  if (!safeOutgoingText(text, example)) problems.push("Remove links, addresses and phone numbers.");
+  if (!safeOutgoingText(text, example, company, profile.headline, ...profile.skills)) problems.push("Remove links, addresses and phone numbers.");
   if (profile.evidence.some(fact => fact !== example && repeats(text, fact) && !repeats(example, fact))) {
     problems.push("Use only the supplied example.");
   }
@@ -143,7 +144,6 @@ const pitchBrief = [
   "The supplied example is the only proof and the only past work it may mention.",
   "No flattery, empty phrases, invented facts, prices, promises, dates, links, contact details, recipient names or pretence of knowing them.",
 ].join(" ");
-const refusalLine = "This is a sales email. Reply “no” and I won't write again.";
 const pitchLimits = [80, 45, 45];
 const pitchDelays = [0, 4, 5]; // Days 0, 4 and 9
 
@@ -165,7 +165,7 @@ export async function writePitch(prospect: Prospect & Required<Pick<Prospect, "r
   const { signal: post, research: { need, quote } } = prospect;
   const company = publicListingText(prospect.company);
   const example = selectExample(examples(settings), [need, quote, post.text].join(" "));
-  const signature = [name, headline, address].join("\n") + "\n\n" + refusalLine;
+  const signature = [name, headline, address].join("\n") + "\n\n" + optOutLine;
   const context = pitchContext(prospect, settings);
   const { draft, review } = await settle(async (revision?: Revision<z.infer<typeof pitchResult>>) => {
     progress("Writer is drafting an email to " + company, "writer");
@@ -176,7 +176,7 @@ export async function writePitch(prospect: Prospect & Required<Pick<Prospect, "r
   }, async draft => {
     const facts = [quote, publicListingText(post.text), offer];
     const problems = [draft.subject, ...draft.bodies].flatMap((text, i) => [
-      ...copyProblems(text, i ? pitchLimits[i - 1]! : 15, example, facts, settings),
+      ...copyProblems(text, i ? pitchLimits[i - 1]! : 15, example, facts, company, settings),
       ...inventedWords(text, [company, headline, example, ...facts]),
     ]);
     if (draft.bodies[0]!.split("?").length !== 2) problems.push("Ask exactly one question in the first email.");
@@ -188,9 +188,9 @@ export async function writePitch(prospect: Prospect & Required<Pick<Prospect, "r
   return { messages, proof: example, review };
 }
 
-// The text of an email that Kite wrote, without the name, headline, address and refusal line below it.
+// The text of an email that Kite wrote, without the name, headline, address and opt-out line below it.
 function unsigned(body: string) {
-  return body.slice(0, Math.max(0, body.lastIndexOf("\n\n", body.lastIndexOf("\n\n" + refusalLine) - 1)));
+  return body.slice(0, Math.max(0, body.lastIndexOf("\n\n", body.lastIndexOf("\n\n" + optOutLine) - 1)));
 }
 
 const answerBrief = [
@@ -240,7 +240,7 @@ export async function writeAnswer(name: string, reply: string, pitch: Outgoing, 
     ].join(" "), { role: "answer", company, reply: quoted, earlier, example, offer, headline, revision }, signal);
   }, async draft => {
     const problems = [
-      ...copyProblems(draft.body, 120, example, [offer, ...earlier], settings),
+      ...copyProblems(draft.body, 120, example, [offer, ...earlier], company, settings),
       ...inventedWords(draft.body, [company, headline, example, offer, quoted, ...earlier]),
     ];
     if (commitment.test(draft.body.replace(example, ""))) problems.push("Leave prices, dates, times and agreements to the sender. List them in decide.");

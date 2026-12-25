@@ -3,7 +3,7 @@ import { messageLimit, optedOut, replyText } from "./replies.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { pdfBytes } from "../../core/commands.ts";
-import { AttachmentError } from "../../core/ports.ts";
+import { MailNotSent } from "../../core/ports.ts";
 import type { Mail, MailAdapter, MailPdf, MailReceipt, ThreadState, ThreadStatus } from "../../core/ports.ts";
 
 const endpoint = "https://backend.composio.dev/api/v3/tools/execute/";
@@ -113,8 +113,11 @@ const automatic = /^(?:out of (?:the )?office|automatic reply|auto[- ]?reply|aut
 const receiptSubject = /^(?:thank(?:s| you) for applying|application (?:received|confirmation)|we(?:['’]ve)? received your application)\b/i;
 
 function senderAddress(message: Metadata) {
-  const sender = (message.sender || header(message, "from")).trim();
-  return (/^[^<>\r\n]*<([^<>]+)>$/.exec(sender)?.[1] ?? sender).toLowerCase();
+  const sender = (message.sender || header(message, "from")).trim().toLowerCase();
+  const parts = /^([^<>\r\n]*)<([^<>]+)>$/.exec(sender);
+  if (!parts) return sender.indexOf("@") !== sender.lastIndexOf("@") ? "" : sender;
+  const name = parts[1]!.trim().replace(/^"|"$/g, "");
+  return name.includes("@") && name !== parts[2] ? "" : parts[2]!;
 }
 
 function subjectOf(message: Metadata) {
@@ -128,26 +131,22 @@ const noticeSubject = /^(?:warning:|delivery status notification \((?:delay|succ
 function deliveryStatus(message: Metadata) {
   const subject = subjectOf(message).replace(/^\[postmaster\]\s*/i, "");
   const body = message.messageText?.slice(0, messageLimit) ?? "";
+  if (/^action:[ \t]*failed\b/im.test(body)) return "bounced";
   if (noticeSubject.test(subject) ||
       /^(?:action: *(?:delayed|delivered|relayed|expanded)\b|status: *[24]\.|delivery incomplete\b)/im.test(body)) return "acknowledged";
   if (failedSubject.test(subject) ||
-      /^(?:action: *failed\b|(?:status: *|5\d\d +)5\.\d+\.\d+\b)/im.test(body)) return "bounced";
+      /^(?:status: *|5\d\d +)5\.\d+\.\d+\b/im.test(body)) return "bounced";
   return "reply";
 }
 
-const sales = /\b(?:sales|advertis\w*|solicit\w*|remov\w*|not interested|no interest|werbung|kein interesse)\b/i;
+const noReply = /^(?:no-?|donot)reply@/i;
 
-function inbound(message: Metadata, text: string, from: string): ThreadStatus {
-  const subject = subjectOf(message);
-  const autoSubject = automatic.test(subject);
-  const automated = autoSubject || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
-    (/^no-?reply@/i.test(from) && receiptSubject.test(subject));
-  if (automated && (sales.test(text) || sales.test(subject))) return "reply";
+function inbound(message: Metadata, text: string, subject: string, automated: boolean): ThreadStatus {
   const answer = text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject);
   if (optedOut(answer, message.messageText ?? "")) return "optout";
-  if ((!autoSubject && /\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject)) ||
-      /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
   if (automated) return "acknowledged";
+  if (/\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject) ||
+      /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
   if (/\b(?:not (?:be )?(?:moving|proceeding) (?:forward )?with your (?:application|candidacy)|decided (?:not to (?:move forward|proceed)|to move forward with other)|your application (?:was|has been) (?:unsuccessful|declined))\b/i.test(text)) return "declined";
   return "reply";
 }
@@ -168,21 +167,17 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     if (older && !system) continue;
     scan.remaining -= Math.min(messageLimit, message.messageText?.length ?? 0);
     if (scan.remaining < 0) return;
-    const delivery = system ? deliveryStatus(message) : undefined;
-    if (delivery === "bounced") {
-      state.status = delivery;
-      return;
-    }
-    if (older) continue;
-    if (delivery === "acknowledged") {
-      if (state.status === "none") state.status = delivery;
-      continue;
-    }
-    if (message.messageText == null) throw new Error("Thread unavailable.");
-    const text = replyText(message.messageText);
-    const status = delivery ?? inbound(message, text, from);
+    const spam = message.labelIds.includes("SPAM");
+    const delivery = spam ? "reply" : system ? deliveryStatus(message) : undefined;
+    if (!delivery && message.messageText == null) throw new Error("Thread unavailable.");
+    const text = delivery ? "" : replyText(message.messageText!);
+    const subject = subjectOf(message);
+    const automated = automatic.test(subject) || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
+      (noReply.test(from) && receiptSubject.test(subject));
+    const status = delivery ?? inbound(message, text, subject, automated);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
-    if (status === "acknowledged") continue;
+    if (status === "bounced") return;
+    if (delivery || automated || noReply.test(from)) continue;
     const id = message.messageId;
     if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
     else if (!state.latest || at > state.latest.at) state.latest = { id, at, from, text: text.slice(0, 8000) };
@@ -216,7 +211,14 @@ export function createComposio(options?: Options): MailAdapter {
 
   function requestData(request: Request): Promise<unknown> {
     return withDeadline(request.signal, async () => {
-      const response = await (live ? fetch(request) : emulate(request));
+      const response = await (live ? fetch(request) : emulate(request)).catch(error => {
+        // Only connection setup can prove that the request never reached Composio.
+        const code = error.cause?.code ?? error.code;
+        if (["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT"].includes(code)) {
+          throw new MailNotSent("Could not connect to Gmail, so Kite will try again in 15 minutes.", 900_000);
+        }
+        throw error;
+      });
       if (!response.ok || (request.url.startsWith(endpoint) && response.status !== 200)) throw new Error();
       return request.method === "PUT" ? response.body?.cancel() : response.json();
     });
@@ -245,22 +247,22 @@ export function createComposio(options?: Options): MailAdapter {
   }
 
   function checkThread(thread: string) {
-    if (live ? !/^[a-f0-9]+$/i.test(thread) : !demoThread.safeParse(thread).success) throw new Error("Invalid thread.");
+    if (live ? !/^[a-f0-9]+$/i.test(thread) : !demoThread.safeParse(thread).success) throw new MailNotSent("Invalid thread.");
   }
 
   async function execute(action: "digest" | "outreach" | "draft" | { thread: string }, message: Mail, signal: AbortSignal) {
     const replying = typeof action === "object";
     const tool = action === "draft" ? draft : replying ? reply : send;
     const mail = mailSchema.safeParse(message);
-    if (!mail.success) throw new Error("Enter one email address, a single-line subject and a message.");
+    if (!mail.success) throw new MailNotSent("Enter one email address, a single-line subject and a message.");
     if (action === "digest" && live && mail.data.to !== live.digestRecipient) {
-      throw new Error("Digests can only go to the configured recipient.");
+      throw new MailNotSent("Digests can only go to the configured recipient.");
     }
-    if (signal.aborted) throw new Error("Cancelled before contacting Gmail.");
-    if (action === "digest" && mail.data.attachments) throw new Error("Digests cannot include files.");
+    if (signal.aborted) throw new MailNotSent("Cancelled before contacting Gmail.");
+    if (action === "digest" && mail.data.attachments) throw new MailNotSent("Digests cannot include files.");
     if (replying) {
       checkThread(action.thread);
-      if (mail.data.attachments) throw new Error("Replies cannot include files.");
+      if (mail.data.attachments) throw new MailNotSent("Replies cannot include files.");
     }
     const attachment = [];
     if (mail.data.attachments) {
@@ -271,15 +273,16 @@ export function createComposio(options?: Options): MailAdapter {
           attachment.push(await upload(file, tool, stop));
         }
         stop.throwIfAborted();
-      } catch {
-        throw new AttachmentError("Document upload failed. No request was sent to Gmail.");
+      } catch (error) {
+        if (error instanceof MailNotSent) throw error;
+        throw new MailNotSent("Document upload failed. No request was sent to Gmail.");
       }
     }
 
     const request = new Request(endpoint + tool, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+      signal: action === "outreach" || replying ? AbortSignal.timeout(20_000) : AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       headers: { "content-type": "application/json", "x-api-key": apiKey },
       body: JSON.stringify({
         version,
@@ -302,7 +305,8 @@ export function createComposio(options?: Options): MailAdapter {
       const result = parseReceipt(await requestData(request));
       if (replying && result.threadId !== action.thread) throw new Error();
       return result;
-    } catch {
+    } catch (error) {
+      if (error instanceof MailNotSent) throw error;
       // Transport errors and validation reports can contain headers or message content.
       throw new Error("Mail action unconfirmed. Check Gmail before trying again.");
     }
@@ -367,7 +371,7 @@ export function createComposio(options?: Options): MailAdapter {
           query, include_payload: true, verbose: true, max_results: 50,
         }, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
         for (const m of page.messages) {
-          if (outgoing(m)) continue;
+          if (outgoing(m) || m.labelIds?.includes("SPAM")) continue;
           if (m.messageText == null) throw new Error("Thread unavailable.");
           const text = m.messageText.slice(0, messageLimit);
           if (senderAddress(m) !== "mailer-daemon@googlemail.com" || deliveryStatus(m) !== "bounced") continue;

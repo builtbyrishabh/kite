@@ -92,8 +92,10 @@ export function execute({ id, name, args, cwd, signal, timeout, input }: Command
       child[channel].setEncoding("utf8");
       child[channel].on("data", (text: string) => {
         if (error) return;
-        if (output[channel].length + text.length > 1_048_576) return stop("invalid_output");
-        output[channel] += text;
+        // An answer must be complete. For diagnostics, the start is enough.
+        const room = 1_048_576 - output[channel].length;
+        if (channel === "stdout" && text.length > room) return stop("invalid_output");
+        output[channel] += text.slice(0, room);
       });
       child[channel].on("error", () => stop("failed"));
     }

@@ -46,7 +46,7 @@ export function replyText(raw: string) {
 }
 
 const refusal = /^(?:please )?(?:no(?: thanks?| thank you| cheers)?|nope|stop|opt[- ]?out|unsubscribe|nein danke|non merci|no gracias)[.!]*$/i;
-const signature = /^(?:--|(?:Sent (?:from|with)|Get Outlook for) [^!?]+|(?:Regards|Cheers|Best|Best regards)|[\p{Lu}][\p{L}'-]*(?: [\p{Lu}][\p{L}'-]*){0,2})$/u;
+const signature = /^(?:--|(?:Sent (?:from|with)|Get Outlook for) [^!?]+|(?:Regards|Cheers|Best|(?:Best|Kind) regards)|[\p{Lu}][\p{L}'-]*(?: [\p{Lu}][\p{L}'-]*){0,2})$/u;
 const removal = /^(?:please )?(?:unsubscribe (?:me|us)|remove (?:me|us)|stop (?:emailing|contacting|messaging) (?:me|us)|(?:do not|don't|never) (?:contact|email|write to) (?:me|us)(?: again)?)(?: please)?$/i;
 
 export function optedOut(text: string, raw: string) {

@@ -54,7 +54,7 @@ function setup(t: TestContext, { leads = [lead()], pages = {}, settings }: {
   } };
   let thread: ThreadState = { status: "none" };
   const sent: { to: string; body: string; thread?: string }[] = [];
-  const mail: MailAdapter = { ...createComposio(),
+  const mail: MailAdapter = { ...createComposio(), mode: "live",
     async sendOutreach({ to, body }) { sent.push({ to, body }); return { id: "first", threadId: "thread" }; },
     async readThread() { return thread; },
     async reply(id, { to, body }) { sent.push({ to, body, thread: id }); return { id: "next", threadId: id }; },
@@ -67,7 +67,7 @@ function setup(t: TestContext, { leads = [lead()], pages = {}, settings }: {
   settings?.(configured);
   store.configure(configured);
   const kite = () => new Kite({
-    store, now: () => now, demo: false, sources: () => boards, mail, site,
+    store, now: () => now, demo: false, sources: () => boards, mail, mailboxId: "account", recipient: "user@example.test", site,
     leads: () => [...feeds].map(([id, fetch]): LeadSource => ({ id, name: id, website: "https://news.example", fetch })),
     agents: [{
       id: "script", name: "Script", async status() { return { ready: true, message: "" }; },
@@ -647,12 +647,13 @@ test("a reply is quoted input for one draft, and prices and dates stay with the 
   assert.match(JSON.stringify(call), /Would a small demo help\?/, "The writer knows what was sent.");
   assert.doesNotMatch(JSON.stringify(f.calls), /42 Kite Lane|Alex\b/, "No specialist ever gets the address.");
   const item = f.app.snapshot().outbox.find(({ kind }) => kind === "reply")!;
-  assert.deepEqual([item.to, item.thread, item.canApprove, item.proof], ["hello@quillharbor.example", "thread", true, search]);
+  assert.equal(item.warning, undefined);
+  assert.deepEqual([item.to, item.thread, item.canApprove, item.proof], ["dana@quillharbor.example", "thread", true, search]);
   assert.deepEqual(f.prospect()?.decide, answer.decide);
   assert.deepEqual(f.alerts, ["1 email is ready for your approval.", "Quill Harbor replied"]);
   assert.equal(f.sent.length, 1, "Nothing goes out before the user approves the answer.");
   await f.send();
-  assert.deepEqual([f.sent[1]?.thread, f.sent[1]?.to], ["thread", "hello@quillharbor.example"]);
+  assert.deepEqual([f.sent[1]?.thread, f.sent[1]?.to], ["thread", "dana@quillharbor.example"]);
 });
 
 for (const body of ["I accept $10.", "I can start on Monday.", "I'm available. What works?", "We agree on € 500.", "See you tomorrow.", "See https://other.example."]) {
@@ -738,7 +739,7 @@ test("a paused Kite drafts no answer, and alerts stay off if the user wants none
   const f = setup(t, { settings: value => { value.notify = false; } });
   await f.find();
   await f.send();
-  f.store.update("prospects", "quillharbor.example", current => ({ ...current, stage: "replied", reply: { at: start, text: "Tell me more." } }));
+  f.store.update("prospects", "quillharbor.example", current => ({ ...current, stage: "replied", reply: { id: "in", from: "dana@quillharbor.example", at: start, text: "Tell me more." } }));
   await f.app.act({ type: "pause", paused: true });
   await f.app.tick();
   assert.equal(f.asked("answer"), 0);
@@ -781,7 +782,7 @@ test("a newer message before the answer leaves gets a new answer, even if it cam
   f.specialists.answer = () => { f.advance(60_000); return answer; };
   await replied(f, "Tell me more.");
   const [first] = f.app.snapshot().outbox.filter(({ kind }) => kind === "reply");
-  f.thread({ status: "reply", latest: { from: "dana@quillharbor.example", id: "2", at: f.prospect()!.reply!.at + 1, text: "Forget it, what about search?" } });
+  f.thread({ status: "reply", latest: { from: "dana@quillharbor.example", id: "2", at: start, text: "Forget it, what about search?" } });
   await f.send();
   assert.deepEqual([f.sent.length, f.asked("answer"), f.prospect()?.reply?.text], [1, 2, "Forget it, what about search?"]);
   assert.notEqual(f.prospect()?.answer, first?.id);
@@ -1033,4 +1034,42 @@ test("links open only from the saved record", async t => {
   for (const target of ["website", "signal", "contact"]) assert.deepEqual(await f.app.act({ type: "openProspect", id: "quillharbor.example", target }), {});
   assert.deepEqual(f.opened, ["https://quillharbor.example", "https://news.example/quillharbor.example", "https://quillharbor.example"]);
   assert.match((await f.app.act({ type: "openProspect", id: "other.example", target: "website" })).error ?? "", /unavailable/);
+});
+
+test("answers to outside or public addresses name both mailboxes and require the warning to be approved", async t => {
+  for (const from of ["maya@other.example", "maya@gmail.com"]) {
+    const f = setup(t);
+    await f.find();
+    await f.send();
+    const latest = { from, id: "inbound", at: start, text: "Tell me more." };
+    f.thread({ status: "reply", latest });
+    await f.app.tick();
+    const item = f.app.snapshot().outbox.find(item => item.kind === "reply")!;
+    assert.deepEqual(f.prospect()?.reply, latest);
+    assert.equal(item.to, from);
+    assert.ok(item.warning?.includes(from) && item.warning.includes("hello@quillharbor.example"));
+    const withoutWarning = item.review!.fingerprint;
+    assert.notEqual(item.fingerprint, withoutWarning);
+    assert.ok((await f.app.act({ type: "approve", items: [{ id: item.id, fingerprint: withoutWarning }] })).error);
+    await f.send();
+    assert.equal(f.sent[1]?.to, from);
+  }
+});
+
+test("after an automatic reply stops follow-ups Kite still handles later replies, opt-outs and bounces", async t => {
+  for (const [status, stage] of [["reply", "replied"], ["optout", "closed"], ["bounced", "held"]] as const) {
+    const f = setup(t);
+    await f.find();
+    await f.send();
+    f.thread({ status: "acknowledged" });
+    await f.app.tick();
+    assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+    assert.equal(f.prospect()?.stage, "contacted");
+    f.advance(29 * day);
+    f.thread({ status, latest: { id: "person", at: start + 29 * day, from: "dana@quillharbor.example", text: "Tell me more." } });
+    await f.app.tick();
+    assert.equal(f.prospect()?.stage, stage);
+    assert.equal(f.asked("answer"), status === "reply" ? 1 : 0);
+    assert.equal(f.sent.length, 1);
+  }
 });

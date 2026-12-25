@@ -84,12 +84,13 @@ else {
   const input = JSON.parse(fs.readFileSync(0, "utf8").trim().split("\\n").at(-1));
   const model = process.argv[process.argv.indexOf("--model") + 1];
   const quote = input.listing?.description.slice(0, 40);
+  const say = (value) => console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(value) } }) + '\\n{"type":"turn.completed"}');
   if (input.role === "letter" && model === "small")
-    console.log(JSON.stringify({ result: { quote, letter: input.evidence[0], answers: [], proofIndexes: [0] } }));
+    say({ result: { quote, letter: input.evidence[0], answers: [], proofIndexes: [0] } });
   else if (input.role === "cv" && model === "medium")
-    console.log(JSON.stringify({ result: { question: "Which dashboard shipped?" } }));
+    say({ result: { question: "Which dashboard shipped?" } });
   else if (input.work && model === "large")
-    console.log(JSON.stringify({ verdict: "pass", findings: [], summary: "Supported." }));
+    say({ verdict: "pass", findings: [], summary: "Supported." });
   else if (model === "invalid") console.log("PRIVATE UNSTRUCTURED PROVIDER OUTPUT");
   else { console.error("PRIVATE CLI LOG"); process.exitCode = 1; }
 }`, { mode: 0o700 });

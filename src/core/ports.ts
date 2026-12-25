@@ -115,7 +115,13 @@ export interface MailPdf {
 }
 
 // A failure before the provider receives a mail request is distinct from a lost receipt.
-export class AttachmentError extends Error {}
+export class MailNotSent extends Error {
+  retryAfter?: number;
+  constructor(message: string, retryAfter?: number) {
+    super(message);
+    this.retryAfter = retryAfter;
+  }
+}
 
 export interface Letter {
   name: string;
@@ -158,10 +164,10 @@ export interface ThreadState {
 
 export interface MailAdapter {
   mode: "emulator" | "live";
-  readThread?(thread: string, signal: AbortSignal): Promise<ThreadState>;
-  reply?(thread: string, message: Mail, signal: AbortSignal): Promise<MailReceipt>;
-  deliveryFailures?(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
-  sendOutreach?(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
+  readThread(thread: string, signal: AbortSignal): Promise<ThreadState>;
+  reply(thread: string, message: Mail, signal: AbortSignal): Promise<MailReceipt>;
+  deliveryFailures(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
+  sendOutreach(message: Mail, uploadSignal: AbortSignal): Promise<MailReceipt>;
   sendDigest(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
   createDraft(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
 }
