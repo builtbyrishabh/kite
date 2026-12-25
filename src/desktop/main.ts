@@ -56,8 +56,7 @@ function update() {
 }
 
 async function workspace(sample: boolean) {
-  const connection = await loadMail(vault, sample);
-  const connections = await loadSources(home, sample);
+  const [connection, connections] = await Promise.all([loadMail(vault, sample), loadSources(home, sample)]);
   const db = new Store(join(home, sample ? "sample.sqlite" : "kite.sqlite"));
   const boards = new Map<string, JobSource>();
   const next = new Kite({
@@ -81,8 +80,6 @@ async function workspace(sample: boolean) {
   database = db;
   engine = next;
   demo = sample;
-  await engine.checkProviders();
-  if (sample) await engine.tick();
 }
 
 function trusted(event: IpcMainInvokeEvent) {
@@ -107,6 +104,8 @@ function bindIPC() {
     switching = true;
     try {
       await workspace(sample);
+      await engine.checkProviders();
+      if (sample) await engine.tick();
       window?.reload();
       return {};
     } catch {
@@ -179,6 +178,7 @@ async function start() {
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
   app.on("before-quit", () => engine.cancel());
   app.on("will-quit", () => database.close());
+  await engine.checkProviders();
   powerMonitor.on("resume", tick);
   setInterval(tick, 60_000).unref();
   tick();

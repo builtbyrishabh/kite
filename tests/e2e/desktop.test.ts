@@ -7,6 +7,8 @@ import { test, type TestContext } from "node:test";
 import { _electron as electron, type Page } from "playwright";
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { initialSettings } from "../../src/core/model.ts";
+import { Store } from "../../src/storage/store.ts";
 import { agentBriefSchema } from "../../src/core/brief.ts";
 
 const executablePath = process.env.KITE_TEST_APP;
@@ -462,16 +464,55 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
   });
 });
 
+function isolatedEnvironment(directory: string) {
+  const env: Record<string, string> = { HOME: directory, KITE_HIDDEN_TEST: "1", KITE_DATA_DIR: directory, PATH: directory + ":/usr/bin:/bin" };
+  for (const key of ["USER", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
+    if (process.env[key]) env[key] = process.env[key];
+  }
+  return env;
+}
+
+test("a pending CLI leaves the window usable but holds the due scan, even on wake", { skip: !!executablePath }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "kite-start-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const store = new Store(join(directory, "kite.sqlite"));
+  store.configure(initialSettings("codex", true));
+  store.close();
+  const offline = join(directory, "offline.cjs");
+  writeFileSync(offline, 'globalThis.fetch = async () => Response.json({ jobs: [], hits: [] });');
+  writeFileSync(join(directory, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  writeFileSync(join(directory, "codex"), `#!/bin/sh
+while [ ! -f "$HOME/ready" ]; do sleep 0.05; done
+echo "Logged in using ChatGPT"
+`, { mode: 0o700 });
+  const env = isolatedEnvironment(directory);
+  const app = await electron.launch({ args: ["-r", offline, "."], env, timeout: 20_000 });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => !!window.kite);
+    await app.evaluate(({ powerMonitor }) => { powerMonitor.emit("resume"); });
+    const pending = await page.evaluate(() => window.kite.snapshot());
+    assert.deepEqual(pending.providers.map(p => [p.ready, p.message]), [
+      [false, "Connection not checked"], [false, "Connection not checked"],
+    ]);
+    assert.deepEqual(pending.scans, []);
+    writeFileSync(join(directory, "ready"), "");
+    await page.waitForFunction(async () => (await window.kite.snapshot()).scans[0]?.finished, undefined, { timeout: 5000 });
+    const checked = await page.evaluate(() => window.kite.snapshot());
+    assert.deepEqual(checked.providers.map(p => p.ready), [true, false]);
+    assert.match(checked.providers[1]!.message, /Claude Code · Sign in/);
+    assert.equal(checked.scans.length, 1);
+    assert.notEqual(checked.scans[0]?.state, "failed");
+  } finally { await app.close(); }
+});
+
 test("a new user can leave the sample, confirm a résumé and find a first client without accounts", { skip: !!executablePath }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "kite-first-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   for (const name of ["claude", "codex"]) {
     writeFileSync(join(directory, name), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   }
-  const env: Record<string, string> = { HOME: directory, KITE_HIDDEN_TEST: "1", KITE_DATA_DIR: directory, PATH: directory + ":/usr/bin:/bin" };
-  for (const key of ["USER", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
-    if (process.env[key]) env[key] = process.env[key];
-  }
+  const env = isolatedEnvironment(directory);
   const app = await electron.launch({ args: ["."], env, timeout: 20_000 });
   try {
     const page = await app.firstWindow();

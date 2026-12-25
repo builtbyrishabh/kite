@@ -88,9 +88,18 @@ export async function discover(sources: JobSource[], scan: Scan, settings: Setti
   // Confirm the next shortlist against the live detail endpoint when one exists.
   const candidates = [...selected.values()].filter(job => job.stage === "new" &&
     (!job.announcedAt || old.get(job.id)?.verificationFailed) && job.matches[0]?.bucket === "strong").sort(rank).slice(0, 5);
-  for (const job of candidates) {
-    if (!job.source.checkable) continue;
-    const current = await verifyOpening(job, sources, settings, scan.at, signal);
+  const checks = candidates.filter(job => job.source.checkable);
+  // Several search feeds can share one board and its detail endpoint.
+  const byBoard = Map.groupBy(checks, job => job.source.website);
+  const verified = new Map<string, Opportunity>();
+  await Promise.all([...byBoard.values()].map(async group => {
+    for (const job of group) {
+      signal.throwIfAborted();
+      verified.set(job.id, await verifyOpening(job, sources, settings, scan.at, signal));
+    }
+  }));
+  for (const job of checks) {
+    const current = verified.get(job.id)!;
     if (current.matches.length) selected.set(job.id, current);
     else {
       selected.delete(job.id);
