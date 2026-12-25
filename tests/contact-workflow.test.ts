@@ -42,7 +42,7 @@ async function workspace(t: TestContext, automatic = false) {
   const run = async (input: unknown) => assert.deepEqual(await app.act(input), {});
   if (automatic) {
     await run({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-    await run({ type: "outreach", email: true, group: "", resumeId: app.snapshot().applicationResume?.id });
+    await run({ type: "emailApplications", resumeId: app.snapshot().applicationResume?.id });
     assert.ok(store.reserveDraft("earlier", now, 1));
   }
   await run({ type: "scan" });

@@ -240,7 +240,7 @@ test("an outside application blocks repeat outreach across boards without mergin
   assert.match((await f.app.act(track)).error ?? "", /already listed/);
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 2 } });
   await f.act({ type: "applicationResume", file: { name: "candidate.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   await f.act({ type: "scan" });
   assert.equal(f.state.jobs.length, 2);
   assert.equal(f.state.jobs.find(j => j.stage === "screening")?.notes, track.notes);
@@ -556,10 +556,9 @@ test("only authorized, verified invitations send once and a thread response surv
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "scan" });
   assert.equal(sent, 0);
-  const enable = { type: "outreach", email: true, group: "" };
-  assert.match((await f.app.act(enable)).error ?? "", /résumé/);
+  assert.match((await f.app.act({ type: "emailApplications", resumeId: crypto.randomUUID() })).error ?? "", /résumé/);
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ ...enable, resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   listing.externalId = "post-2";
   await f.act({ type: "scan" });
   assert.equal(sent, 0);
@@ -611,7 +610,7 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
   });
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   const missing = t.mock.method(Store.prototype, "resumeBytes", () => undefined);
   await f.act({ type: "scan" });
   await f.approveAndSend();
@@ -646,7 +645,7 @@ test("spam in an application's thread is reported once and a person's answer sti
   });
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   await f.act({ type: "scan" });
   await f.approveAndSend();
   const read = async () => { f.advance(1); await f.app.tick(); };
@@ -676,7 +675,7 @@ test("a repost cannot trigger email for a role the candidate dismissed", async t
   await f.act({ type: "scan" });
   await f.act({ type: "stage", id: f.state.jobs[0]!.id, stage: "closed" });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   listing.externalId = "repost";
   listing.company += " Inc.";
   await f.act({ type: "scan" });
@@ -697,7 +696,7 @@ test("a PDF change revokes automatic sending and rejects stale or incomplete liv
   const resumeId = f.state.applicationResume?.id;
   assert.ok(resumeId);
   assert.deepEqual(f.state.applicationResume, { id: resumeId, name: file.name });
-  await f.act({ type: "outreach", email: true, group: "", resumeId });
+  await f.act({ type: "emailApplications", resumeId });
   await f.act({ type: "scan" });
   const id = f.state.jobs[0]!.id;
   await f.act({ type: "write", id });

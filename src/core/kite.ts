@@ -356,7 +356,7 @@ export class Kite {
     if (!parsed.success) return { error: "Check your entries. A required field is missing or invalid." };
     const cmd = parsed.data;
     if (cmd.type === "cancel") { this.cancel(); return {}; }
-    const local = localCommands.has(cmd.type) || (cmd.type === "outreach" && !cmd.email && !cmd.group);
+    const local = localCommands.has(cmd.type) || (cmd.type === "emailApplications" && !cmd.resumeId) || (cmd.type === "watchGroup" && !cmd.group);
     if (this.#db.outreach().paused && blockedWhilePaused.has(cmd.type)) {
       return { error: "Kite is paused. Resume to start this task." };
     }
@@ -558,30 +558,38 @@ export class Kite {
       this.#activity("LinkedIn publishing", cmd.examples.length + " public examples selected.");
       return;
     }
-    if (cmd.type === "outreach") {
-      if (!cmd.email) this.#db.atomic(() =>
-        this.#outbox.invalidate(item => item.kind === "application", "Application email is off."));
+    if (cmd.type === "emailApplications") {
       const binding = this.#binding();
-      const { chat, mail } = this.#deps;
-      if (cmd.email && (demo || !binding || !mail || !this.#deps.mailboxId)) {
-        throw new Error("Connect a Gmail account before authorizing outreach.");
-      }
       const resume = this.#db.applicationResume();
-      if (cmd.email && (!resume || resume.id !== cmd.resumeId || !this.#deps.renderLetter)) {
-        throw new Error("Select a PDF résumé under Accounts and limits before preparing applications for approval.");
+      if (cmd.resumeId) {
+        if (demo || !binding || !this.#deps.mail || !this.#deps.mailboxId) throw new Error("Connect a Gmail account before authorizing outreach.");
+        if (resume?.id !== cmd.resumeId || !this.#deps.renderLetter) {
+          throw new Error("Select a PDF résumé under Accounts and limits before preparing applications for approval.");
+        }
       }
-      let account: string | undefined;
-      if (cmd.group) {
-        if (demo || !chat) throw new Error("WhatsApp unavailable.");
-        account = fingerprint(await chat.account(signal));
+      this.#db.atomic(() => {
+        const prior = this.#db.outreach();
+        if (!cmd.resumeId) this.#outbox.invalidate(item => item.kind === "application", "Application email is off.");
+        this.#db.allow({ ...prior, email: cmd.resumeId && binding ? prior.email ?? { binding, since: now(), resumeId: cmd.resumeId } : undefined });
+      });
+      this.#activity("Applications by email " + (cmd.resumeId ? "on" : "off"),
+        cmd.resumeId ? "Kite prepares them. Each one waits for your approval." : "Kite prepares no more and stopped the ones that were waiting.");
+      return;
+    }
+    if (cmd.type === "watchGroup") {
+      if (!cmd.group) {
+        this.#db.allow({ ...this.#db.outreach(), group: undefined });
+        this.#activity("WhatsApp group off", "Kite no longer reads it.");
+        return;
       }
+      const { chat } = this.#deps;
+      if (demo || !chat) throw new Error("WhatsApp unavailable.");
+      const account = fingerprint(await chat.account(signal));
       signal.throwIfAborted();
       const prior = this.#db.outreach();
-      const group = account === undefined ? undefined : (prior.group?.id === cmd.group && prior.group.account === account
-        ? prior.group : { id: cmd.group, account, since: now() });
-      this.#db.allow({ ...prior, email: cmd.email && binding && resume
-        ? prior.email ?? { binding, since: now(), resumeId: resume.id } : undefined, group });
-      this.#activity("Outreach updated", "Email " + (cmd.email ? "on" : "off") + " · WhatsApp group " + (group ? "on" : "off"));
+      this.#db.allow({ ...prior, group: prior.group?.id === cmd.group && prior.group.account === account
+        ? prior.group : { id: cmd.group, account, since: now() } });
+      this.#activity("WhatsApp group on", "Kite shows its requests on Today. It writes there only when you choose Send reply.");
       return;
     }
     if (cmd.type === "pollGroup") {

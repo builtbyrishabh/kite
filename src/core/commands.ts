@@ -63,7 +63,9 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("screenLeads"), json: z.string().trim().min(1).max(200_000).nullable() }),
   z.strictObject({ type: z.literal("searchWeb"), intent: z.enum(["jobs", "projects", "team"]), term: discoveryTerm, id: id.optional(), role: discoveryTerm.optional(), browser: z.literal(true).optional() }),
   z.strictObject({ type: z.literal("openResult"), session: z.uuid(), index: z.int().nonnegative() }),
-  z.strictObject({ type: z.literal("outreach"), email: z.boolean(), resumeId: z.uuid().optional(), group: z.string().regex(/^(?:\d{5,24}(?:-\d{5,18})?@g\.us)?$/) }),
+  // Two separate permissions. Without a résumé or a group it ends.
+  z.strictObject({ type: z.literal("emailApplications"), resumeId: z.uuid().nullable() }),
+  z.strictObject({ type: z.literal("watchGroup"), group: z.string().regex(/^\d{5,24}(?:-\d{5,18})?@g\.us$/).nullable() }),
   z.strictObject({ type: z.literal("pollGroup") }),
   z.strictObject({ type: z.literal("sendReply"), id, fingerprint }),
   z.strictObject({ type: z.literal("endConversation"), id }),
