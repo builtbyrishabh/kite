@@ -480,7 +480,7 @@ export class Kite {
     if (cmd.type === "readBrief") {
       this.#progress("Recruiter is reading your brief", "recruiter");
       const settings = this.#db.settings() ?? initialSettings(cmd.provider, false);
-      if (settings.agents.recruiter.provider !== cmd.provider) throw new Error("Recruiter provider changed. Check Specialists before sending.");
+      if (settings.agents.recruiter.provider !== cmd.provider) throw new Error("Recruiter provider changed. Check Team before sending.");
       return { proposal: await readBrief(cmd.text, settings, agents, signal) };
     }
     if (cmd.type === "configure") return this.#configure(cmd.settings);

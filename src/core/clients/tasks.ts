@@ -23,7 +23,7 @@ const access: Record<Agent["access"][number], string> = {
 export function checkAccess(settings: Settings, role: "researcher" | "writer" | "reviewer") {
   const needed = (["listing", "profile", "evidence"] as const).slice(0, role === "researcher" ? 2 : 3);
   const missing = needed.filter(item => !settings.agents[role].access.includes(item)).map(item => access[item]);
-  if (missing.length) throw new Error(`Allow ${roles[role].name} to use ${new Intl.ListFormat("en").format(missing)} in Specialists.`);
+  if (missing.length) throw new Error(`Allow ${roles[role].name} to use ${new Intl.ListFormat("en").format(missing)} in Team.`);
 }
 
 export function checkSpecialists(settings: Settings, agents: AgentProvider[]) {

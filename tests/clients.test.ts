@@ -613,7 +613,7 @@ test("a long website is cut to its start and its footer", async t => {
 test("missing permissions or examples show before anything is read", async t => {
   const cases: [(value: Settings) => void, RegExp][] = [
     [({ agents }) => { agents.reviewer.autonomy = "off"; }, /Reviewer is off/],
-    [({ agents }) => { agents.researcher.access = ["listing"]; }, /^Allow Researcher to use your profile in Specialists\.$/],
+    [({ agents }) => { agents.researcher.access = ["listing"]; }, /^Allow Researcher to use your profile in Team\.$/],
     [({ agents }) => { agents.researcher.access = ["profile"]; }, /^Allow Researcher to use public pages in/],
     [({ agents, clients }) => { clients.address = ""; agents.writer.access = ["listing"]; }, /^Allow Writer to use your profile and your confirmed examples in/],
     [({ agents }) => { agents.writer.access = ["profile", "evidence"]; }, /^Allow Writer to use public pages in/],
