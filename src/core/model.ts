@@ -191,7 +191,7 @@ export interface Opportunity extends Listing {
   matches: Fit[];
   stage: Stage;
   stageAt: number;
-  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean; checkWarned?: boolean };
+  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean; unclear?: boolean; checkWarned?: boolean };
   saved: boolean;
   notes: string;
   contact?: { name: string; role: string; url: string; confirmedAt: number };

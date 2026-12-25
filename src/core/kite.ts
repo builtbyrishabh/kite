@@ -183,6 +183,7 @@ export class Kite {
       if (event.latest && (type === "reply" || type === "screening") &&
           this.#db.get("prospects", item.owner.id)?.reply?.id === event.latest.id) return;
       prospectEvent(this.#db, event);
+      if (type === "unclear") this.#unclear(item.label);
       if (type !== "reply" && type !== "screening") return;
       this.#activity("Reply received", item.label);
       return this.#notify(item.label + " replied", "Open Kite to see it and answer.");
@@ -932,14 +933,20 @@ export class Kite {
     }
   }
 
+  #unclear(company: string) {
+    this.#activity("Check a conversation", `Something arrived in the conversation with ${company} that doesn't look like a person's answer. ` +
+      "Kite stopped the follow-ups. Check it in Gmail, including Spam.");
+  }
+
   #applicationResponse(job: Opportunity, status: ThreadStatus) {
     const thread = job.sentThread;
     if (!thread || status === "none") return;
-    if (status === "acknowledged") {
-      if (!thread.acknowledged) {
+    if (status === "acknowledged" || status === "unclear") {
+      if (!thread[status]) {
         this.#db.update("opportunities", job.id, current => current.sentThread?.id === thread.id
-          ? { ...current, sentThread: { ...current.sentThread, acknowledged: true } } : current);
-        this.#activity("Automatic acknowledgment", job.company + " · Watching for a reply.");
+          ? { ...current, sentThread: { ...current.sentThread, [status]: true } } : current);
+        if (status === "unclear") this.#unclear(job.company);
+        else this.#activity("Automatic acknowledgment", job.company + " · Watching for a reply.");
       }
       return;
     }

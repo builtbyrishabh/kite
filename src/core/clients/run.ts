@@ -450,6 +450,7 @@ export function prospectEvent(store: Store, { item, type, latest }: OutboxEvent)
       case "declined": return move("closed", "They said no.");
       case "optout": return move("closed", "They asked not to be contacted again.");
       case "bounced": return move("held", "The email could not be delivered. Look for another way to reach them on their website.");
+      case "unclear":
       case "acknowledged":
       case "finished": return current;
     }

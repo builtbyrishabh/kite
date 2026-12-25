@@ -1380,3 +1380,46 @@ test("a message to send yourself survives a stop without a second start, and nev
   await refusing.find();
   assert.deepEqual([refusing.prospect()?.stage, refusing.prospect()?.manual], ["held", undefined]);
 });
+
+test("spam in a company's thread ends the follow-ups without counting as a reply, and a person can still answer later", async t => {
+  for (const before of [["acknowledged"], []] as const) {
+    const f = setup(t);
+    const read = async (state: ThreadState) => { f.thread(state); f.advance(day); await f.app.tick(); };
+    const lines = () => f.app.snapshot().activity.filter(({ detail }) => /doesn't look like a person's answer/.test(detail));
+    await f.find();
+    await f.send();
+    const alerts = f.alerts.length;
+    for (const status of before) await read({ status });
+    await read({ status: "unclear" });
+    await read({ status: "unclear" });
+    assert.deepEqual([f.prospect()?.stage, f.prospect()?.reply, f.prospect()?.held], ["contacted", undefined, undefined]);
+    assert.deepEqual([lines().length, f.alerts.length, f.asked("answer")], [1, alerts, 0]);
+    assert.equal(lines()[0]?.detail, "Something arrived in the conversation with Quill Harbor that doesn't look like a person's answer. "
+      + "Kite stopped the follow-ups. Check it in Gmail, including Spam.");
+    await read({ status: "none" });
+    f.advance(5 * day);
+    await f.app.tick();
+    assert.deepEqual([f.sent.length, f.app.snapshot().outbox[0]?.state], [1, "stopped"], "No follow-up after it, even if the spam is gone.");
+    await read({ status: "reply", latest: { id: "person", at: start + 9 * day, from: "dana@quillharbor.example", text: "Tell me more." } });
+    assert.deepEqual([f.prospect()?.stage, f.alerts.at(-1), f.asked("answer"), lines().length], ["replied", "Quill Harbor replied", 1, 1]);
+  }
+});
+
+test("a reply that Kite can't read is still a reply", async t => {
+  for (const latest of [undefined, { id: "person", at: start, from: "dana@quillharbor.example", text: "" }]) {
+    const f = setup(t);
+    await f.find();
+    await f.send();
+    f.thread({ status: "reply", latest });
+    await f.app.tick();
+    assert.deepEqual([f.prospect()?.stage, f.prospect()?.held, f.alerts.at(-1), f.asked("answer")], ["replied", "Read their reply in Gmail.", "Quill Harbor replied", 0]);
+  }
+});
+
+test("an approved answer waits for the user if only spam is left in the thread", async t => {
+  const f = setup(t);
+  await replied(f, "Tell me more.");
+  f.thread({ status: "unclear" });
+  await f.send();
+  assert.deepEqual([f.sent.length, f.prospect()?.held], [1, "The conversation changed, so check Gmail before answering."]);
+});

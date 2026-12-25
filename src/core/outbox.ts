@@ -43,7 +43,7 @@ export interface Outgoing {
 
 export interface OutboxEvent {
   item: Outgoing; // As stored after the change
-  type: "sent" | "reply" | "optout" | "bounced" | "declined" | "stopped" | "outdated" | "finished" | "screening" | "acknowledged";
+  type: "sent" | "reply" | "optout" | "bounced" | "declined" | "stopped" | "outdated" | "finished" | "screening" | "unclear" | "acknowledged";
   at: number;
   latest?: ThreadState["latest"];
 }
