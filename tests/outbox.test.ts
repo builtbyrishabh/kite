@@ -157,7 +157,7 @@ test("manual stop wins while an active follow-up is reading the thread", async t
 test("approved answers use the original thread and defer to a newer opt-out", async t => {
   const f = setup(t);
   const a = f.add("team@example.test", "reply");
-  f.mail.readThread = async () => ({ status: "reply", latest: { at: 1, id: "inbound", text: "What did you build?" } });
+  f.mail.readThread = async () => ({ status: "reply", latest: { at: 1, id: "inbound", from: "dana@example.test", text: "What did you build?" } });
   await f.approve(a);
   await f.app.tick();
   assert.deepEqual(f.sent, ["abcHelp?"]);

@@ -80,7 +80,7 @@ export interface WebSearch {
 export interface SitePage {
   url: string;
   title: string;
-  text: string;
+  text: string; // Complete, so a request not to be contacted is never cut off. Can be long.
   emails: string[]; // Addresses published on this page, lower case
   links: { text: string; url: string }[]; // Same site only
 }
@@ -153,7 +153,7 @@ export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "opt
 
 export interface ThreadState {
   status: ThreadStatus;
-  latest?: { id: string; at: number; text: string };
+  latest?: { id: string; at: number; from: string; text: string };
 }
 
 export interface MailAdapter {

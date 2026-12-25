@@ -26,14 +26,20 @@ function parse(text: string): unknown {
   }
 }
 
-// How both CLIs refuse a flag, value or feature they do not know. Codex echoes the prompt to stderr
-// with untrusted text on one JSON line, so only a line that starts this way counts.
-const unsupported = /^error: (?:unexpected argument|invalid value|unknown feature flag|unknown option|option '.+' argument '.+' is invalid)/im;
+// Both CLIs refuse to start before they print anything but warnings. Codex echoes the prompt to stderr
+// later, so matching from the very start keeps untrusted text out.
+const unsupported = /^(?:WARNING: .*\r?\n)*(?:error: (?:unexpected argument '|invalid value '[^']*' for '|unknown option '|option '[^']*' argument '[^']*' is invalid)|Error: Unknown feature flag: )/;
+const managed = /^You cannot use --strict-mcp-config when an enterprise MCP config is present/;
+function refusal(name: string, { stderr }: Output) {
+  if (unsupported.test(stderr)) return new AgentError(name, "outdated");
+  if (managed.test(stderr)) return new AgentError(name, "managed");
+}
 
 // Only classify failed calls. Never send the CLI's logs, tokens or prompt to the UI.
-function failure(name: string, { stdout, stderr }: Output) {
-  if (unsupported.test(stderr)) return new AgentError(name, "outdated");
-  const diagnostic = stdout + "\n" + stderr;
+function failure(name: string, output: Output) {
+  const refused = refusal(name, output);
+  if (refused) return refused;
+  const diagnostic = output.stdout + "\n" + output.stderr;
   if (/rate[_ -]?limit|usage[_ -]?limit|hit your limit|quota exceeded|too many requests|\b429\b/i.test(diagnostic)) {
     return new AgentError(name, "limited");
   }
@@ -141,7 +147,12 @@ function createProvider(cli: Cli, timeout: number, checkTimeout: number): AgentP
   async function authenticate(cwd: string, signal?: AbortSignal) {
     const stop = new AbortController();
     const either = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
-    const check = (args: string[]) => execute({ id, name, args, cwd, signal: either, timeout: checkTimeout });
+    const check = async (args: string[]) => {
+      const output = await execute({ id, name, args, cwd, signal: either, timeout: checkTimeout });
+      const refused = refusal(name, output);
+      if (refused) throw refused; // Without waiting for the other check, which may hang
+      return output;
+    };
     // Kite waits for this at launch, so both run at once.
     const checks = [check(cli.loginArgs), cli.helpArgs && check(cli.helpArgs)] as const;
     const [login, help] = await Promise.all(checks).catch(async (error: unknown) => {
@@ -150,7 +161,6 @@ function createProvider(cli: Cli, timeout: number, checkTimeout: number): AgentP
       // A smaller task would not help here.
       throw error instanceof AgentError && error.code === "timeout" ? new AgentError(name, "failed") : error;
     });
-    if ([login, help].some((output) => output && unsupported.test(output.stderr))) throw new AgentError(name, "outdated");
     if (help && (help.status !== 0 || !help.stdout.trim())) throw new AgentError(name, "failed");
     if (login.status !== 0 || !cli.signedIn(login)) throw new AgentError(name, "authentication");
   }
