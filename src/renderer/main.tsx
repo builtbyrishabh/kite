@@ -1,18 +1,18 @@
+import "./style.css";
 import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowUp, Bot, BriefcaseBusiness, ChevronDown, ChevronRight, CirclePause, CirclePlay, Handshake, House, LoaderCircle,
-  PanelLeft, RefreshCw, Search, SearchCheck, Square, UserRound, X, type LucideIcon,
+  ArrowUp, Bot, BriefcaseBusiness, ChevronRight, CirclePause, Handshake, House, LoaderCircle,
+  PanelLeft, RefreshCw, Search, Square, X, type LucideIcon,
 } from "lucide-react";
 import type { Command } from "../core/commands.ts";
 import type { Opportunity } from "../core/model.ts";
 import type { Brief } from "./documents.tsx";
 import { canPrepare } from "../core/freshness.ts";
-import { Today } from "./today.tsx";
-import { ActionsContext, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
+import { Today, useNeedsYou } from "./today.tsx";
+import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { latest, receive, useData, useSnapshot } from "./workspace.ts";
-import "./style.css";
 
 const Clients = lazy(async () => ({ default: (await import("./clients.tsx")).Clients }));
 const ClientPage = lazy(async () => ({ default: (await import("./clients.tsx")).ClientPage }));
@@ -27,14 +27,14 @@ const pages: [Page, LucideIcon][] = [["Today", House], ["Clients", Handshake], [
 function Side({ current, collapse }: { current: Page; collapse: () => void }) {
   const { go } = useActions();
   const name = useData(data => data.settings.profile.name);
-  const unread = useData(data => data.inbox).filter(notice => !notice.read).length;
+  const { count } = useNeedsYou();
   return <nav className="side" aria-label="Main">
     <div className="brand"><Logo size={34}/><strong>Kite</strong><div className="spacer"/>
       <button className="icon" title="Collapse sidebar" aria-label="Collapse sidebar" onClick={collapse}><PanelLeft size={16}/></button>
     </div>
     <div className="nav-list">{pages.map(([page, Icon]) =>
       <button key={page} onClick={() => go(page)} aria-current={current === page ? "page" : undefined}>
-        <Icon size={17} aria-hidden/>{page}{page === "Today" && unread > 0 && <span className="badge">{unread}</span>}
+        <Icon size={17} aria-hidden/>{page}{page === "Today" && count > 0 && <span className="badge">{count}</span>}
       </button>)}</div>
     <div className="spacer"/>
     <button className="profile-btn" onClick={() => go("You")} aria-current={current === "You" ? "page" : undefined}>
@@ -44,54 +44,47 @@ function Side({ current, collapse }: { current: Page; collapse: () => void }) {
 }
 
 function Top({ page, collapsed, expand, find }: { page: Page; collapsed: boolean; expand: () => void; find: () => void }) {
-  const { data, run, toast, go } = useKite();
-  const [menu, setMenu] = useState(false);
-  const settings = data.settings;
-  const active = settings.agents.scout.autonomy === "automatic";
-  const available = settings.searches.some(x => x.enabled);
-  const toggler = async () => {
-    setMenu(false);
-    await run({ type: "configure", settings: { ...settings, agents: { ...settings.agents, scout: {
-      ...settings.agents.scout, autonomy: active ? "manual" : "automatic",
-    } } } }, active ? "Scheduled searches paused" : "Scheduled searches resumed");
-  };
+  const { run, toast, go } = useActions();
+  const demo = useData(data => data.demo);
+  const busy = useData(data => data.busy);
+  const paused = useData(data => data.paused);
+  const settings = useData(data => data.settings);
+  const scannable = !paused && settings.agents.scout.autonomy !== "off" && settings.searches.some(search => search.enabled);
   return <header className="top">
     {collapsed && <button aria-label="Show sidebar" className="icon" onClick={expand}><PanelLeft size={17}/></button>}
     <strong>{page}</strong><div className="spacer"/>
-    {data.demo && <button className="state" onClick={async () => {
+    {demo && <button className="state" onClick={async () => {
       const response = await window.kite.workspace(false);
       if (response.error) toast(response.error, true);
     }}>Sample workspace</button>}
-    {data.busy ? <button className="button stop" title="Stop" onClick={() => void run({ type: "cancel" })}>
-      <LoaderCircle className="spinner" size={15}/><span className="truncate">{data.busy}</span><Square size={13}/>
-    </button> : <>
-      <button className="button scan" disabled={!available || settings.agents.scout.autonomy === "off"}
-        onClick={() => void run({ type: "scan" }, "Scan finished")}><RefreshCw size={14}/>Scan now</button>
-      <button className="agent-status" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-        <span className={`dot ${data.nextScan ? "" : "off"}`}/>{data.nextScan ? "Scout active" : "Scout paused"}<ChevronDown size={14}/>
-      </button>
-    </>}
-    <button className="icon" onClick={find} title="Find an opportunity (⌘K)" aria-label="Find an opportunity"><Search size={17}/></button>
-    {menu && <><button className="curtain" aria-label="Close menu" onClick={() => setMenu(false)}/><div className="menu">
-      <button disabled={!available} onClick={() => void toggler()}>{active ? <CirclePause size={16}/> : <CirclePlay size={16}/>}{active ? "Pause scheduled scans" : "Resume scheduled scans"}</button>
-      <button onClick={() => { setMenu(false); go("You", "searches"); }}><SearchCheck size={16}/>Edit searches</button>
-      <button onClick={() => { setMenu(false); go("You"); }}><UserRound size={16}/>Your profile</button>
-      <button onClick={async () => {
-        setMenu(false);
-        const response = await window.kite.workspace(!data.demo);
-        if (response.error) toast(response.error, true);
-      }}><Logo size={17}/>{data.demo ? "Open my workspace" : "Explore sample workspace"}</button>
-    </div></>}
+    {paused && <button className="state" onClick={() => go("Today")}><CirclePause size={14} aria-hidden/>Paused</button>}
+    {busy ? <button className="button stop" title="Stop" onClick={() => void run({ type: "cancel" })}>
+      <LoaderCircle className="spinner" size={15}/><span className="truncate">{busy}</span><Square size={13}/>
+    </button> : <button className="button scan" disabled={!scannable}
+      onClick={() => void run({ type: "scan" }, "Scan finished")}><RefreshCw size={14}/>Scan now</button>}
+    <button className="icon" onClick={find} title="Find a job or client (⌘K)" aria-label="Find a job or client"><Search size={17}/></button>
   </header>;
 }
 
+const resultLimit = 30;
+
 function Find({ close }: { close: () => void }) {
-  const { data, show } = useKite();
+  const { openClient, show } = useActions();
+  const jobs = useData(data => data.jobs);
+  const prospects = useData(data => data.prospects);
   const [value, set] = useState("");
-  const matched = data.jobs.filter(job => `${job.company} ${job.title} ${job.location}`.toLowerCase().includes(value.toLowerCase()));
-  return <Sheet title="Find an opportunity" close={close}><div className="sheet-body stack">
+  const query = value.trim().toLowerCase();
+  const clients = prospects.filter(({ company, website }) => `${company} ${website}`.toLowerCase().includes(query));
+  const matched = jobs.filter(job => `${job.company} ${job.title} ${job.location}`.toLowerCase().includes(query));
+  return <Sheet title="Find a job or client" close={close}><div className="sheet-body stack">
     <input autoFocus placeholder="Company, role or location" aria-label="Find by name" value={value} onChange={e => set(e.target.value)}/>
-    {matched.length ? <div className="list">{matched.map(job => <Row job={job} key={job.id} action={() => { close(); show(job); }}/>)}</div> : <p>No results for this search.</p>}
+    {clients.length > 0 && <><h3>Clients</h3><div className="list">{clients.slice(0, resultLimit).map(({ id, company, signal }) =>
+      <button className="job-row" key={id} onClick={() => { close(); openClient(id); }}><Avatar company={company}/>
+        <span className="grow"><strong>{company}</strong><span className="secondary">{signal.text}</span></span><ChevronRight size={15} aria-hidden/></button>)}</div></>}
+    {matched.length > 0 && <><h3>Jobs</h3><div className="list">{matched.slice(0, resultLimit).map(job =>
+      <Row job={job} key={job.id} action={() => { close(); show(job); }}/>)}</div></>}
+    {(clients.length > resultLimit || matched.length > resultLimit) && <p className="muted">Type more of the name to see the rest.</p>}
+    {!clients.length && !matched.length && <p>No job or client with this name.</p>}
   </div></Sheet>;
 }
 

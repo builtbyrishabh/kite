@@ -1,82 +1,7 @@
 import { useState, type FormEvent } from "react";
-import { Bell, Bot, Check, CircleCheck, FilePenLine, FileUser, LockKeyhole, Mail, RefreshCw, ScanSearch, ShieldCheck, Telescope } from "lucide-react";
-import { roles, skills, type Agent, type Role, type Skill } from "../core/model.ts";
+import { Bell, Bot, CircleCheck, LockKeyhole, Mail, RefreshCw, Telescope } from "lucide-react";
 import { Heading, Section, date, useKite } from "./ui.tsx";
 import { readResume } from "./resume.ts";
-
-const icons = { scout: Telescope, researcher: ScanSearch, recruiter: Bot, writer: FilePenLine, cv: FileUser, reviewer: ShieldCheck };
-
-function isRole(value: string | undefined): value is Role {
-  return value !== undefined && Object.hasOwn(roles, value);
-}
-
-export function Specialists({ initial }: { initial?: string }) {
-  const { data, run, go } = useKite();
-  const settings = data.settings;
-  const [role, choose] = useState<Role>(isRole(initial) ? initial : "scout");
-  const spec = roles[role];
-  const agent = settings.agents[role];
-  const writing = role === "writer" || role === "reviewer";
-  const automatic = role === "scout" || writing;
-  const provider = data.providers.find(p => p.id === agent.provider);
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    const next: Agent = {
-      provider: String(fields.get("provider")),
-      model: String(fields.get("model") || ""),
-      instructions: String(fields.get("instructions")),
-      access: (["profile", "listing", "evidence"] as const).filter(key => fields.has(key)),
-      autonomy: fields.get("autonomy") as Agent["autonomy"],
-      skills: (Object.keys(skills) as Skill[]).filter(id => fields.has(id)),
-    };
-    await run({ type: "configure", settings: {
-      ...settings, dailyDrafts: Number(fields.get("dailyDrafts") ?? settings.dailyDrafts),
-      agents: { ...settings.agents, [role]: next },
-    } }, `${spec.name} updated`);
-  }
-  return <>
-    <Heading title="Specialists" copy="Give each role its own instructions, skills and access.">
-      <button className="button" onClick={() => go("You", "accounts")}>Connections</button>
-    </Heading>
-    <div className="specialist-layout">
-      <div className="roles">
-        {(Object.keys(roles) as Role[]).map(id => {
-          const Icon = icons[id];
-          return <button key={id} className="role" aria-pressed={role === id} onClick={() => choose(id)}>
-            <Icon size={19}/><div><strong>{roles[id].name}</strong><div className="secondary">{roles[id].skill}</div></div>
-          </button>;
-        })}
-      </div>
-      <form className="stack form" key={role + agent.autonomy} onSubmit={e => void save(e)}>
-        <div><h2>{spec.name}</h2><p className="muted">{spec.job}</p></div>
-        <label>Autonomy<select name="autonomy" defaultValue={agent.autonomy}>
-          {automatic && <option value="automatic">{role === "scout" ? "Run scheduled scans" : role === "writer" ? "Prepare drafts within the daily limit" : "Review drafts automatically"}</option>}
-          <option value="manual">Only when I ask</option><option value="off">Off</option>
-        </select></label>
-        {role === "writer" && <label>Automatic drafts per 24 hours<input type="number" name="dailyDrafts" min="0" max="5" required defaultValue={settings.dailyDrafts}/>
-          <small>Zero turns this off. Strong matches can wait for the next available slot. Each attempt uses up to one writing and one review request. Both roles must allow automatic work.</small>
-        </label>}
-        <div className="two-fields">
-          <label>Subscription<select name="provider" defaultValue={agent.provider}>{data.providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label>Model override<input name="model" placeholder="CLI default" disabled={data.demo} defaultValue={agent.model} maxLength={120}/></label>
-        </div>
-        <small>{provider?.message}. {role === "scout" && "Scheduled scans use local filters. The CLI runs only when you ask for an extra fit check."}</small>
-        <label>Custom instructions<textarea name="instructions" rows={4} maxLength={2000} defaultValue={agent.instructions} placeholder="What should this specialist pay attention to?"/></label>
-        <fieldset className="stack"><legend>Skills</legend>
-          {(Object.keys(skills) as Skill[]).map(id => <label key={id} className="check"><input type="checkbox" defaultChecked={agent.skills.includes(id)} name={id}/>{skills[id].name}</label>)}
-        </fieldset>
-        <fieldset className="stack"><legend>Permissions</legend>
-          <label className="check"><input type="checkbox" name="listing" defaultChecked={agent.access.includes("listing")}/>Read the listing</label>
-          <label className="check"><input type="checkbox" name="profile" defaultChecked={agent.access.includes("profile")}/>Use profile summary and skills</label>
-          {(writing || role === "cv") && <label className="check"><input type="checkbox" name="evidence" defaultChecked={agent.access.includes("evidence")}/>Read confirmed examples{role === "cv" || role === "reviewer" ? " and CV experience for requested CVs" : ""}</label>}
-          <small>Listing access is required to run a task. Writing and reviewing also require confirmed evidence. Only a separate outreach permission in Connections enables sending.</small>
-        </fieldset>
-        <button className="primary self" disabled={!!data.busy}><Check size={16}/>Save {spec.name}</button>
-      </form>
-    </div>
-  </>;
-}
 
 export function Connections() {
   const { data, run, toast, go } = useKite();
@@ -132,7 +57,7 @@ export function Connections() {
         <div className="inline"><LockKeyhole size={19}/><strong>{mail.message}</strong></div>
         {mail.mode === "live" && <p>Configured for {mail.recipient}. A saved connection does not confirm delivery.</p>}
         <p>Digests go to your own address. Manual draft creation never sends mail. Automatic outreach has separate permissions.</p>
-        {mail.managed || data.demo ? <small>{data.demo ? "Try a simulated digest in Inbox." : "Managed by environment variables."}</small> :
+        {mail.managed || data.demo ? <small>{data.demo ? "Try a simulated digest in Team → Activity." : "Managed by environment variables."}</small> :
           <div className="inline"><button className="button" onClick={() => setFormOpen(!formOpen)}>{formOpen ? "Cancel" : mail.mode === "live" ? "Change connection" : "Configure Composio"}</button>
             {mail.mode !== "emulator" && <button className="link danger-text" onClick={() => void connect()}>Disconnect</button>}</div>}
         {formOpen && <form className="form stack" onSubmit={e => void connect(e)}>

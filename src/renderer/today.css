@@ -1,0 +1,25 @@
+.today-hero { min-height: 0; padding-block: 20px 22px; }
+.today-hero h1 { font-size: clamp(28px, 2.6vw, 38px); margin: 5px 0 4px; }
+.needs-you { display: grid; gap: 12px; }
+.needs-you > * { min-width: 0; }
+.needs-you .section-title { margin-bottom: 0; }
+.needs-you > h3 { margin-top: 6px; }
+.needs-you > .link { justify-self: start; }
+.tasks { list-style: none; padding: 0; }
+.tasks li + li { border-top: 1px solid var(--rule); }
+.calm { padding: 26px; }
+.event { padding-block: 12px; }
+.strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 14px; }
+.strip li + li { border-left: 1px solid var(--rule); }
+.strip button { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; width: 100%; height: 100%; padding: 13px 14px; border-radius: 13px; font-size: 13px; color: var(--muted); }
+.strip button:hover { background: #f8fafb; }
+.strip button:focus-visible { outline-offset: -3px; }
+.strip strong { font-size: 21px; line-height: 1.2; color: var(--ink); font-variant-numeric: tabular-nums; }
+.strip .working { display: flex; align-items: center; gap: 6px; color: var(--green); font-size: 12.5px; }
+@media (max-width: 1100px) {
+  .strip button { padding: 11px 8px; font-size: 12px; letter-spacing: -.02em; }
+}
+@media (max-height: 700px) {
+  .today-hero { padding-block: 13px 15px; }
+  .today-hero h1 { font-size: 25px; margin: 2px 0; }
+}
