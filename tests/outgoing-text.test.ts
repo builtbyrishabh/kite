@@ -73,3 +73,14 @@ test("parenthesized dates, grouped counts, code references and decimals are not 
     "020 7946 0123", "(212) 555-0123"]) assert.equal(safeOutgoingText(text), false, text);
   for (const skill of ["socket.io", "java.io"]) assert.ok(safeOutgoingText(skill, skill));
 });
+
+test("file extensions that are also country domains still count as links with a path", () => {
+  const links = ["acme.sh/contact", "acme.rs/contact", "acme.py/abc"];
+  assert.deepEqual(links.filter(link => safeOutgoingText(link)), []);
+});
+
+test("domestic phone numbers with spaced prefixes are distinct from decimals and grouped counts", () => {
+  const phones = ["0 800 12 34 56", "0 20 7946 0958", "0 170 1234567", "(030 123 456)"];
+  assert.deepEqual(phones.filter(text => safeOutgoingText(text)), []);
+  assert.ok(safeOutgoingText("0.0000012 and (10.000.000 rows)"));
+});

@@ -835,3 +835,21 @@ test("a new provider check cancels the old one and ignores its late result", asy
   await refresh;
   assert.deepEqual(f.state.providers, connected);
 });
+
+test("a digest and a scan cannot start while closing waits for a provider", async t => {
+  const release = Promise.withResolvers<void>();
+  const agent = { ...demoAgent(), async status() { await release.promise; return { ready: true, message: "" }; } };
+  const mail = createComposio();
+  const digest = t.mock.method(mail, "sendDigest");
+  const f = setup(t, { agents: [agent], mail });
+  await f.act({ type: "scan" });
+  const { scans, inbox } = f.state;
+  const checking = f.app.checkProviders();
+  const closing = f.app.close();
+  const results = [await f.app.act({ type: "digest", id: inbox[0]!.id }), await f.app.act({ type: "scan" })];
+  release.resolve();
+  await Promise.all([closing, checking]);
+  assert.equal(digest.mock.callCount(), 0);
+  assert.equal(f.state.scans.length, scans.length);
+  assert.ok(results.every(result => result.error?.includes("closing")));
+});

@@ -688,3 +688,33 @@ test("closing aborts a thread read and prevents subsequent claims even on anothe
   await f.app.tick();
   assert.equal(f.sent.length, 1);
 });
+
+test("Undo, Stop and Pause remain available while closing waits for a receipt", async t => {
+  const f = setup(t);
+  const first = f.add(), undo = f.add("hi@second.test"), stop = f.add("hi@third.test");
+  await f.approve(first, undo, stop);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.mail.sendOutreach = async message => {
+    f.sent.push(message.to);
+    started.resolve();
+    await release.promise;
+    return { id: "sent", threadId: "abc" };
+  };
+  const tick = f.app.tick();
+  await started.promise;
+  const closing = f.app.close();
+  assert.deepEqual(await f.app.act({ type: "undo", id: undo.id }), {});
+  assert.deepEqual(await f.app.act({ type: "stopOutgoing", id: stop.id }), {});
+  assert.deepEqual(await f.app.act({ type: "pause", paused: true }), {});
+  release.resolve();
+  await Promise.all([tick, closing]);
+  assert.ok(f.store.outreach().paused);
+  const restarted = new Kite({ store: f.store, now: () => 100 * day, demo: true, agents: [demoAgent()],
+    sources: () => [], mail: f.mail, changed() {}, notify() {}, async open() {} });
+  await restarted.act({ type: "pause", paused: false });
+  await restarted.tick();
+  assert.equal(f.store.get("outbox", undo.id)?.state, "waiting");
+  assert.equal(f.store.get("outbox", stop.id)?.state, "stopped");
+  assert.equal(f.sent.length, 1);
+});
