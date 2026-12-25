@@ -184,11 +184,17 @@ test("Undo covers only what Kite has not claimed, and tells how it ended", () =>
   assert.deepEqual(batches(outbox).map(({ at, sendAt, open, leaving }) => [at, sendAt, open.map(item => item.id), leaving.map(item => item.id)]), [
     [now - hour, now - hour, ["early"], []], [now, now + 10 * 60_000, ["a", "c"], ["b"]],
   ], "an email whose time has come can be stopped until it is claimed");
-  assert.equal(undone(2, 2, "email"), "Not sent. The 2 emails wait for you again.");
-  assert.equal(undone(1, 1, "answer"), "Not sent. The answer waits for you again.");
-  assert.equal(undone(1, 2, "email"), "1 not sent, 1 already on its way.");
-  assert.equal(undone(0, 1, "email"), "1 email already on its way.");
-  assert.equal(undone(0, 3, "email"), "3 emails already on their way.");
+  const error = "This message can no longer be undone.";
+  const after = [email("claimed", { state: "approved", pending: "m1" }), email("sent", { state: "active", sent: [{ at: now, id: "m2" }] }),
+    email("stopped", { state: "stopped" }), email("back"), email("again")];
+  const told = (noun: string, failed: string[], stopped: string[] = []) => undone([...stopped.map(id => ({ id })), ...failed.map(id => ({ id, error }))], after, noun);
+  assert.equal(told("email", [], ["back", "again"]), "Not sent. The 2 emails wait for you again.");
+  assert.equal(told("answer", [], ["back"]), "Not sent. The answer waits for you again.");
+  assert.equal(told("email", ["claimed"], ["back"]), "1 not sent, 1 already on its way.");
+  assert.equal(told("email", ["sent"]), "1 email already on its way.");
+  assert.equal(told("email", ["claimed", "sent"]), "2 emails already on their way.");
+  assert.equal(told("email", ["stopped"]), error, "it failed for another reason");
+  assert.equal(told("email", ["stopped", "sent"], ["back"]), "1 not sent, 1 already on its way. " + error);
 });
 
 test("the next send opens a day after the fifth most recent one", () => {

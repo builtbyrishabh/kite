@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
 import { optOutLine, safeOutgoingText, selectExample } from "../src/core/outgoing-text.ts";
-import { outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
+import { Outbox, outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
 import { recipientKeys } from "../src/core/mail-threads.ts";
-import { MailNotSent, type MailAdapter, type ThreadStatus } from "../src/core/ports.ts";
+import { MailNotSent, type MailAdapter, type MailReceipt, type ThreadStatus } from "../src/core/ports.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { Store } from "../src/storage/store.ts";
@@ -17,6 +17,7 @@ function setup(t: TestContext) {
   let now = 100 * day;
   let status: ThreadStatus | "offline" = "none";
   const sent: string[] = [];
+  let watch = () => {};
   const mail: MailAdapter = { ...createComposio(),
     async sendOutreach(message) { sent.push(message.to); return { id: "first", threadId: "abc" }; },
     async readThread() {
@@ -26,7 +27,7 @@ function setup(t: TestContext) {
     async reply(thread, message) { sent.push(thread + message.body); return { id: "next", threadId: thread }; },
   };
   const app = new Kite({ store, now: () => now, demo: true, agents: [demoAgent()], sources: () => [], mail,
-    changed() {}, notify() {}, async open() {} });
+    changed: () => watch(), notify() {}, async open() {} });
   function add(to = "Team+tag@Example.test", kind: Outgoing["kind"] = "pitch", label = "Example") {
     const item: Outgoing = {
       id: crypto.randomUUID(), version: crypto.randomUUID(), kind, to, label, source: "https://example.test",
@@ -40,7 +41,7 @@ function setup(t: TestContext) {
     store.put("outbox", { ...item, review: { verdict: "pass", summary: "OK", findings: [], fingerprint, reviewer: "Demo" } });
     return { id: item.id, fingerprint };
   }
-  return { app, store, mail, sent, add, advance(days: number) { now += days * day; },
+  return { app, store, mail, sent, add, watch(value: typeof watch) { watch = value; }, advance(days: number) { now += days * day; },
     status(value: typeof status) { status = value; },
     async approve(...items: ReturnType<typeof add>[]) { assert.deepEqual(await app.act({ type: "approve", items }), {}); } };
 }
@@ -65,7 +66,7 @@ test("the address of the mailbox follows the connection and a failed question wa
   await f.app.tick();
   await settle();
   assert.equal(asked, 1);
-  assert.equal(f.app.snapshot().mail.account, undefined);
+  assert.equal(f.app.snapshot().mail.account, null, "Asked, but not told");
   f.advance(1 / 96);
   await f.app.tick();
   await settle();
@@ -692,6 +693,49 @@ test("repeated delivery delays log once per reason and still advance the retry t
   assert.equal(rows.length, 2);
   assert.match(rows[0]!.detail, /Rate limited/);
   assert.equal(f.app.snapshot().outbox[0]?.retryAt, 100 * day + 41 * 900_000);
+});
+
+test("the window hears about a claim before the email leaves, and Undo is too late from then on", async t => {
+  const f = setup(t);
+  const approved = f.add();
+  await f.approve(approved);
+  let shown = f.app.snapshot().outbox[0]!;
+  f.watch(() => { shown = f.app.snapshot().outbox[0]!; });
+  const leaving = Promise.withResolvers<void>();
+  const receipt = Promise.withResolvers<MailReceipt>();
+  f.mail.sendOutreach = () => { leaving.resolve(); return receipt.promise; };
+  const tick = f.app.tick();
+  await leaving.promise;
+  assert.ok(shown.pending);
+  assert.match((await f.app.act({ type: "undo", id: approved.id })).error ?? "", /can no longer be undone/);
+  receipt.resolve({ id: "first", threadId: "abc" });
+  await tick;
+  assert.deepEqual([shown.state, shown.pending], ["active", undefined]);
+});
+
+test("an approved email names the time the daily limit allows, one after the other", async t => {
+  const f = setup(t);
+  const now = 100 * day, minute = 60_000;
+  const outbox = new Outbox({ store: f.store, now: () => now, hold: 10 * minute, agents: [], mailbox: () => ({ mail: f.mail, binding: "emulator" }),
+    valid: () => true, async attachments() { return undefined; }, reviewContext: () => ({ task: "", evidence: [] }), event() {}, changed() {} });
+  const show = () => {
+    const items = f.store.list("outbox");
+    const slots = outbox.slots(items);
+    return items.reverse().map(item => outbox.snapshot(item, undefined, [], () => true, slots.get(item.id)));
+  };
+  const items = Array.from({ length: 7 }, (_, i) => f.add(`hi@company${i}.test`, "pitch", "Company " + i));
+  outbox.approve(items);
+  const plan = () => show().map(({ approval, problem, retryAt }) => [approval?.sendAt, retryAt, problem]);
+  const sendAt = now + 10 * minute, full = "The daily outreach limit has been reached.";
+  assert.deepEqual(plan(), [...Array(5).fill([sendAt, undefined, undefined]), ...Array(2).fill([sendAt, sendAt + day, full])]);
+
+  // Four sends used, one of them runs out before the time for Undo ends.
+  for (const [i, ago] of [day - 5 * minute, 3 * minute, 2 * minute, minute].entries()) f.store.claimOutreach("group-" + i, "Group", now - ago, 5);
+  assert.deepEqual(plan().map(([, retryAt]) => retryAt), [undefined, undefined, ...[3, 2, 1].map(ago => now - ago * minute + day), sendAt + day, sendAt + day]);
+
+  // All five used, and the first one runs out in twelve hours.
+  for (const hours of [12, 6]) f.store.claimOutreach("group-" + hours, "Group", now - hours * 60 * minute, 9);
+  assert.deepEqual(plan()[0], [sendAt, now + day / 2, full]);
 });
 
 test("the daily limit does not delay a follow-up scheduled days from now", async t => {

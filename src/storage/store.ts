@@ -171,10 +171,10 @@ export class Store {
     return Number(this.#db.prepare("SELECT MAX(at) AS at FROM deliveries WHERE key LIKE ?").get(prefix + "%")?.at ?? 0);
   }
 
-  nextOutreachSlot(limit: number) {
-    const row = this.#db.prepare(`SELECT at FROM deliveries WHERE key LIKE 'outreach-%'
-      ORDER BY at DESC LIMIT 1 OFFSET ?`).get(limit - 1);
-    return row && Number(row.at) + 86_400_000;
+  // When the latest sends happened, newest first.
+  latestOutreach(count: number) {
+    return this.#db.prepare("SELECT at FROM deliveries WHERE key LIKE 'outreach-%' ORDER BY at DESC LIMIT ?").all(count)
+      .map(row => Number(row.at));
   }
 
   releaseFailed(key: string) {

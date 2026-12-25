@@ -18,7 +18,8 @@
 .approve-bar p { flex: 1 1 300px; font-size: 13px; color: #415360; }
 .batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 20px; }
 .batch .grow { flex-basis: 260px; }
-.batch .muted, .countdown { font-size: 13px; }
+.batch p + p, .countdown { font-size: 13px; }
+.batch .muted ~ .muted { margin-top: 8px; }
 .batch .problem { margin-top: 4px; }
 .countdown { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .before-sending { gap: 12px; }

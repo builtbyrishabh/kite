@@ -145,7 +145,7 @@ export function Time({ at }: { at: number }) {
   return <span className="time" title={date(at)}><Clock3 size={13}/>{since(at)}</span>;
 }
 
-export function useKeepFocus<T extends HTMLElement = HTMLElement>() {
+export function useKeepFocus<T extends HTMLElement = HTMLElement>(preventScroll = true) {
   const section = useRef<T>(null);
   const last = useRef<Element>(null);
   useEffect(() => {
@@ -155,7 +155,7 @@ export function useKeepFocus<T extends HTMLElement = HTMLElement>() {
     const heading = section.current?.querySelector<HTMLElement>("h1, h2");
     if (!heading) return;
     heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
+    heading.focus({ preventScroll });
   });
   return { ref: section, onFocus: (event: { target: Element }) => { last.current = event.target; } };
 }

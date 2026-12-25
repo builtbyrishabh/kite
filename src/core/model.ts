@@ -283,7 +283,9 @@ export type Snapshot = {
   activity: Activity[];
   chat: Chat[];
   providers: Provider[];
-  mail: { mode: "emulator" | "live" | "unavailable"; managed: boolean; account?: string; recipient?: string; message: string };
+  mail: { mode: "emulator" | "live" | "unavailable"; managed: boolean;
+    account?: string | null; // Null: Kite asked for the address and couldn't read it
+    recipient?: string; message: string };
   busy: string;
   nextScan: number | null;
   deliveries: { key: string; at: number; status: string; label: string }[];

@@ -9,8 +9,8 @@
 .tasks li + li { border-top: 1px solid var(--rule); }
 .calm { padding: 26px; }
 .event { padding-block: 12px; }
-.strip { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 14px; }
-.strip li + li { border-left: 1px solid var(--rule); }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); overflow: hidden; list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); border-radius: 14px; }
+.strip li { box-shadow: 1px 1px var(--rule); } /* Lines between the numbers, also when they wrap */
 .strip button { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 2px; width: 100%; height: 100%; padding: 13px 14px; border-radius: 13px; font-size: 13px; color: var(--muted); }
 .strip button:hover { background: #f8fafb; }
 .strip button:focus-visible { outline-offset: -3px; }
