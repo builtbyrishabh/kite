@@ -40,7 +40,6 @@ export interface Lead {
   company: string;
   website: string; // HTTPS origin
   signal: { kind: "launch" | "hiring"; text: string; url: string; at: string }; // ISO 8601
-  location?: string; // As written by the source. Never treated as proof of a country.
 }
 
 export interface LeadSource {

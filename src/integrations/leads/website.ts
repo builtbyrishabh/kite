@@ -42,10 +42,10 @@ export function postText(html: string) {
   return plainText(html.replace(/<\s*(at|dot|@|\.)\s*>/gi, "[$1]"));
 }
 
-const at = String.raw`[\p{Ps}<\p{Pd}]\s*(?:at|a|[@＠])\s*[\p{Pe}>\p{Pd}]`;
+const at = String.raw`[@＠]|(?<=\w)\(a\)(?=\w)|[\p{Ps}<\p{Pd}]\s*(?:at|[@＠])\s*[\p{Pe}>\p{Pd}]`;
 const dot = String.raw`\s*(?:[\p{Ps}<\p{Pd}]\s*(?:dot|\.)\s*[\p{Pe}>\p{Pd}]|\bdot\b)\s*|\.`;
 const ending = String.raw`(?:${dot})[\w-]+`;
-const email = new RegExp(String.raw`\b[\w.+-]{1,64}\s*(?:(?:${at}|[@＠])\s*[\w-]+(?:${ending})*|\bat\b\s*[\w-]+(?:${ending})+)`, "giu");
+const email = new RegExp(String.raw`\b[\w.+-]{1,64}\s*(?:(?:${at})\s*[\w-]+(?:${ending})*|(?:\bat\b|\(a\))\s*[\w-]+(?:${ending})+)`, "giu");
 
 export function redactEmails(text: string) {
   return text.replace(email, "[contact omitted]");
@@ -68,12 +68,10 @@ function variant(brand: string, host: string, label: string) {
   const expanded = brand.replaceAll("&", "and");
   const name = compact(expanded);
   const root = compact(expanded.replace(/\s+(?:labs|technologies|software)$/i, ""));
-  return compact(host) === name || label === name || label.replace(/^(?:get|go|try|join|use)/, "") === name
-    || label.replace(/(?:hq|app)$/, "") === name || label.replace(/(?:labs|technologies|software)$/, "") === root;
+  if (compact(host) === name || label === name || label.replace(/(?:labs|technologies|software)$/, "") === root) return true;
+  return name.replace(/\d/g, "").length >= 3
+    && (label.replace(/^(?:get|go|try|join|use)/, "") === name || label.replace(/(?:hq|app)$/, "") === name);
 }
-
-// Bare words in prose can be filenames, library names or missing sentence spaces.
-const bare = /^[\w.-]+\.(?:com|org|net|io|ai|co|dev|app|tech|xyz|me|so|eu|uk|de|fr|ca|us|in|au|example|test)(?:\/|$)/;
 
 export function companySite(company: string, html: string, primary?: string | null) {
   const site = primary && origin(primary);
@@ -84,15 +82,13 @@ export function companySite(company: string, html: string, primary?: string | nu
   // HN truncates visible link labels. Prefer the actual target.
   const targets = html.replace(/<a\b[^<>]*?\bhref=["']([^"']+)["'][^<>]*>[^<>]*<\/a>/gi, " $1 ");
   const sites = new Map<string, string>();
-  for (const [line, text] of postText(targets).split("\n").entries()) {
-    for (const token of redactEmails(text).split(/[\s<>"'|]+/)) {
-      const value = token.replace(/^[([]/, "").replace(/[),.;:!?\]]+$/, "");
-      const candidate = origin(line === 0 && bare.test(value) ? "https://" + value : value);
-      if (!candidate) continue;
-      const key = domain(siteKey(candidate));
-      const previous = sites.get(key);
-      if (!previous || candidate.length < previous.length) sites.set(key, candidate);
-    }
+  for (const token of redactEmails(postText(targets)).split(/[\s<>"'|]+/)) {
+    const value = token.replace(/^[([]/, "").replace(/[),.;:!?\]]+$/, "");
+    const candidate = origin(value);
+    if (!candidate) continue;
+    const key = domain(siteKey(candidate));
+    const previous = sites.get(key);
+    if (!previous || candidate.length < previous.length) sites.set(key, candidate);
   }
   const namedDomain = /^[\w-]+(?:\.[\w-]+)+$/.test(brand);
   let match: string | undefined;
