@@ -1,3 +1,4 @@
+import { withDeadline } from "../deadline.ts";
 import { z } from "zod";
 import { SourceError, type CommunityPost, type CommunitySource } from "../../core/ports.ts";
 import { communityName } from "../../core/sourcing.ts";
@@ -118,13 +119,15 @@ export function reddit(credentials: Credentials, transport: Transport = fetch, n
       }
       if (!clientId || !clientSecret || !userAgent.trim()) throw new SourceError("Check your Reddit app credentials.");
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-      if (!token || token.until <= now()) {
-        const result = await request(timeout);
-        const access = oauth.safeParse(result).data;
-        if (!access) throw new SourceError("Reddit could not authorize this app. Check the app credentials.");
-        token = { value: access.access_token, until: now() + (access.expires_in - 30) * 1000 };
-      }
-      return posts(await request(timeout, { channel, bearer: token.value }), channel);
+      return withDeadline(timeout, async () => {
+        if (!token || token.until <= now()) {
+          const result = await request(timeout);
+          const access = oauth.safeParse(result).data;
+          if (!access) throw new SourceError("Reddit could not authorize this app. Check the app credentials.");
+          token = { value: access.access_token, until: now() + (access.expires_in - 30) * 1000 };
+        }
+        return posts(await request(timeout, { channel, bearer: token.value }), channel);
+      });
     },
   };
 }

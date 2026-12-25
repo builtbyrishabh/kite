@@ -1,3 +1,4 @@
+import { withDeadline } from "../deadline.ts";
 import { messageLimit, optedOut, replyText } from "./replies.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -198,21 +199,12 @@ export function createComposio(options?: Options): MailAdapter {
   const live = config.data;
   const { apiKey, userId, connectedAccountId } = live ?? account;
 
-  async function requestData(request: Request): Promise<unknown> {
-    // Keep the signal and its listener alive until the body settles, even after fetch returns headers.
-    const { signal } = request;
-    signal.throwIfAborted();
-    const cancelled = Promise.withResolvers<never>();
-    const abort = () => cancelled.reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    try {
-      const response = await Promise.race([live ? fetch(request) : emulate(request), cancelled.promise]);
+  function requestData(request: Request): Promise<unknown> {
+    return withDeadline(request.signal, async () => {
+      const response = await (live ? fetch(request) : emulate(request));
       if (!response.ok || (request.url.startsWith(endpoint) && response.status !== 200)) throw new Error();
-      const body = request.method === "PUT" ? response.body?.cancel() : response.json();
-      return await Promise.race([body, cancelled.promise]);
-    } finally {
-      signal.removeEventListener("abort", abort);
-    }
+      return request.method === "PUT" ? response.body?.cancel() : response.json();
+    });
   }
 
   async function upload(file: MailPdf, tool: string, signal: AbortSignal) {
