@@ -28,7 +28,7 @@ test("an application address must belong to an unqualified application instructi
 });
 
 test("an enabled mail account sends only to an invited application address after reading the original post", async t => {
-  const now = Date.now();
+  let now = Date.now();
   const story = { objectID: "81", title: "Ask HN: Who is hiring? (May 2026)", author: "whoishiring", created_at_i: now / 1000 };
   const posts = [
     ["Fern", "Email help@example.test for accessibility requests."],
@@ -65,8 +65,15 @@ test("an enabled mail account sends only to an invited application address after
   const jobs = app.snapshot().jobs;
   assert.equal(jobs.length, posts.length);
   assert.ok(jobs.every(job => job.verifiedAt === now && job.matches[0]?.bucket === "strong"));
+  assert.deepEqual(sent, []);
+  const queue = app.snapshot().outbox;
+  assert.deepEqual(queue.map(item => item.to), ["recruiting@example.test"]);
+  const { id, fingerprint } = queue[0]!;
+  assert.deepEqual(await app.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+  now += 600_000;
+  await app.tick();
   assert.deepEqual(sent, ["recruiting@example.test"]);
-  assert.deepEqual(jobs.filter(job => job.stage === "applied").map(job => job.company), ["Maple"]);
+  assert.deepEqual(app.snapshot().jobs.filter(job => job.stage === "applied").map(job => job.company), ["Maple"]);
   const portal = jobs.find(job => job.company === "Oak")!;
   assert.equal(portal.draft, undefined);
   await app.act({ type: "write", id: portal.id });

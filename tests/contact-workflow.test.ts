@@ -237,6 +237,13 @@ test("cancelling a manual introduction protects the opening and a renamed repost
   Object.assign(listing, { externalId: "other", company: "Pine Studio", url: "https://example.test/other",
     applyUrl: "https://apply.example.test/other", invitation: "pine@example.test" });
   await run({ type: "scan" });
+  assert.deepEqual(sent, []);
+  const queue = app.snapshot().outbox;
+  assert.deepEqual(queue.map(item => item.to), ["pine@example.test"]);
+  const approval = queue[0]!;
+  await run({ type: "approve", items: [{ id: approval.id, fingerprint: approval.fingerprint }] });
+  advance(600_000);
+  await app.tick();
   assert.deepEqual(sent, ["pine@example.test"]);
 });
 
