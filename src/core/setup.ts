@@ -57,13 +57,13 @@ function workUnder(text: string, roles: Proposal["cv"]["experience"]) {
   const headings = roles.map(({ heading }) => escaped(heading).replaceAll(" ", "\\s+")).sort((a, b) => b.length - a.length).join("|");
   // Each heading, then the text up to the next one. As in lines(), it fills a row or a part between separators or omitted
   // contacts, after any bullet or number. A title inside a sentence is no heading.
-  const edge = String.raw`[•|]|${escaped(omitted)}`, space = String.raw`[^\S\n]`;
-  const start = String.raw`(?:^|${edge})(?:\d+[.)]${space}|[^\p{L}\d\n•|])*`;
+  const edge = String.raw`[•|]|${escaped(omitted)}`, space = String.raw`[^\S\n\r\u2028\u2029]`;
+  const start = String.raw`(?:^|${edge})(?:\d+[.)]${space}|[^\p{L}\d\n\r\u2028\u2029•|])*`;
   const [, ...split] = text.split(new RegExp(`${start}(${headings})(?=${space}*(?:$|${edge}))`, "mu"));
   const answer = roles.flatMap(({ bullets }) => bullets).filter(Boolean);
   const names = split.filter((_, i) => i % 2 === 0).map(flatten);
   const work = split.filter((_, i) => i % 2).map(block => {
-    const { whole } = lines(block);
+    const { whole } = lines(block.replace(/^[^\S\n]*•/, "")); // What follows on the heading's own line is no bullet
     const listed = block.split("\n").slice(1).some(line => bullet.test(line.trim()));
     return listed || answer.some(whole) ? whole : undefined;
   });
