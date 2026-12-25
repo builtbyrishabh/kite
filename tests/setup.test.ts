@@ -271,6 +271,9 @@ test("where the layout shows whose work a line is, no other employer gets it", a
     [`${birch}\n- ${errors}\n${oak}\n${ash}\n- ${people}`, { [birch]: [errors, people], [oak]: [errors, people], [ash]: [people] }, { [birch]: [errors], [oak]: [people], [ash]: [people] }],
     // A heading that stands there twice can own any line. The others still own only theirs.
     [`${ash}\n- ${people}\n${birch}\n- ${tests}\n${oak}\n- ${errors}\n${ash}`, { [ash]: [people, errors], [birch]: [errors, tests], [oak]: [errors] }, { [ash]: [people, errors], [birch]: [tests], [oak]: [errors] }],
+    // What follows on the heading's own line is no bullet. On the next line it is one, and keeps its ending.
+    [`${birch} • Leeds\n${errors}\n${ash} • Oslo\n${people}`, { [birch]: [errors, people], [ash]: [people] }, { [birch]: [errors], [ash]: [people] }],
+    [`${birch}\n• Reached 100% of target in\n2 months out of 9.\n${ash}\n• ${people}`, { [birch]: ["Reached 100% of target in"], [ash]: [people] }, { [birch]: [], [ash]: [people] }],
     // A sentence that is whole only under another employer is not a line of this one.
     [`${birch}\n- Never managed a team of 20.\n${ash}\n- managed a team of 20.`, { [birch]: ["managed a team of 20."], [ash]: [] }, { [birch]: [], [ash]: [] }],
     // Headings first. A contact in the answer is dropped and does not pass for a line under the first heading.
@@ -295,6 +298,9 @@ test("where the layout shows whose work a line is, no other employer gets it", a
     [`Taylor Lake · Product Designer\nProduct Designer\n- ${tests}\n${ash}\n- ${people}\nTaylor Lake · Product Designer\n- ${errors}`,
       { "Product Designer": [tests], [ash]: [people, errors] }], // The top of each page
   ] satisfies [string, Answer][]) assert.deepEqual(await read(text, answer), { work: answer, dropped: 0 }, text);
+  const start = performance.now();
+  for (const line of ["\u2028", "1.\u2028", "- \r"]) await read(`${birch}\n${errors}\n${line.repeat(19_000)}x`, { [birch]: [errors] });
+  assert.ok(performance.now() - start < 3000, "Many line separators");
   // The same job given three times, in parts and whole, gets the same lines.
   const job = ["Developer", "Birch", "Developer | Birch"];
   const same = (bullets: string[]) => Object.fromEntries(job.map(heading => [heading, bullets]));
