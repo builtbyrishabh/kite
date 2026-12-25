@@ -114,6 +114,7 @@ const receiptSubject = /^(?:thank(?:s| you) for applying|application (?:received
 
 function senderAddress(message: Metadata) {
   const sender = (message.sender || header(message, "from")).trim();
+  if (sender.indexOf("@") !== sender.lastIndexOf("@")) return "";
   return (/^[^<>\r\n]*<([^<>]+)>$/.exec(sender)?.[1] ?? sender).toLowerCase();
 }
 
@@ -128,26 +129,26 @@ const noticeSubject = /^(?:warning:|delivery status notification \((?:delay|succ
 function deliveryStatus(message: Metadata) {
   const subject = subjectOf(message).replace(/^\[postmaster\]\s*/i, "");
   const body = message.messageText?.slice(0, messageLimit) ?? "";
+  if (/^action:[ \t]*failed\b/im.test(body)) return "bounced";
   if (noticeSubject.test(subject) ||
       /^(?:action: *(?:delayed|delivered|relayed|expanded)\b|status: *[24]\.|delivery incomplete\b)/im.test(body)) return "acknowledged";
   if (failedSubject.test(subject) ||
-      /^(?:action: *failed\b|(?:status: *|5\d\d +)5\.\d+\.\d+\b)/im.test(body)) return "bounced";
+      /^(?:status: *|5\d\d +)5\.\d+\.\d+\b/im.test(body)) return "bounced";
   return "reply";
 }
 
+const noReply = /^no-?reply@/i;
+const absence = /^away[.!]?$|\b(?:out of (?:the )?office|away until|(?:am|are|currently|I['’]m) away|out until|on (?:leave|vacation|holiday)|travell?ing|(?:back|returning|return) (?:on|in)|nicht im büro|abwesend|urlaub|absente?|congés?|vacances|vacaciones|fuera de la oficina|afwezig)\b/i;
+const receiptText = /\b(?:(?:we(?: have|['’]ve)? received|we have) your (?:message|email|request)|your (?:message|email|request|ticket) (?:was|has been) received)\b/i;
 const sales = /\b(?:sales|advertis\w*|solicit\w*|remov\w*|not interested|no interest|werbung|kein interesse)\b/i;
 
-function inbound(message: Metadata, text: string, from: string): ThreadStatus {
-  const subject = subjectOf(message);
-  const autoSubject = automatic.test(subject);
-  const automated = autoSubject || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
-    (/^no-?reply@/i.test(from) && receiptSubject.test(subject));
+function inbound(message: Metadata, text: string, subject: string, automated: boolean): ThreadStatus {
   if (automated && (sales.test(text) || sales.test(subject))) return "reply";
   const answer = text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject);
   if (optedOut(answer, message.messageText ?? "")) return "optout";
-  if ((!autoSubject && /\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject)) ||
+  if ((!automatic.test(subject) && /\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject)) ||
       /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
-  if (automated) return "acknowledged";
+  if (automated) return receiptSubject.test(subject) || absence.test(text) || receiptText.test(text) ? "acknowledged" : "reply";
   if (/\b(?:not (?:be )?(?:moving|proceeding) (?:forward )?with your (?:application|candidacy)|decided (?:not to (?:move forward|proceed)|to move forward with other)|your application (?:was|has been) (?:unsuccessful|declined))\b/i.test(text)) return "declined";
   return "reply";
 }
@@ -180,9 +181,12 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     }
     if (message.messageText == null) throw new Error("Thread unavailable.");
     const text = replyText(message.messageText);
-    const status = delivery ?? inbound(message, text, from);
+    const subject = subjectOf(message);
+    const automated = automatic.test(subject) || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
+      (noReply.test(from) && receiptSubject.test(subject));
+    const status = delivery ?? inbound(message, text, subject, automated);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
-    if (status === "acknowledged") continue;
+    if (system || automated || noReply.test(from) || message.labelIds.includes("SPAM")) continue;
     const id = message.messageId;
     if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
     else if (!state.latest || at > state.latest.at) state.latest = { id, at, from, text: text.slice(0, 8000) };
