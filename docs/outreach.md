@@ -1,6 +1,23 @@
 # Running outreach in Kite
 
-Keep the desktop app running. Closing the window on macOS keeps the scheduler alive. Quitting, sleeping or switching to the sample workspace suspends it. No live channel is active by default.
+Keep the desktop app running. Closing the window on macOS keeps the scheduler alive. On Linux, closing the window quits Kite. Quitting, sleeping or switching to the sample workspace suspends it. No live channel is active by default.
+
+## At a glance
+
+| | What Kite does | What you do |
+| --- | --- | --- |
+| Email to a company | Finds the company, writes and checks one email with up to two follow-ups. Sends them after your approval. | Approve on **Today** |
+| Company Kite may not email | Prepares one short message if it doesn’t know the address or the country. Otherwise it says why it holds the company. | Send the message yourself |
+| Application by email | Prepares and sends it, if the posting invites applications by email. | Turn it on, approve each one |
+| Application on a website | Prepares the documents and answers. | Submit them yourself |
+| WhatsApp group | Shows requests with a prepared reply. | Choose **Send reply** for each one |
+| LinkedIn posts | Writes, checks and publishes them **without asking again**. | Tick the examples it may use |
+| Reddit | Shows matching requests. | Answer yourself |
+
+- **Five sends in 24 hours**, on all channels together.
+- **Email only to general addresses** such as hello@, and only in the countries listed [below](#finding-clients).
+- **Any answer ends the follow-ups**, also an automatic one.
+- **Posts are read up to 600 characters.** Kite doesn’t see what a company writes further down.
 
 ## One-time setup
 
@@ -21,14 +38,14 @@ Mark **Payment received** yourself when the money arrives. Kite counts paid reco
 
 ## Finding clients
 
-Under **You → Business**, turn on client finding, describe your offer and add keywords. Kite then looks for companies when you ask. Set Researcher, Writer and Reviewer to automatic, and it also looks on its own, as often as it scans for jobs. This works without a job search too. Every sales email has to show your postal address. Without one, Kite only prepares messages to send yourself, for companies it may not email. The other companies wait and cost no start. Once you fill in the address, Kite writes to them too.
+Under **You → Business**, turn on client finding, describe your offer and add keywords. Kite then looks for companies when you ask. While Researcher, Writer and Reviewer are on automatic, it also looks on its own, as often as it scans for jobs. This works without a job search too. Every sales email has to show your postal address. Without one, Kite only prepares messages to send yourself, for companies it may not email. The other companies wait and cost no start. Once you fill in the address, Kite writes to them too.
 
 Under Team, Researcher needs access to public pages and your profile. Writer and Reviewer also need your confirmed examples. If access is missing, Kite names it and stops before the first request.
 
-1. Kite reads public launch and hiring posts. A company needs one of your keywords in a post from the last 45 days. Kite skips excluded companies and companies in your pipeline. One domain is one company, so the app, the documentation and the jobs page of a company never lead to a second email.
+1. Kite reads [public launch and hiring posts](sources.md#where-companies-come-from) on Hacker News, up to 600 characters of each. A company needs one of your keywords in that part of a post from the last 45 days. Kite skips excluded companies and companies in your pipeline. One domain is one company, so the app, the documentation and the jobs page of a company never lead to a second email.
 2. It reads the home page and up to four more pages of the company’s own website. No model is used up to this point. Kite holds a company if one of these is true:
    - The website may not be theirs. Its domain has to be the company’s name, or the name has to stand alone in the title or the copyright line. The domain can’t be parked or for sale.
-   - A page or a post of theirs asks senders to leave out sales messages. If a later post says so, Kite also stops the emails to them that haven’t left.
+   - A page that Kite read, or the first 600 characters of a post, asks senders to leave out sales messages. If a later post says so, Kite also stops the emails to them that haven’t left.
    - A page points to a country that Kite doesn’t write to, or to more than one country.
    - Somebody there already got a message or refused one.
 3. Kite may email a company that passes if both of these are true. If not, it prepares a message to send yourself.
@@ -39,7 +56,7 @@ Under Team, Researcher needs access to public pages and your profile. Writer and
 
 A message to send yourself passes the same checks. It has at most 80 words, no follow-ups, and ends with your name and headline. Copy it, open their contact page and send it. Then choose **I sent it**, so that Kite never emails them as well. Kite never opens a page by itself or submits a form. A message that waits for more than 14 days is written again, or closed if the company’s post is more than 45 days old.
 
-Kite starts up to five companies in 24 hours, three by default. At equal score, companies that Kite can email come first. A failed attempt counts. A company held before the research does not. Kite starts no further company while five or more messages are unsent. This counts emails and answers that wait for your approval, approved emails, follow-ups that are due and messages to send yourself. A held company shows the reason and a page to open, so you can write to them yourself.
+Kite starts up to five companies in 24 hours, three by default, and looks at no more than twelve per search. At equal score, companies that Kite can email come first. A failed attempt counts. A company held before the research does not. Kite starts no further company while five or more messages are unsent. This counts emails and answers that wait for your approval, approved emails, follow-ups that are due and messages to send yourself. A held company shows the reason and a page to open, so you can write to them yourself.
 
 If the home, contact or legal page can’t be read or a specialist fails, Kite tries again a day later. After a second failure it holds the company. **Try again** starts over at any time, unless Kite is working on the company or its email waits for you. Kite closes a company it hasn’t started when its post is more than 45 days old.
 
@@ -49,7 +66,7 @@ Any reply, including an automatic acknowledgment, ends the follow-ups. Kite keep
 
 ## Gmail
 
-[Connect Composio](composio.md) and choose a searchable résumé PDF under **You → Accounts and limits**. Check the file before enabling application drafts. Replacing or removing the PDF pauses sending. The profile importer never selects a file for employers.
+[Connect Composio](composio.md) and choose a searchable résumé PDF under **You → Accounts and limits**. Check the file, then tick **Prepare applications by email for my approval**. Replacing or removing the PDF turns this off until you turn it on again. The profile importer never selects a file for employers.
 
 Every scan checks for a strong match first seen after activation. The listing must be from Hacker News or Himalayas, published or updated within seven days and confirmed through its detail endpoint. Only one explicit invitation to email an application qualifies. The address stays out of the agent request. Special subject lines, additional materials, web forms and any mention of PDFs or attachments need manual handling. If Kite detects a ban on automated submissions, the opening goes to **Worth checking** and you can still request a draft. If the instructions require your own words or reject AI-written applications, Kite also pauses the application writers. Always check the original wording because the rules recognize only common phrases.
 
@@ -61,7 +78,7 @@ With the same mailbox connected, Kite checks threads for 30 days after the last 
 
 On supported Greenhouse openings, Kite reads the public form details. Check the listed résumé and letter requirements. **Add employer questions** copies eligible work prompts and known character limits into the editable brief. Unspecified limits start at 500. If a prompt disappears or a cap gets shorter, review the latest form and choose **Update employer questions**. Kite keeps your own questions and instructions. The live form is authoritative. Names, contact details, compensation, authorization and other declarations belong on the employer’s form.
 
-Use **Add opening** for a posting you found elsewhere. A pending handoff from Recruiter, a manual brief or existing application documents hold automatic email for the opening and recognized reposts. A failed or cancelled request stays on hold. Use **Opportunities → Drafts** to resume.
+Use **Add opening** for a posting you found elsewhere. A pending handoff from Recruiter, a manual brief or existing application documents hold automatic email for the opening and recognized reposts. A failed or cancelled request stays on hold. Use **Jobs → Drafts** to resume.
 
 On **Application**, choose a cover letter, tailored CV, form answers or a combination. After review, download individual PDFs or choose **Download PDF bundle** for a ZIP that includes both files and a combined copy in either order. Paste the answers separately. The short email path still offers **Download application PDFs** using the PDF from **You → Accounts and limits** and the reviewed note, with the résumé first. Neither download needs Gmail or changes the stage.
 
@@ -85,8 +102,8 @@ Kite stores the text of a request and its sender ID only while it waits for you.
 
 Launch with `KITE_LINKEDIN_MEMBER` set to the member ID without the URN prefix and `KITE_LINKEDIN_TOKEN` set to a [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) OAuth token with `w_member_social`. Do not put tokens in source files or agent instructions. The app reads these at launch.
 
-Choose only public examples and save publishing permissions. Kite attempts one post per selected example, with at least 72 hours between publication attempts. Writer and Reviewer work from that example only. Posts go to the public feed. Deselect everything and save to stop. A failed check holds that example. Changing the member clears the grant. An example that you change or remove loses its permission, even if you add the same sentence again.
+Under **You → Accounts and limits → LinkedIn posts**, tick only examples that may become public and choose **Save publishing settings**. After a job scan, Kite writes, checks and publishes one post per ticked example, with at least 72 hours between attempts. This needs **Automatic drafts per 24 hours** above zero, and Writer and Reviewer on automatic. Writer and Reviewer work from that example only. Posts go to the public feed. Untick everything and save to stop. Each example gets one attempt. It is used up even if the check fails or the daily limit is full at that moment. Changing the member clears the grant. An example that you change or remove loses its permission, even if you add the same sentence again.
 
 ## Limits
 
-All three channels together allow at most five outbound attempts per rolling 24 hours. When the budget is full, approved email waits for the next slot shown in Activity. Kite retries a failed connection after 15 minutes and an unavailable job board after one hour. A failed document upload needs your approval again. Pausing an upload keeps the approval. After an unconfirmed send, all other email waits an hour. An unreadable thread waits an hour without delaying other mail. After 30 days without a successful read, Kite stops that message. WhatsApp replies are a fixed text and don’t use the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.
+All channels together allow at most five sends in any 24 hours: emails, follow-ups, answers, applications, WhatsApp replies and LinkedIn posts. An attempt counts unless Kite knows that nothing was sent. The shortlist to your own address and Gmail drafts don’t count. When the limit is reached, approved email waits, and Today shows when the next one can go. Kite retries a failed connection after 15 minutes and an unavailable job board after one hour. A failed document upload needs your approval again. Pausing an upload keeps the approval. After an unconfirmed send, all other email waits an hour. An unreadable thread waits an hour without delaying other mail. After 30 days without a successful read, Kite stops that message. WhatsApp replies are a fixed text and don’t use the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.
