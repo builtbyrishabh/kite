@@ -51,7 +51,7 @@ Before any model is used, Kite reads the home page of a company that matches you
 - It opens public HTTPS pages only and stays on the company’s site. It refuses addresses in private networks and follows up to three redirects.
 - A page may take 10 seconds and be 1 MiB large. It has to be HTML or plain text.
 - It runs no scripts and keeps no cookies. A website that shows its text only through scripts looks empty to Kite.
-- It returns the visible text, the title, the published addresses and links on the same site. It leaves out what an inline style hides with `display:none`, `visibility:hidden` or `font-size:0`. What an outside or embedded stylesheet hides stays unknown.
+- It returns the visible text, the title, the published addresses and links on the same site. It leaves out what an inline style hides with `display:none`, `visibility:hidden`, `opacity:0` or `font-size:0`. This includes sections that a script fades in later. What an outside or embedded stylesheet hides stays unknown.
 - Its user agent names neither Kite nor you, but the website sees your IP address.
 
 The Researcher receives up to 16,000 characters of this text. From a longer page it gets the beginning and the end.

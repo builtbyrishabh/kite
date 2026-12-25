@@ -27,7 +27,7 @@ const blocks = new Set([
 // These never have an end tag.
 const voids = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
-const concealed = /(?<![\w-])(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?)(?![\w.%-])/i;
+const concealed = /(?<![\w-])(?:display\s*:\s*none|visibility\s*:\s*hidden|(?:opacity|font-size)\s*:\s*(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?)(?![\w.%-])/i;
 
 // Stands for an inline tag. The reader may or may not see a gap there.
 const seam = "\0";
