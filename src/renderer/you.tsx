@@ -63,10 +63,10 @@ function BusinessDetails() {
     update.current?.scrollIntoView(); // The list can be longer than the window
   }
   function addAll() {
-    const next = addEverything(saved, value);
+    const next = addEverything(value);
     flushSync(() => {
       edit(next);
-      setFull(somethingWaits(saved, next));
+      setFull(somethingWaits(next));
     });
     update.current?.focus(); // The button goes when nothing waits any more
   }
@@ -90,10 +90,10 @@ function BusinessDetails() {
         <div className="stack">
           {value.sources.length > 0 && <div ref={update} className="hint" tabIndex={-1}><div>
             <strong>{news.length ? "Check what is new, then save." : "Kite found nothing new in this text."}</strong> {value.note}
-            {somethingWaits(saved, value) && <div className="stack">
+            {somethingWaits(value) && <div className="stack">
               <button type="button" className="button self" onClick={addAll}><Plus size={15}/>Add everything new</button>
               <small>{full ? "Kite added what fits: up to 25 examples, 60 skills, 60 words, 4 lines of education and 8 roles with 8 lines each. The rest still waits at its place."
-                : "Ticks every new example and adds the rest. Nothing is saved yet, and you can take single things out again."}</small>
+                : "Ticks the examples you have not decided on and adds the rest. Nothing is saved yet, and you can take single things out again."}</small>
             </div>}
             <ul>{news.map(({ text, lines }, i) => <li key={i}>{text}{lines && <ul>{lines.map(line => <li key={line}>{line}</li>)}</ul>}</li>)}</ul>
           </div></div>}

@@ -731,6 +731,12 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
 test("one button takes over a full résumé, and an earlier text stays beside its examples", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
+    const missing = await page.evaluate(async () => {
+      const { settings } = await window.kite.snapshot();
+      settings.clients.address = "";
+      return window.kite.act({ type: "configure", settings });
+    });
+    assert.equal(missing.error, undefined);
     await openYou(page);
     const sheet = page.getByRole("dialog");
     async function update(name: string, ...lines: string[]) {
@@ -747,6 +753,13 @@ test("one button takes over a full résumé, and an earlier text stays beside it
     for (const [name, line] of [["first.md", "- Rebuilt the search of a museum shop."], ["second.md", "- Built a booking tool for 12 climbing gyms."]] as const) {
       await page.getByRole("list", { name, exact: true }).getByText(line, { exact: true }).waitFor();
     }
+    // An address saved on Today meanwhile is not lost to the unsaved form.
+    await page.getByRole("button", { name: /^Today/ }).click();
+    await page.getByLabel("Your postal address").fill("12 Willow Lane");
+    await button(page, "Save address").click();
+    await page.getByText("Address saved").waitFor();
+    await openYou(page);
+    assert.equal(await page.getByLabel("Postal address (optional)").inputValue(), "12 Willow Lane");
     const profile = async () => (await page.evaluate(() => window.kite.snapshot())).settings.profile;
     const before = await profile();
     await button(page, "Add everything new").press("Enter");
@@ -755,6 +768,8 @@ test("one button takes over a full résumé, and an earlier text stays beside it
     assert.equal(await button(page, "Add everything new").count(), 0);
     assert.equal(await page.locator(".found").count(), 0);
     assert.deepEqual(await profile(), before);
+    await button(page, "Remove filename").press("Enter");
+    assert.equal(await page.getByLabel("Skills", { exact: true }).evaluate(node => node === document.activeElement), true);
     // One thing goes again before the person saves.
     await page.getByLabel(/^Use this example: Rebuilt the search/).uncheck();
     await button(page, "Save").click();
@@ -764,6 +779,14 @@ test("one button takes over a full résumé, and an earlier text stays beside it
     assert.deepEqual(after.cv?.experience.at(-1), { heading: "Engineer · Elm Works · 2019–2021", bullets: ["Moved 40 shops to a faster React checkout."] });
     assert.ok(["Webflow", "Figma"].every(skill => after.skills.includes(skill)));
     assert.equal(after.cv?.education.at(-1), "Design diploma, Oak College, 2017");
+    assert.equal((await page.evaluate(() => window.kite.snapshot())).settings.clients.address, "12 Willow Lane");
+    // A role that goes leaves its example, and the page asks about it.
+    await button(page, `Remove role ${after.cv?.experience.length}`).click();
+    await page.getByText(/^No longer in your work history, but still an example above.*“Moved 40 shops to a faster React checkout\.”$/).waitFor();
+    await button(page, "Untick this example: Moved 40 shops to a faster React checkout.").press("Enter");
+    assert.equal(await page.getByLabel(/^Use this example: Moved 40 shops/).isChecked(), false);
+    assert.equal(await page.getByText(/^No longer in your work history/).count(), 0);
+    assert.match(await page.evaluate(() => document.activeElement?.textContent) ?? "", /^Work history for tailored CVs/);
   });
 });
 
@@ -931,27 +954,26 @@ if (process.argv.includes("auth")) {
       assert.equal(await field.isVisible(), true);
       assert.equal(await field.inputValue(), text);
     }
-    // A number corrected in the work history is corrected in the example too. A deleted line leaves it, and the page says so.
+    // A number corrected in the work history leaves the example alone, and the page says so until the two agree.
     const work = page.getByLabel("What you did", { exact: true });
-    const example = page.getByLabel("Example", { exact: true });
+    const example = page.getByLabel("Example 1", { exact: true });
+    const lost = page.getByText(/^No longer in this role, but still an example above/);
     await work.press("ControlOrMeta+Home");
     for (let i = 0; i < "Cut checkout errors by 45".length; i++) await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Backspace");
     await page.keyboard.press("1");
     assert.equal(await work.inputValue(), "Cut checkout errors by 41% for a bike shop.");
-    assert.equal(await example.inputValue(), "Cut checkout errors by 41% for a bike shop.");
-    await work.press("ControlOrMeta+a");
-    await page.keyboard.press("Delete");
-    await page.getByText(/^No longer in this role, but still an example above/).waitFor();
     assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
-    await page.keyboard.type("Cut errors in half.");
-    assert.equal(await example.inputValue(), "Cut errors in half.");
-    await work.fill("Cut checkout errors by 45% for a bike shop.");
-    assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
-    assert.equal(await page.getByText(/^No longer in this role/).count(), 0);
+    await lost.waitFor();
+    await example.fill("Cut checkout errors by 41% for a bike shop.");
+    assert.equal(await lost.count(), 0);
+    await example.fill("Cut checkout errors by 45% for a bike shop.");
+    assert.equal(await work.inputValue(), "Cut checkout errors by 45% for a bike shop.");
     await page.getByText("Last résumé read: taylor.docx.").waitFor();
     await page.getByText("Compare with your text").click();
     await page.getByRole("list", { name: "taylor.docx" }).getByText("- Cut checkout errors by 30% for a bike shop.").waitFor();
+    await button(page, "Remove filename").press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Compare with your text");
 
     await button(page, "Back").click();
     await button(page, "Read on this device").click();
