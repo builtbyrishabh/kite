@@ -2,10 +2,13 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { GroupChat } from "../core/ports.ts";
+import { environment } from "./agents/process.ts";
 
 const execute = promisify(execFile);
 async function cli(args: string[], signal: AbortSignal): Promise<unknown> {
-  const { stdout } = await execute("wacli", ["--json", ...args], { signal, timeout: 25_000, maxBuffer: 4_000_000 });
+  const { stdout } = await execute("wacli", ["--json", ...args], {
+    env: environment(), signal, timeout: 25_000, maxBuffer: 4_000_000,
+  });
   return JSON.parse(stdout);
 }
 
