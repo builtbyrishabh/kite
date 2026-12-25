@@ -74,6 +74,16 @@ function locate(excerpt: string, sources: Source[]) {
   }
 }
 
+// The newest texts, and each older one that still holds something the page shows and the newer ones do not.
+function keepSources(older: Source[], newer: Source[], shown: string[]) {
+  return older.reduce((kept, source) => {
+    if (!shown.some(line => !locate(line, kept) && locate(line, [source]))) return kept;
+    let { name } = source;
+    while (kept.some(other => other.name === name)) name += " (earlier)";
+    return [...kept, { ...source, name }];
+  }, newer);
+}
+
 export function fromReading(reading: Omit<Proposal, "dropped">, sources: Source[]): Business {
   const { headline, years, skills, offer, keywords, evidence, cv } = reading;
   return {
@@ -206,7 +216,7 @@ function combine(current: Business, previous: Business, next: Business): Busines
   const typed = new Set(current.examples.map(row => flat(row.text)));
   const here = new Set(allLines(current)), removed = new Set(current.seen.filter(line => !here.has(line)));
   const merged: Business = {
-    ...current, sources: next.sources, name: newer("name"), years: newer("years"), headline: newer("headline"), offer: newer("offer"),
+    ...current, name: newer("name"), years: newer("years"), headline: newer("headline"), offer: newer("offer"),
     skills: items("skills"), keywords: items("keywords"),
     examples: mergeRows(current.examples, previous.examples, next.examples.filter(row =>
       !removed.has(row.text) && (!typed.has(row.text) || current.examples.some(mine => mine.id === row.id)))),
@@ -215,6 +225,11 @@ function combine(current: Business, previous: Business, next: Business): Busines
     resumeName: next.resumeName || (current.resumeName === previous.resumeName ? "" : current.resumeName),
   };
   merged.seen = [...removed, ...allLines(merged)];
+  merged.sources = keepSources(current.sources, next.sources, [
+    ...merged.examples.flatMap(row => row.from?.text ?? []), ...merged.jobs.flatMap(job => [...lines(job.bullets), ...job.waiting ?? []]),
+    ...lines(merged.education), ...merged.waiting.education,
+  ]);
+  merged.examples = merged.examples.map(row => row.from ? { ...row, from: locate(row.from.text, merged.sources) ?? row.from } : row);
   return merged;
 }
 
@@ -239,17 +254,39 @@ export const waitingAt = ({ examples }: Business, job: Job) =>
   without(job.waiting ?? [], [...lines(job.bullets), ...withheld(examples)]);
 export const waitingIn = (business: Business, field: Listed) => without(business.waiting[field], split[field](business[field]));
 
-export function addWaiting(business: Business, job: Job): Job {
-  return { ...job, bullets: [...lines(job.bullets), ...waitingAt(business, job)].join("\n"), waiting: undefined, emptied: undefined };
+export function addWaiting(business: Business, job: Job, items = waitingAt(business, job)): Job {
+  const rest = without(waitingAt(business, job), items);
+  return { ...job, bullets: [...lines(job.bullets), ...items].join("\n"), waiting: rest.length ? rest : undefined, emptied: undefined };
 }
-export function addFound(business: Business, field: Listed): Partial<Business> {
-  const items = [...split[field](business[field]), ...waitingIn(business, field)];
-  return { [field]: items.join(field === "education" ? "\n" : ", ") };
+export function addFound(business: Business, field: Listed, items = waitingIn(business, field)): Partial<Business> {
+  return { [field]: [...split[field](business[field]), ...items].join(field === "education" ? "\n" : ", ") };
+}
+
+const newExamples = (saved: Business, form: Business) =>
+  form.examples.filter(row => !saved.examples.some(known => known.id === row.id));
+const listed: Listed[] = ["skills", "keywords", "education"];
+export const somethingWaits = (saved: Business, form: Business) => newExamples(saved, form).some(row => !row.use) ||
+  form.jobs.some(job => waitingAt(form, job).length > 0) || listed.some(field => waitingIn(form, field).length > 0);
+
+// Ticks and adds whatever waits, in the order of the page. What the settings have no room for keeps waiting.
+export function addEverything(saved: Business, form: Business): Business {
+  const known = check(form).problems;
+  let next = form;
+  function add(change: Partial<Business>) {
+    const tried = { ...next, ...change };
+    if (Object.keys(check(tried).problems).every(field => field in known)) next = tried;
+  }
+  for (const row of newExamples(saved, form)) if (!row.use) add(changeExample(next, row, { use: true }));
+  for (const job of form.jobs) for (const line of waitingAt(form, job)) {
+    add({ jobs: next.jobs.map(row => row.id === job.id ? addWaiting(next, row, [line]) : row) });
+  }
+  for (const field of listed) for (const item of waitingIn(form, field)) add(addFound(next, field, [item]));
+  return next;
 }
 
 // What saving the form would add to the saved business, down to each line of work, and what waits for the person.
 export function whatIsNew(saved: Business, form: Business): { text: string; lines?: string[] }[] {
-  const examples = form.examples.filter(row => !saved.examples.some(known => known.id === row.id));
+  const examples = newExamples(saved, form);
   const news = (label: string, items: string[]) => items.length ? [{ text: `${label}: ${items.join(", ")}` }] : [];
   const filled = ([["name", "your name"], ["years", "years of experience"], ["headline", "what you do"], ["offer", "what you offer"]] as const)
     .filter(([field]) => !saved[field].trim() && form[field].trim()).map(([, label]) => label);
