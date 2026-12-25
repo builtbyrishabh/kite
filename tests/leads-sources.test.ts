@@ -8,7 +8,7 @@ const signal = new AbortController().signal;
 const ago = (days: number) => Math.floor(Date.now() / 1000) - days * 86400;
 const story = {
   objectID: "41", title: "Launch HN: Leaf Loom (YC X25) – Better maps", points: 6,
-  created_at_i: ago(2), story_text: '<a href="http://leaf.example.test:8080/path?q=a">Maps</a>',
+  created_at_i: ago(2), story_text: '<a href="http://leafloom.example.test:8080/path?q=a">Maps</a>',
 };
 
 function source(id: string, transport: Transport) {
@@ -30,7 +30,7 @@ test("launches use the latest post per origin, within the window, despite broken
   const rows = await feed.fetch(signal);
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.company, "Leaf Loom");
-  assert.equal(rows[0]?.website, "https://leaf.example.test");
+  assert.equal(rows[0]?.website, "https://leafloom.example.test");
   assert.equal(rows[0]?.signal.url, "https://news.ycombinator.com/item?id=42");
 });
 
@@ -59,7 +59,7 @@ test("only named top-level employers, with no applicant contacts or markup", asy
   const post = {
     type: "comment", id: 43, parent_id: 42, created_at: "2027-01-02T00:00:00Z",
     text: 'Leaf Loom | Map designer | Remote<p>jobs@example.test +1 (212) 555-0100 or 555-0123 ' +
-      '<a href="https://jobs.lever.co/map">Apply</a> https://leaf.example.test/ ' + "maps ".repeat(200),
+      '<a href="https://jobs.lever.co/map">Apply</a> https://leafloom.example.test/ ' + "maps ".repeat(200),
   };
   const rows = await hiring([post, {}, { ...post, parent_id: 43, text: "Reply | https://reply.example.test" },
     { ...post, text: "Software Engineer | Remote | https://unnamed.example.test" },
@@ -68,7 +68,7 @@ test("only named top-level employers, with no applicant contacts or markup", asy
   assert.equal(rows.length, 1);
   const [lead] = rows;
   assert.ok(lead);
-  assert.equal(lead.website, "https://leaf.example.test");
+  assert.equal(lead.website, "https://leafloom.example.test");
   assert.equal(lead.company, "Leaf Loom");
   assert.equal(lead.signal.kind, "hiring");
   assert.match(lead.signal.text, /Map designer/);
@@ -130,4 +130,79 @@ test("offline demo returns only fictional websites through all three sources", a
   assert.ok(rows.length >= 8);
   assert.equal(new Set(rows.map(row => row.website)).size, rows.length);
   for (const row of rows) assert.match(row.website, /^https:\/\/[a-z-]+\.example\.test$/);
+});
+
+function employer(text: string) {
+  return { type: "comment", id: 43, parent_id: 42, created_at: "2027-01-02T00:00:00Z", text };
+}
+
+test("text links must match the employer, including bare domains and actual anchor targets", async () => {
+  const header = "Quill Harbor | Designer<p>";
+  const unrelated = 'Like https://bigpay.example for boats. <a href="https://press.example">quillharbor.example</a> ' +
+    "https://quillharbor.other.example https://other.example/quillharbor.example";
+  assert.deepEqual(await hiring([employer(header + unrelated)]).fetch(signal), []);
+  const rows = await hiring([employer(header + unrelated + " Visit quillharbor.example/jobs.")]).fetch(signal);
+  assert.deepEqual(rows.map(row => row.website), ["https://quillharbor.example"]);
+});
+
+test("a story can submit a distinct site but its body cannot nominate unrelated sites", async () => {
+  const hit = { ...story, story_text: "https://founder.example" };
+  const rows = await source("hn-launch", async () => Response.json({ hits: [
+    hit, { ...hit, url: "https://newbrand.example" },
+  ] })).fetch(signal);
+  assert.deepEqual(rows.map(row => row.website), ["https://newbrand.example"]);
+});
+
+test("recruiters, directories and shared hosting never count as submitted company sites", async () => {
+  const hosts = ["grnh.se", "join.com", "deel.com", "myworkdaysite.com", "dover.com", "gem.com",
+    "welcometothejungle.com", "huggingface.co", "hf.space", "streamlit.app", "railway.app", "itch.io",
+    "steampowered.com", "stackexchange.com", "wikipedia.org", "crunchbase.com"];
+  const hits = hosts.map(host => ({ ...story, story_text: null, url: "https://leaf." + host }));
+  assert.deepEqual(await source("hn-launch", async () => Response.json({ hits })).fetch(signal), []);
+});
+
+test("obfuscated contacts stay out of company names and excerpts", async () => {
+  for (const contact of ["writer [at] leaf [dot] com", "writer (at) leaf.example", "writer AT leaf DOT org"]) {
+    const rows = await hiring([employer(`Leaf Loom ${contact} | Remote<p>https://leafloom.example`)]).fetch(signal);
+    assert.equal(rows[0]?.company, "Leaf Loom");
+    assert.doesNotMatch(JSON.stringify(rows), /writer/i);
+  }
+});
+
+test("Show HN uses a short name or the submitted domain for sentence titles", async () => {
+  const titles = ["Leaf Loom, make maps", "Quill; maps", "Harbor:maps", "I built maps", "A new map for boats",
+    "The fastest way to draw", "Track ships offline", "Dune—Maps"];
+  const hits = titles.map((title, i) => ({ ...story, title: "Show HN: " + title, url: `https://www.tide-${i}.example` }));
+  const rows = await source("hn-show", async () => Response.json({ hits })).fetch(signal);
+  assert.deepEqual(rows.map(row => row.company), ["Leaf Loom", "Quill", "Harbor", "Tide 3", "Tide 4", "Tide 5", "Tide 6", "Dune"]);
+});
+
+test("www aliases keep the newest signal", async () => {
+  const hits = [{ ...story, url: "https://www.leaf.example" }, { ...story, url: "https://leaf.example", created_at_i: ago(1) }];
+  const rows = await source("hn-launch", async () => Response.json({ hits })).fetch(signal);
+  assert.deepEqual(rows.map(row => row.website), ["https://leaf.example"]);
+});
+
+test("hiring separates locations, formatting, role-like names and closure notices", async () => {
+  const rows = await hiring([
+    employer("Berlin, Germany | **Quill Harbor** | Designer<p>https://quillharbor.example"),
+    employer("Harbor Architects | Engineer | Remote | Full time<p>https://harborarchitects.example"),
+    employer("APPLICATIONS CLOSED | Engineer<p>https://applicationsclosed.example"),
+  ]).fetch(signal);
+  assert.deepEqual(rows.map(row => [row.company, row.location]), [
+    ["Quill Harbor", "Berlin, Germany"], ["Harbor Architects", "Remote"],
+  ]);
+});
+
+test("ambiguous sites and addresses alone are insufficient evidence", async () => {
+  const rows = await hiring([
+    employer("Quill Harbor | Remote<p>quillharbor.example or https://quillharbor.test"),
+    employer("Leaf Loom | Remote<p>writer (at) leafloom.example"),
+  ]).fetch(signal);
+  assert.deepEqual(rows, []);
+});
+
+test("a domain-style employer name must match the whole domain", async () => {
+  const rows = await hiring([employer("Quill.example | Engineer | St. Louis<p>https://quillexample.test https://quill.example")]).fetch(signal);
+  assert.deepEqual(rows.map(row => [row.website, row.location]), [["https://quill.example", "St. Louis"]]);
 });

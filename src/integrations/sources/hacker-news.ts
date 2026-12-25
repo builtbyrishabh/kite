@@ -9,12 +9,17 @@ const threadHit = z.object({
   objectID: z.string().regex(/^\d+$/), author: field, title: field, created_at_i: z.number(),
 });
 
-export function validRows<T>(rows: unknown[], schema: z.ZodType<T>): T[] {
+function parseRows<T>(rows: unknown[], schema: z.ZodType<T>): T[] {
   const valid: T[] = [];
   for (const row of rows) {
     const result = schema.safeParse(row);
     if (result.success) valid.push(result.data);
   }
+  return valid;
+}
+
+export function validRows<T>(rows: unknown[], schema: z.ZodType<T>): T[] {
+  const valid = parseRows(rows, schema);
   if (rows.length && !valid.length) throw new Error("No rows matched the Hacker News feed format.");
   return valid;
 }
@@ -25,7 +30,7 @@ const comment = z.object({
 });
 
 const freelanceOffer = /^seeking (?:a )?freelancers?\b/i;
-export const role = /\b(engineers?|developers?|designers?|architects?|founders?|managers?|scientists?|programmers?|analysts?|full[- ]?stack|devops|front[- ]?end|back[- ]?end)\b/i;
+const role = /\b(engineers?|developers?|designers?|architects?|founders?|managers?|scientists?|programmers?|analysts?|full[- ]?stack|devops|front[- ]?end|back[- ]?end)\b/i;
 const geography = /\b(remote|worldwide|anywhere|on[- ]?site|hybrid|UTC|GMT)\b/i;
 const payType = /\b(full[- ]?time|part[- ]?time|contract(?:or)?|freelance|intern(?:ship)?)\b/i;
 
@@ -56,6 +61,11 @@ function headerSalary(header: string, country: string) {
   return salary(currency, period, amount(lower), amount(upper ?? lower));
 }
 
+export function headerLocation(segments: string[], title = segments.find(part => role.test(part))) {
+  return segments.filter(part => part !== title && (geography.test(part)
+    || (!payType.test(part) && !part.includes("://") && !/[$£€₹]|USD|INR/i.test(part)))).join(" · ");
+}
+
 function listing(post: z.infer<typeof comment>, freelance: boolean, country: string): Listing | undefined {
   const text = plainText(post.text);
   const description = text.replace(/\S+/g, word =>
@@ -69,8 +79,7 @@ function listing(post: z.infer<typeof comment>, freelance: boolean, country: str
   const position = segments.find(part => role.test(part));
   if (!position && !freelance) return;
   const title = position || segments.find(part => !geography.test(part)) || "Freelance project";
-  const location = segments.filter(part => part !== title && (geography.test(part)
-    || (!payType.test(part) && !part.includes("://") && !/[$£€₹]|USD|INR/i.test(part)))).join(" · ");
+  const location = headerLocation(segments, title);
   const noRemote = /\b(no|not)\s+remote\b/i.test(header);
   const onsite = noRemote || /\bon[- ]?site\b/i.test(header);
   const remote = !noRemote && /\b(remote|worldwide|anywhere)\b/i.test(header);
@@ -85,7 +94,8 @@ function listing(post: z.infer<typeof comment>, freelance: boolean, country: str
   };
 }
 
-export async function threadComments(get: GetJson, freelance: boolean) {
+export async function threadComments(get: GetJson, feed: "freelance" | "hiring" | "leads") {
+  const freelance = feed === "freelance";
   const title = freelance ? /^Ask HN: Freelancer\? Seeking freelancer\? \(\w+ \d{4}\)$/i
     : /^Ask HN: Who is hiring\? \(\w+ \d{4}\)$/i;
   const params = new URLSearchParams({
@@ -95,7 +105,8 @@ export async function threadComments(get: GetJson, freelance: boolean) {
   });
   const stories = z.object({ hits: z.array(z.unknown()) }).parse(await get(`${api}/search_by_date?${params}`));
   // The freelance thread is community-run. Never fall back to a stale hiring month.
-  const story = validRows(stories.hits, threadHit).find(hit => title.test(hit.title) && (freelance || hit.author === "whoishiring")
+  const hits = feed === "leads" ? validRows(stories.hits, threadHit) : z.array(threadHit).parse(stories.hits);
+  const story = hits.find(hit => title.test(hit.title) && (freelance || hit.author === "whoishiring")
     && hit.created_at_i * 1000 > Date.now() - 40 * 86_400_000);
   if (!story && freelance) return [];
   if (!story) throw new Error("Could not find a recent Hacker News thread.");
@@ -103,7 +114,8 @@ export async function threadComments(get: GetJson, freelance: boolean) {
     id: z.literal(Number(story.objectID)), author: z.literal(story.author),
     title: z.literal(story.title), children: z.array(z.unknown()),
   }).parse(await get(`${api}/items/${story.objectID}`));
-  return validRows(thread.children, comment).filter(post => post.parent_id === thread.id);
+  const comments = feed === "leads" ? validRows(thread.children, comment) : parseRows(thread.children, comment);
+  return comments.filter(post => post.parent_id === thread.id);
 }
 
 export function hackerNews(countryCode: string, freelance: boolean): Feed {
@@ -120,7 +132,7 @@ export function hackerNews(countryCode: string, freelance: boolean): Feed {
     },
     async read(get) {
       const jobs: Listing[] = [];
-      for (const post of await threadComments(get, freelance)) {
+      for (const post of await threadComments(get, freelance ? "freelance" : "hiring")) {
         const row = listing(post, freelance, country);
         if (row) jobs.push(row);
       }

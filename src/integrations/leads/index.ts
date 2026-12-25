@@ -1,11 +1,11 @@
 import { z } from "zod";
 import { publicListingText } from "../../core/opening-key.ts";
 import type { Lead, LeadSource } from "../../core/ports.ts";
-import { api, role, threadComments, validRows, website } from "../sources/hacker-news.ts";
+import { api, headerLocation, threadComments, validRows, website } from "../sources/hacker-news.ts";
 import { publicSource, type PublicFeed, type Transport } from "../sources/http.ts";
 import { description, field, plainText } from "../sources/normalize.ts";
 import { demoTransport } from "./demo.ts";
-import { companySite } from "./website.ts";
+import { companySite, domainLabel, redactEmails, siteKey } from "./website.ts";
 
 const story = z.object({
   objectID: z.string().regex(/^[1-9]\d*$/), title: field, created_at_i: z.int().positive(),
@@ -14,21 +14,30 @@ const story = z.object({
 
 function excerpt(text: string) {
   // Local numbers may omit the area code.
-  return publicListingText(text).replace(/\b\d{3}[-. ]?\d{4}\b/g, "[contact omitted]");
+  return publicListingText(redactEmails(text)).replace(/\b\d{3}[-. ]?\d{4}\b/g, "[contact omitted]");
 }
 
-function add(rows: Map<string, Lead>, site: string | undefined, name: string, kind: Lead["signal"]["kind"],
-  text: string, id: string | number, date: Date) {
-  if (!site) return;
-  const company = name.split(/\(|https?:\/\/|\s[-–—|]\s|:\s/i, 1)[0]?.trim();
+function companyName(text: string) {
+  return excerpt(text).split(/\[contact omitted\]|\(|https?:\/\//i, 1)[0]?.replace(/^\*+|\*+$/g, "").trim() ?? "";
+}
+
+function storyName(title: string) {
+  const name = companyName(title.split(/[,;:–—|]|\s+-|-\s+/, 1)[0] ?? "");
+  if (name.split(/\s+/).length > 3 || /^(?:i|we|a|an|the|my|how)\b/i.test(name)) return "";
+  if (/\s[a-z]/.test(name) || /^(?:build|make|track|create|turn|find|run|use)\s/i.test(name)) return "";
+  return name;
+}
+
+function add(rows: Map<string, Lead>, lead: Lead) {
+  const { company, website } = lead;
   if (!company || company.length > 100 || !/\p{L}/u.test(company) || excerpt(company) !== company) return;
-  const at = date.toISOString();
-  const previous = rows.get(site);
-  if (previous && previous.signal.at >= at) return;
-  rows.set(site, {
-    company, website: site,
-    signal: { kind, text: excerpt(text).slice(0, 600), url: `${website}/item?id=${id}`, at },
-  });
+  const key = siteKey(website);
+  const previous = rows.get(key);
+  if (!previous || previous.signal.at < lead.signal.at) rows.set(key, lead);
+}
+
+function signal(kind: Lead["signal"]["kind"], text: string, id: string | number, date: Date) {
+  return { kind, text: excerpt(text).slice(0, 600), url: `${website}/item?id=${id}`, at: date.toISOString() };
 }
 
 function stories(show: boolean): PublicFeed<Lead> {
@@ -49,25 +58,47 @@ function stories(show: boolean): PublicFeed<Lead> {
         const title = plainText(hit.title);
         if (!title.toLowerCase().startsWith(query.toLowerCase() + ":")) continue;
         const html = hit.story_text ?? "";
-        const site = companySite(html, hit.url);
-        add(rows, site, title.slice(query.length + 1).trim(), "launch",
-          [title, plainText(html)].filter(Boolean).join("\n"), hit.objectID, new Date(hit.created_at_i * 1000));
+        const name = storyName(title.slice(query.length + 1).trim());
+        const site = companySite(name, html, hit.url);
+        if (!site) continue;
+        const company = name || domainLabel(site).replaceAll("-", " ").replace(/\b[a-z]/g, letter => letter.toUpperCase());
+        const text = [title, plainText(html)].filter(Boolean).join("\n");
+        add(rows, { company, website: site, signal: signal("launch", text, hit.objectID, new Date(hit.created_at_i * 1000)) });
       }
       return [...rows.values()];
     },
   };
 }
 
+function hiringHeader(text: string) {
+  const [header = "", body] = text.split("\n", 2);
+  if (header.length > 500) return;
+  const parts = header.split(/\||\s[-–—]\s|\sis hiring\b/i).map(part => part.trim()).filter(Boolean);
+  const first = parts.shift();
+  if (!first || (!parts.length && !body)) return;
+  const reversed = /^[^,]+,\s+[^,]+$/.test(first) && !/,\s*(?:inc|llc|ltd|corp)\.?$/i.test(first);
+  const company = companyName(reversed ? parts.shift() ?? "" : first);
+  if (/^(?:seeking work|hiring|remote|onsite|full[- ]time|we are hiring|applications closed)\b/i.test(company)) return;
+  if (reversed) parts.unshift(first);
+  const location = headerLocation(parts.filter(part => excerpt(part) === part && !/\w\.\w/.test(part)));
+  return { company, location: location || undefined };
+}
+
 const hiring: PublicFeed<Lead> = {
   id: "hn-hiring-leads", name: "Hacker News · Who is hiring?", website,
   async read(get) {
     const rows = new Map<string, Lead>();
-    for (const post of await threadComments(get, false)) {
+    for (const post of await threadComments(get, "leads")) {
       const text = plainText(post.text);
-      const [first, details] = text.split(/[|\n]|\s[-–—]\s|\sis hiring\b/i, 2);
-      if (!first || !details || role.test(first)) continue;
-      if (/^(?:seeking work|hiring|remote|onsite|full[- ]time|we are hiring)\b/i.test(first)) continue;
-      add(rows, companySite(post.text), first, "hiring", text, post.id, new Date(post.created_at));
+      const header = hiringHeader(text);
+      if (!header) continue;
+      const { company, location } = header;
+      const site = companySite(company, post.text);
+      if (!site) continue;
+      add(rows, {
+        company, website: site, location,
+        signal: signal("hiring", text, post.id, new Date(post.created_at)),
+      });
     }
     return [...rows.values()];
   },
