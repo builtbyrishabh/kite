@@ -153,7 +153,7 @@ export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "opt
 
 export interface ThreadState {
   status: ThreadStatus;
-  latest?: { id: string; at: number; text: string };
+  latest?: { id: string; at: number; from: string; text: string };
 }
 
 export interface MailAdapter {
