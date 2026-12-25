@@ -720,3 +720,21 @@ test("answers to outside or public addresses name both mailboxes and require the
     assert.equal(f.sent[1]?.to, from);
   }
 });
+
+test("after an automatic reply stops follow-ups Kite still handles later replies, opt-outs and bounces", async t => {
+  for (const [status, stage] of [["reply", "replied"], ["optout", "closed"], ["bounced", "held"]] as const) {
+    const f = setup(t);
+    await f.find();
+    await f.send();
+    f.thread({ status: "acknowledged" });
+    await f.app.tick();
+    assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+    assert.equal(f.prospect()?.stage, "contacted");
+    f.advance(29 * day);
+    f.thread({ status, latest: { id: "person", at: start + 29 * day, from: "dana@quillharbor.example", text: "Tell me more." } });
+    await f.app.tick();
+    assert.equal(f.prospect()?.stage, stage);
+    assert.equal(f.asked("answer"), status === "reply" ? 1 : 0);
+    assert.equal(f.sent.length, 1);
+  }
+});

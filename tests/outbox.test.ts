@@ -63,7 +63,7 @@ test("a batch is atomic, concurrent ticks claim one first contact per domain", a
   assert.equal(f.app.snapshot().outbox.filter(i => i.state === "stopped").length, 1);
 });
 
-test("unreadable threads defer, acknowledgments allow a threaded follow-up, replies stop the next one", async t => {
+test("unreadable threads defer, only silence allows a threaded follow-up, replies stop the next one", async t => {
   const f = setup(t);
   await f.approve(f.add());
   await f.app.tick();
@@ -74,7 +74,7 @@ test("unreadable threads defer, acknowledgments allow a threaded follow-up, repl
   await f.app.tick();
   assert.equal(f.app.snapshot().activity.length, count);
   assert.equal(f.sent.length, 1);
-  f.status("acknowledged");
+  f.status("none");
   await f.app.tick();
   assert.deepEqual(f.sent, ["Team+tag@Example.test", "abcHelp?" + footer]);
   f.status("reply");
@@ -497,4 +497,33 @@ test("a changed sender cannot inherit an approved answer even with the same mess
   await f.app.tick();
   assert.deepEqual(f.sent, []);
   assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+});
+
+test("an automatic reply at dispatch stops all follow-ups once and leaves both address and company unsuppressed", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  f.advance(4);
+  f.status("acknowledged");
+  await f.app.tick();
+  const item = f.app.snapshot().outbox[0]!;
+  assert.equal(item.state, "stopped");
+  assert.match(item.stopped ?? "", /automatic reply/);
+  assert.ok(!f.store.suppressed(["team@example.test", "example.test"]));
+  f.advance(1);
+  await f.app.tick();
+  assert.equal(f.app.snapshot().activity.filter(row => row.detail.includes("automatic reply")).length, 1);
+  f.status("none");
+  f.advance(9);
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+});
+
+test("a later automatic message leaves an approved answer bound to the same person", async t => {
+  const f = setup(t);
+  await f.approve(f.add("team@example.test", "reply"));
+  f.mail.readThread = async () => ({ status: "acknowledged",
+    latest: { id: "inbound", from: "team@example.test", at: 100 * day + 1000, text: "How?" } });
+  await f.app.tick();
+  assert.deepEqual(f.sent, ["abcHelp?"]);
 });

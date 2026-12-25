@@ -32,7 +32,7 @@ Kite starts up to five companies in 24 hours, three by default. A failed attempt
 
 Kite emails companies in the United States, Canada, New Zealand, Ireland, France, Finland and Norway. In the United Kingdom, the website must show that the company is Ltd, PLC or LLP. The [rules and their sources](../src/core/clients/qualify.ts) are not legal advice. Check the law that applies to you.
 
-A reply stops the follow-ups. Writer drafts an answer and lists prices, dates and other decisions for you. The answer goes to the person who replied and waits for your approval. If the sender uses another company’s domain or a different public mailbox, check both addresses in the warning. A newer message stops the queued answer. If Kite can’t draft one, answer in Gmail. Mark a company as won or closed to stop every email that hasn’t left.
+Any reply, including an automatic acknowledgment, ends the follow-ups. Kite keeps checking the thread for 30 days after the last email it sent. When a person replies, Writer drafts an answer and lists prices, dates and other decisions for you. The answer goes to the person who replied and waits for your approval. If the sender uses another company’s domain or a different public mailbox, check both addresses in the warning. A newer message from a person stops the queued answer. An automatic acknowledgment leaves it in place. If Kite can’t draft one, answer in Gmail. Mark a company as won or closed to stop every email that hasn’t left.
 
 ## Gmail
 

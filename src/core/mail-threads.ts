@@ -12,6 +12,7 @@ export function recipientKeys(to: string) {
 const hour = 3_600_000;
 const unavailable = "Kite can’t read this conversation and will check Gmail again later.";
 const reasons = {
+  acknowledged: "They sent an automatic reply, so Kite stopped follow-ups and will keep watching for an answer.",
   optout: "They asked not to be contacted again.",
   bounced: "Gmail could not deliver this email.",
   declined: "They declined this message.",
@@ -52,10 +53,15 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
     if (checked.problem === unavailable) delete checked.problem;
     const answering = item.kind === "reply" && !item.sent.length;
     const same = latest && latest.id === item.answering && latest.from === item.to.toLowerCase();
-    const incoming = status === "reply" || status === "screening";
-    if ((!answering && (status === "none" || status === "acknowledged")) || (incoming && same)) {
+    // Gmail's latest excludes automatic messages. Only a matching human message can authorize an answer.
+    const sameReply = same && (status === "reply" || status === "screening" || status === "acknowledged");
+    if (!answering && status === "acknowledged" && item.state !== "active") {
       store.put("outbox", checked);
-      if (status === "acknowledged") event({ item: checked, type: "acknowledged", at });
+      if (item.kind === "application") event({ item: checked, type: "acknowledged", at });
+      return false;
+    }
+    if ((!answering && status === "none") || (item.kind === "reply" && sameReply)) {
+      store.put("outbox", checked);
       return true;
     }
     if (status === "bounced" || status === "optout") {
@@ -65,7 +71,7 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
         if (item.originalTo) suppress(store, item.originalTo, status, at);
       }
     }
-    const type = status === "none" || status === "acknowledged" ? "stopped" : status;
+    const type = status === "none" || (answering && status === "acknowledged") ? "stopped" : status;
     const stopped = type === "stopped" ? "The conversation changed, so check Gmail before answering." : reasons[type];
     const inbound = status + ":" + (latest?.id ?? "");
     const next: Outgoing = { ...checked, state: "stopped", stopped, inbound };
