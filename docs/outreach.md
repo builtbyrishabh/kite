@@ -5,9 +5,9 @@ Keep the desktop app running. Closing the window on macOS keeps the scheduler al
 ## One-time setup
 
 1. Confirm your profile, evidence, locations and pay filters. Mark previous submissions on existing openings. Under **Opportunities → Pipeline → Track an application**, log any applications found elsewhere. Enter a public listing URL. Keep private invitation links out of this field. Kite holds automatic emails when the same company and title are already in the pipeline. Treat different titles and different employer names as separate leads when checking for duplicates.
-2. Under Specialists, enable automatic Scout, Writer and Reviewer. Give Writer and Reviewer listing and evidence access. Set a daily writing budget above zero. Public posts share that budget with applications. A failed attempt still uses a slot.
-3. Under Connections, enable the channels you want. Email and group outreach share a save button. LinkedIn has its own permission. Group replies and public posts can run under those permissions. Email permission lets Kite prepare applications. You approve each application, pitch sequence and answer before it goes out. You have ten minutes to undo approval.
-4. Check Activity for source results and agent decisions. Connections shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Check them at the provider. An unconfirmed email stops the sequence and keeps the recipient claimed. Check your Sent folder in Gmail before approving a repost with a previous delivery warning. If the application was sent, mark the opening as applied.
+2. Under Team, enable automatic Scout, Writer and Reviewer. Give Writer and Reviewer listing and evidence access. Set a daily writing budget above zero. Public posts share that budget with applications. A failed attempt still uses a slot.
+3. Under **You → Accounts and limits**, enable the channels you want. Each has its own permission. Email permission lets Kite prepare applications. You approve each application, pitch sequence, answer and WhatsApp reply before it goes out. You have ten minutes to undo the approval of an email. LinkedIn posts go out without a per-message prompt.
+4. Check Activity for source results and agent decisions. **You → Accounts and limits** shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Check them at the provider. An unconfirmed email stops the sequence and keeps the recipient claimed. Check your Sent folder in Gmail before approving a repost with a previous delivery warning. If the application was sent, mark the opening as applied.
 
 ## Client work and follow-ups
 
@@ -21,7 +21,7 @@ Mark **Payment received** yourself when the money arrives. Kite counts paid reco
 
 ## Finding clients
 
-Turn on client finding, describe your offer, add keywords and enter your postal address. Kite then looks for companies after each scan, or when you ask. For runs after a scan, set Researcher, Writer and Reviewer to automatic.
+Under **You → Business**, turn on client finding, describe your offer, add keywords and enter your postal address. Kite then looks for companies after each scan, or when you ask. For runs after a scan, set Researcher, Writer and Reviewer to automatic.
 
 1. Kite reads public launch and hiring posts. A company needs one of your keywords in a post from the last 45 days. Kite skips excluded companies and companies in your pipeline.
 2. It reads the home page and up to four more pages of the company’s own website. A company is held if it already got an email or refused one, or if its pages can’t be read, don’t show its name, ask for no sales messages, list no general address such as hello@ or name a country that Kite doesn’t email. No model is used up to this point.
@@ -36,7 +36,7 @@ Any reply, including an automatic acknowledgment, ends the follow-ups. Kite keep
 
 ## Gmail
 
-[Connect Composio](composio.md) and choose a searchable résumé PDF under Connections. Check the file before enabling application drafts. Replacing or removing the PDF pauses sending. The profile importer never selects a file for employers.
+[Connect Composio](composio.md) and choose a searchable résumé PDF under **You → Accounts and limits**. Check the file before enabling application drafts. Replacing or removing the PDF pauses sending. The profile importer never selects a file for employers.
 
 Every scan checks for a strong match first seen after activation. The listing must be from Hacker News or Himalayas, published or updated within seven days and confirmed through its detail endpoint. Only one explicit invitation to email an application qualifies. The address stays out of the agent request. Special subject lines, additional materials, web forms and any mention of PDFs or attachments need manual handling. If Kite detects a ban on automated submissions, the opening goes to **Worth checking** and you can still request a draft. If the instructions require your own words or reject AI-written applications, Kite also pauses the application writers. Always check the original wording because the rules recognize only common phrases.
 
@@ -50,7 +50,7 @@ On supported Greenhouse openings, Kite reads the public form details. Check the 
 
 Use **Add opening** for a posting you found elsewhere. A pending handoff from Recruiter, a manual brief or existing application documents hold automatic email for the opening and recognized reposts. A failed or cancelled request stays on hold. Use **Opportunities → Drafts** to resume.
 
-On **Application**, choose a cover letter, tailored CV, form answers or a combination. After review, download individual PDFs or choose **Download PDF bundle** for a ZIP that includes both files and a combined copy in either order. Paste the answers separately. The short email path still offers **Download application PDFs** using the PDF from Connections and the reviewed note, with the résumé first. Neither download needs Gmail or changes the stage.
+On **Application**, choose a cover letter, tailored CV, form answers or a combination. After review, download individual PDFs or choose **Download PDF bundle** for a ZIP that includes both files and a combined copy in either order. Paste the answers separately. The short email path still offers **Download application PDFs** using the PDF from **You → Accounts and limits** and the reviewed note, with the résumé first. Neither download needs Gmail or changes the stage.
 
 Check every answer and handle declarations yourself. Set the stage after you see the employer’s confirmation. Use **Talent network** when a recruiter is collecting profiles for future work. **Screening** is for an action such as recording a video. Notes and existing drafts stay available when the listing expires.
 
@@ -59,9 +59,12 @@ Check every answer and handle declarations yourself. Set the stage after you see
 Kite uses the optional third-party [wacli](https://github.com/openclaw/wacli) linked-device client. Check its account and storage implications before linking. Its local sync can contain other chats. Kite requests the selected group only and does not forward conversations to a model.
 
 1. Install a compatible wacli on the desktop PATH. Run `wacli auth` and link the intended account. Keep `wacli sync --follow` running independently.
-2. Use `wacli groups list --json` to identify a group that allows automated replies. Paste its numeric ID ending in `@g.us` under Connections. Saving binds the permission to the linked account.
-3. Each minute when idle Kite checks the latest 100 messages. Only text from the last hour after activation qualifies. Paid requests need a matching profile skill. Kite skips its own messages, forwards, edits, deleted messages and common job-seeking posts. A matching request for private contact appears on Today for you to review. Kite sends no DM or group response to that request.
-4. Kite identifies itself publicly as an assistant and asks about scope. It follows a quoted reply from the same author with a timing question. Questions, pricing, deadlines and subsequent replies go to a human. It never accepts contracts, requests payment or promises delivery. Unquoted answers require a manual check. Each author has one open conversation per group. A message such as “sorted, thanks” finishes it, and a later paid request starts a new one. Kite remembers an explicit “stop”, “unsubscribe”, “no bots” or “don’t contact me” and never replies to that author in the group again. Stop replies in Connections to retire one or clear the group ID to disable all.
+2. Use `wacli groups list --json` to find the group. Paste its numeric ID ending in `@g.us` under **You → Accounts and limits**. This lets Kite watch the group and prepare replies. It doesn’t let Kite write there by itself.
+3. Each minute when idle Kite checks the latest 100 messages. It looks for paid requests from the last day that match a skill in your profile. It skips its own messages, forwards, edits, deleted messages and common job-seeking posts. The rules are simple, so some hits won’t be real requests.
+4. A request appears once under **Needs you** on Today, with its text and the exact reply. The reply says that Kite is an automated assistant and asks about scope. Everyone in the group can see it. Choose **Send reply** or **Not relevant**. Nothing is sent until you choose.
+5. Before sending, Kite checks again that it isn’t paused, that the group and the linked account are the same, that the daily limit has room and that the request is unanswered. It sends once. If WhatsApp doesn’t confirm the reply, check the group. Kite won’t send it again.
+6. If someone quotes Kite’s reply, Kite tells you once per message. Read and answer it in WhatsApp, then choose **Done**. Everything else in the group stays silent.
+7. Kite prepares one reply per person. It shows no new requests from people it already answered, or from people who asked an earlier version for no replies. It knows people by their WhatsApp sender ID.
 
 The app retains the group ID, hashed participant identifiers, timestamps, message references, matched skill and state. A read or account error pauses the group. Check sync before re-enabling it.
 

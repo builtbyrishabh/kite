@@ -120,7 +120,7 @@ main { flex: 1; overflow-y: auto; min-height: 0; }
   min-height: clamp(166px, 14.2vw, 203px); border-radius: 16px; color: #1a303e;
 }
 .dateline { font-size: 13px; color: #3c5768; gap: 8px; font-weight: 490; }
-.hero h1, .welcome h1 { font-family: "Iowan Old Style", Georgia, "Times New Roman", serif; font-size: clamp(33px,3.18vw,49px); letter-spacing: -.045em; font-weight: 500; margin: 8px 0 9px; }
+.hero h1 { font-family: "Iowan Old Style", Georgia, "Times New Roman", serif; font-size: clamp(33px,3.18vw,49px); letter-spacing: -.045em; font-weight: 500; margin: 8px 0 9px; }
 .hero h1 { max-width: 68%; }
 .hero p { max-width: 58%; color: #334e60; font-size: 14px; }
 section { margin-top: 25px; }
@@ -297,10 +297,6 @@ details > label { margin-top: 12px; }
 .log-entry + .log-entry { border-top: 1px solid #ecf0f2; }
 .service > .lucide { color: #466275; }
 .service .muted { font-size: 13px; }
-.welcome { text-align: center; padding: 6px 10% 28px; }
-.welcome p { font-size: 15px; color: #556974; margin-bottom: 9px; }
-.welcome h1 { line-height: 1.13; margin-bottom: 16px; }
-.onboarding { max-width: 790px; padding: 40px 38px 70px; margin-inline: auto; }
 .form.stack { gap: 20px; }
 .form-grid, .two-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
 .two-fields { grid-template-columns: 1fr 1fr; }
@@ -309,7 +305,6 @@ details > label { margin-top: 12px; }
 .upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .upload:hover { background: #e9f2f8; }
 .upload:focus-within { outline: 3px solid #7ab3ec; }
-.upload + small { margin-top: -11px; }
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .check + .check { margin-left: 4px; }
 fieldset.stack { border: 1px solid var(--rule); border-radius: 12px; padding: 14px 17px 16px; margin: 0; gap: 11px; }

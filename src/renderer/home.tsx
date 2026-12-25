@@ -202,8 +202,8 @@ export function Today() {
   </>;
 }
 
-export function TrackApplication({ close, saved, channel }: {
-  close: () => void; saved: () => void; channel?: typeof channels[number];
+export function TrackApplication({ close, saved, channel, initial }: {
+  close: () => void; saved: () => void; channel?: typeof channels[number]; initial?: { title: string; notes: string };
 }) {
   const { data, run } = useKite();
   const today = new Date();
@@ -225,14 +225,14 @@ export function TrackApplication({ close, saved, channel }: {
         : "Record a job application, talent network signup or client pitch. Kite won’t send anything."}</p>
       <div className="two-fields">
         <label>Company<input name="company" required maxLength={200}/></label>
-        <label>Role or project<input name="title" required maxLength={200}/></label>
+        <label>Role or project<input name="title" required maxLength={200} defaultValue={initial?.title}/></label>
       </div>
       <label>Public listing or employer link<input type="url" name="url" placeholder="https://" required maxLength={2000}/></label>
       <div className="two-fields">
         <label>Applied through<select name="channel" defaultValue={channel}>{channels.map(c => <option key={c}>{c}</option>)}</select></label>
         <label>Application date<input type="date" name="date" defaultValue={dateString} max={dateString} required/></label>
       </div>
-      <label>Notes<textarea name="notes" rows={2} maxLength={6000}/></label>
+      <label>Notes<textarea name="notes" rows={2} maxLength={6000} defaultValue={initial?.notes}/></label>
     </form>
     <div className="sheet-foot inline"><span className="spacer"/>
       <button className="button" onClick={close}>Cancel</button>

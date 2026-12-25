@@ -1,33 +1,131 @@
+import { useRef, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
+import { Check, FileUp } from "lucide-react";
+import { Accounts } from "./accounts.tsx";
 import { AgentLeads } from "./agent-leads.tsx";
-import { Reddit } from "./discover.tsx";
-import { Profile, Searches } from "./profile.tsx";
-import { Connections } from "./settings.tsx";
+import {
+  About, BusinessForm, Examples, Keywords, Offer, PerDay, PostalAddress, SkippedCompanies, Skills, SourceText, WorkHistory,
+} from "./business.tsx";
+import { blank, check, fromSettings, merge, values, type Business } from "./business-draft.ts";
+import { edits } from "./edits.ts";
+import { focusProblem } from "./fields.tsx";
+import { Describe, Read, useIntake, type Intake, type Reading } from "./intake.tsx";
+import { Reddit } from "./reddit.tsx";
+import { Searches } from "./searches.tsx";
 import { SourceSettings } from "./source-settings.tsx";
-import { Heading, useActions } from "./ui.tsx";
+import { Heading, Section, Sheet, useActions, useKite } from "./ui.tsx";
 import { WebResearch } from "./web-research.tsx";
-import { useData } from "./workspace.ts";
+import { latest, useData } from "./workspace.ts";
+import "./you.css";
 
-const sources = [["searches", "Searches"], ["reddit", "Reddit"], ["web", "Web search"], ["agent", "From an agent"], ["sources", "Boards"]] as const;
-const tabs = [["business", "Business"], ["searches", "Searches and sources"], ["accounts", "Accounts and limits"]] as const;
+const useBusiness = edits<Business>();
+const plural = (count: number, thing: string) => `${count} ${thing}${count === 1 ? "" : "s"}`;
+const list = new Intl.ListFormat("en-GB");
+
+function UpdateSheet({ intake, close, done }: { intake: Intake; close: () => void; done: (reading: Reading) => void }) {
+  const [step, setStep] = useState<"describe" | "read">("describe");
+  return <Sheet title="Update from a résumé" close={close}><div className="sheet-body stack">
+    {step === "describe" ? <>
+      <p>Kite fills what is empty and adds new skills, examples and roles. What you confirmed before stays as it is.</p>
+      <Describe intake={intake}/>
+      <button className="primary self" disabled={intake.opening} onClick={() => intake.sources.length ? setStep("read")
+        : intake.setProblem("Add a résumé or write a few sentences first.")}>Continue</button>
+    </> : <Read intake={intake} done={done}><button className="button" onClick={() => setStep("describe")}>Back</button></Read>}
+  </div></Sheet>;
+}
+
+function BusinessDetails() {
+  const { data, run, go } = useKite();
+  const { settings, outbox, applicationResume, busy } = data;
+  const { value, changed, edit, discard, save } = useBusiness("business", fromSettings(settings));
+  const [tried, setTried] = useState(false);
+  const intake = useIntake(); // Held here so that closing the sheet does not lose it
+  const [updating, setUpdating] = useState(false);
+  const [note, setNote] = useState("");
+  const [suggest, setSuggest] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const { problems, confirmed } = check(value);
+  const waiting = outbox.filter(item => !item.pending && ["approved", "waiting", "active"].includes(item.state)).length;
+
+  function apply({ business, notes }: Reading) {
+    const next = merge(value, blank, business);
+    edit(next);
+    setUpdating(false);
+    const added = ([
+      [next.examples.length - value.examples.length, "example"], [next.jobs.length - value.jobs.length, "role"],
+      [values(next.skills).length - values(value.skills).length, "skill"],
+    ] as const).filter(([count]) => count > 0).map(([count, thing]) => plural(count, thing));
+    setNote(`${added.length ? `Added ${list.format(added)}. Check what is new, then save.` : "Kite found no new examples, roles or skills."} ${notes}`);
+  }
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!confirmed) {
+      flushSync(() => setTried(true));
+      return focusProblem(form.current);
+    }
+    const { headline, skills } = settings.profile;
+    if (!await save(() => run({ type: "configure", settings: { ...latest().settings, ...confirmed } }, "Your details are saved"))) return;
+    setTried(false);
+    setNote("");
+    setSuggest(headline !== confirmed.profile.headline || skills.join() !== confirmed.profile.skills.join());
+  }
+
+  return <><form ref={form} className="form narrow" noValidate onSubmit={event => void submit(event)}>
+    <BusinessForm business={value} problems={tried ? problems : {}} edit={edit}>
+      <Section title="About you" action={<button type="button" className="button" onClick={() => setUpdating(true)}><FileUp size={15}/>Update from a résumé</button>}>
+        <div className="stack">
+          {note && <p className="hint" role="status">{note}</p>}
+          {suggest && <p className="hint" role="status"><span className="grow">Your work or skills changed. Your searches still use the old terms.</span>
+            <button type="button" className="link" onClick={() => go("You", "suggest")}>Review suggested searches</button></p>}
+          <About/><Skills/>
+          {value.resumeName && <small>Last résumé read: {value.resumeName}. Kite kept only the name of the file. <button type="button" className="link"
+            onClick={() => edit({ resumeName: "" })}>Remove filename</button></small>}
+        </div>
+      </Section>
+      <Section title="Finding clients">
+        <div className="stack">
+          <label className="check choice"><input type="checkbox" checked={value.clients} onChange={event => edit({ clients: event.target.checked })}/>
+            <span>Look for companies that may need you, and draft an email to each. Nothing is sent before you approve it.</span></label>
+          <Offer/><Keywords/>
+          <div className="address-fields"><PostalAddress/><PerDay/></div>
+        </div>
+      </Section>
+      <Section title="Your work"><div className="stack"><SourceText/><Examples/><WorkHistory/><SkippedCompanies/></div></Section>
+    </BusinessForm>
+    {changed && <div className="save-bar">
+      {waiting > 0 && <p className="warning">{plural(waiting, "prepared or approved email")} and any follow-ups stop if you save a change to your name, what you do,
+        your postal address, client finding or an example they use. They were checked against your old details.</p>}
+      {applicationResume && value.name.trim() !== settings.profile.name && <p className="warning">Changing your name removes {applicationResume.name}, the résumé for
+        applications by email. Add it again under Accounts and limits.</p>}
+      <div className="inline wrap">
+        <strong>Unsaved changes</strong><small>{busy ? `You can save when Kite has finished: ${busy}.` : ""}</small><div className="spacer"/>
+        <button type="button" className="button" onClick={() => { if (confirm("Discard your unsaved changes?")) { discard(); setTried(false); setNote(""); } }}>Discard</button>
+        <button className="primary" disabled={!!busy}><Check size={16}/>Save</button>
+      </div>
+    </div>}
+  </form>{updating && <UpdateSheet intake={intake} close={() => setUpdating(false)} done={apply}/>}</>;
+}
+
+const sources = [["searches", "Searches"], ["sources", "Boards and feeds"], ["web", "Web search"], ["reddit", "Reddit"], ["agent", "Bring in results"]] as const;
 
 function SearchesAndSources({ view }: { view: string }) {
   const { go } = useActions();
-  const web = view === "clients" || view === "jobs" || view === "web";
-  const current = web ? "web" : view === "add" || view === "suggest" ? "searches" : view;
-  return <>
-    <div className="tabs">{sources.map(([id, label]) =>
-      <button key={id} aria-pressed={current === id} onClick={() => go("You", id)}>{label}</button>)}</div>
-    {current === "searches" ? <Searches key={view} initial={view === "searches" ? undefined : view}/> : <div className="narrow">
-      {current === "reddit" && <Reddit/>}
-      {current === "web" && <WebResearch key={view} clients={view === "web" ? undefined : view === "clients"}/>}
-      {current === "agent" && <AgentLeads/>}
-      {current === "sources" && <SourceSettings/>}
-    </div>}
-  </>;
+  const current = ["clients", "jobs"].includes(view) ? "web" : ["add", "suggest"].includes(view) ? "searches" : view;
+  return <div className="narrow">
+    <div className="places" role="group" aria-label="Searches and sources">{sources.map(([id, label]) =>
+      <button key={id} className="button" aria-pressed={current === id} onClick={() => go("You", id)}>{label}</button>)}</div>
+    {current === "searches" && <Searches key={view} view={view}/>}
+    {current === "sources" && <SourceSettings/>}
+    {current === "web" && <WebResearch key={view} clients={view === "web" ? undefined : view === "clients"}/>}
+    {current === "reddit" && <Reddit/>}
+    {current === "agent" && <AgentLeads/>}
+  </div>;
 }
 
-// A view is a tab, or a place inside Searches and sources: "searches", "add", "suggest",
-// "reddit", "web", "clients", "jobs", "agent" or "sources".
+const tabs = [["business", "Business"], ["searches", "Searches and sources"], ["accounts", "Accounts and limits"]] as const;
+
+// A view is a tab, or a place inside Searches and sources: "searches", "add", "suggest", "sources",
+// "web", "clients", "jobs", "reddit" or "agent".
 export function You({ view = "business" }: { view?: string }) {
   const { go, toast } = useActions();
   const demo = useData(data => data.demo);
@@ -41,8 +139,8 @@ export function You({ view = "business" }: { view?: string }) {
     </Heading>
     <div className="tabs">{tabs.map(([id, label]) =>
       <button key={id} aria-pressed={tab === id} onClick={() => go("You", id)}>{label}</button>)}</div>
-    {tab === "business" && <Profile/>}
+    {tab === "business" && <BusinessDetails/>}
     {tab === "searches" && <SearchesAndSources view={view}/>}
-    {tab === "accounts" && <Connections/>}
+    {tab === "accounts" && <Accounts/>}
   </>;
 }

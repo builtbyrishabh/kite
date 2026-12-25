@@ -1,0 +1,160 @@
+import { clientsSchema, defaultClients } from "../core/clients/model.ts";
+import { profileSchema, roles, type Role, type Settings } from "../core/model.ts";
+import { searchPlan, type Goal } from "../core/search-plan.ts";
+import type { Proposal } from "../core/setup.ts";
+import type { Problems } from "./fields.tsx";
+import { suggestName } from "./resume.ts";
+
+export interface Example { id: string; text: string; use: boolean; from?: { place: string; text: string } }
+export interface Job { id: string; heading: string; bullets: string }
+export interface Source { name: string; text: string; file?: true }
+
+// A business as its form holds it. Lists are the text someone types. The sources are only there to compare
+// with while the form is open: they are never saved.
+export interface Business {
+  name: string; country: string; years: string; headline: string; skills: string;
+  offer: string; keywords: string; clients: boolean; perDay: string; address: string;
+  examples: Example[]; jobs: Job[]; education: string; contact: string; skip: string; resumeName: string; sources: Source[];
+}
+
+const flat = (text: string) => text.trim().replace(/\s+/g, " ");
+const unique = (rows: string[]) => [...new Set(rows.map(flat).filter(Boolean))];
+export const values = (text: string) => unique(text.split(/[\n,]/));
+export const lines = (text: string) => unique(text.split("\n"));
+
+function jobRows(jobs: Proposal["cv"]["experience"]): Job[] {
+  return jobs.map(({ heading, bullets }, i) => ({
+    id: jobs.findIndex(job => job.heading === heading) === i ? heading : heading + " " + i, heading, bullets: bullets.join("\n"),
+  }));
+}
+
+export function fromSettings({ profile, clients }: Pick<Settings, "profile" | "clients">): Business {
+  const { name, country, headline, resumeName, cv } = profile;
+  return {
+    name, country, headline, resumeName, years: String(profile.years), skills: profile.skills.join(", "),
+    offer: clients.offer, keywords: clients.keywords.join(", "), clients: clients.enabled,
+    perDay: String(clients.perDay), address: clients.address,
+    examples: unique(profile.evidence).map(text => ({ id: text, text, use: true })),
+    jobs: jobRows(cv?.experience ?? []),
+    education: cv?.education.join("\n") ?? "", contact: cv?.contact ?? "", skip: profile.excludedCompanies.join("\n"), sources: [],
+  };
+}
+
+export const blank: Business = {
+  name: "", country: "", years: "", headline: "", skills: "", offer: "", keywords: "", examples: [], jobs: [],
+  education: "", contact: "", skip: "", resumeName: "", clients: true, perDay: String(defaultClients().perDay), address: "", sources: [],
+};
+
+// Where an excerpt begins. A reading joins wrapped lines, so the search ignores line ends.
+function locate(excerpt: string, sources: Source[]) {
+  for (const { name, text } of sources) {
+    let joined = "";
+    const starts = text.split("\n").map(line => {
+      const start = joined && joined.length + 1;
+      if (flat(line)) joined += (joined && " ") + flat(line);
+      return Number(start);
+    });
+    const at = joined.indexOf(excerpt);
+    if (at >= 0) return { place: `${name}, line ${starts.findLastIndex(start => start <= at) + 1}`, text: excerpt };
+  }
+}
+
+export function fromReading(reading: Omit<Proposal, "dropped">, sources: Source[]): Business {
+  const { headline, years, skills, offer, keywords, evidence, cv } = reading;
+  return {
+    ...blank, sources, headline, offer, skills: skills.join(", "), keywords: keywords.join(", "),
+    resumeName: sources.find(source => source.file)?.name ?? "",
+    name: sources.map(source => suggestName(source.text)).find(Boolean) ?? "",
+    years: years ? String(years) : "", // Zero means the text gave no dates
+    examples: unique(evidence).map(text => ({ id: text, text, use: true, from: locate(text, sources) })),
+    jobs: jobRows(cv.experience.filter(job => job.bullets.length)), // A CV role needs at least one fact
+    education: cv.education.join("\n"),
+  };
+}
+
+// Three versions of one list: what stands there, what the last reading put there, and what the new one found.
+// Whatever the person added or changed stays, and what they took out does not return.
+function mergeRows<T extends { id: string }>(current: T[], previous: T[], next: T[]) {
+  const same = (row: T, other: T | undefined) => JSON.stringify(row) === JSON.stringify(other);
+  const known = new Set([...current, ...previous].map(row => row.id));
+  return [
+    ...current.filter(row => next.some(found => found.id === row.id) || !same(row, previous.find(old => old.id === row.id))),
+    ...next.filter(row => !known.has(row.id)),
+  ];
+}
+
+function mergeItems(split: (text: string) => string[], ...versions: [current: string, previous: string, next: string]) {
+  const [current, previous, next] = versions.map(text => split(text).map(id => ({ id })));
+  return mergeRows(current!, previous!, next!).map(row => row.id);
+}
+
+// Use a new reading without losing what the person typed or confirmed since the previous one.
+export function merge(current: Business, previous: Business, next: Business): Business {
+  const newer = (field: "name" | "years" | "headline" | "offer") =>
+    current[field] === previous[field] ? next[field] : current[field];
+  const items = (field: "skills" | "keywords") => mergeItems(values, current[field], previous[field], next[field]).join(", ");
+  return {
+    ...current, sources: next.sources, name: newer("name"), years: newer("years"), headline: newer("headline"), offer: newer("offer"),
+    skills: items("skills"), keywords: items("keywords"),
+    examples: mergeRows(current.examples, previous.examples, next.examples),
+    jobs: mergeRows(current.jobs, previous.jobs, next.jobs),
+    education: mergeItems(lines, current.education, previous.education, next.education).join("\n"),
+    resumeName: next.resumeName || (current.resumeName === previous.resumeName ? "" : current.resumeName),
+  };
+}
+
+const wrong: Record<string, string> = {
+  name: "Enter your name, up to 140 characters.",
+  country: "Choose your country. Kite checks which openings accept you.",
+  years: "Enter your years of experience as a whole number.",
+  headline: "Say what you do in one line of up to 140 characters.",
+  skills: "Name 1 to 60 skills, separated by commas.",
+  excludedCompanies: "Keep each company on its own line of up to 140 characters.",
+  offer: "Say what you offer and for whom, in up to 600 characters.",
+  keywords: "Name 1 to 60 words that a company in need of you would use.",
+  address: "Keep the address under 200 characters.",
+  perDay: "Choose 1 to 5 companies per day.",
+  evidence: "Tick up to 25 examples.",
+  experience: "Keep up to 8 roles.",
+  education: "Use up to 4 lines of 200 characters each.",
+  contact: "Keep this on one line of up to 320 characters.",
+};
+
+// What still needs attention, by field, or the settings Kite may use.
+export function check(business: Business) {
+  const { name, country, headline, resumeName, clients: enabled } = business;
+  const examples = business.examples.filter(row => row.use && row.text.trim());
+  const jobs = business.jobs.filter(row => row.heading.trim() || row.bullets.trim());
+  const contact = business.contact.trim(), education = lines(business.education);
+  const profile = profileSchema.safeParse({
+    name, country, headline, resumeName, years: business.years.trim() ? Number(business.years) : undefined,
+    skills: values(business.skills), excludedCompanies: lines(business.skip), evidence: examples.map(row => flat(row.text)),
+    cv: contact || jobs.length || education.length ? { contact, education,
+      experience: jobs.map(row => ({ heading: flat(row.heading), bullets: lines(row.bullets) })) } : undefined,
+  });
+  const clients = clientsSchema.safeParse({
+    enabled, offer: business.offer, keywords: values(business.keywords), address: business.address,
+    perDay: business.perDay.trim() ? Number(business.perDay) : undefined,
+  });
+  const problems: Problems = {};
+  for (const { path } of [...profile.error?.issues ?? [], ...clients.error?.issues ?? []]) {
+    const [field, row, part] = path[0] === "cv" ? path.slice(1) : path;
+    if (field === "evidence" && typeof row === "number") {
+      problems["example " + examples[row]!.id] = "Keep an example under 1,200 characters.";
+    } else if (field === "experience" && typeof row === "number") {
+      problems[`job ${jobs[row]!.id} ${part === "heading" ? "heading" : "bullets"}`] = part === "heading"
+        ? "Name the role, employer and dates in up to 200 characters." : "Add 1 to 8 lines of up to 500 characters each.";
+    } else problems[String(field)] = wrong[String(field)];
+  }
+  // A company is contacted only when its public text shares a keyword, and an email starts from the offer.
+  if (enabled && !clients.data?.offer) problems.offer = wrong.offer;
+  if (enabled && !values(business.keywords).length) problems.keywords = wrong.keywords;
+  const ready = !Object.keys(problems).length && profile.data && clients.data;
+  return { problems, confirmed: ready ? { profile: profile.data, clients: clients.data } : undefined };
+}
+
+export function startSettings(base: Settings, confirmed: Pick<Settings, "profile" | "clients">, goal: Goal, provider?: string): Settings {
+  const agents = { ...base.agents };
+  if (provider) for (const role of Object.keys(roles) as Role[]) agents[role] = { ...agents[role], provider };
+  return { ...base, ...confirmed, agents, searches: searchPlan(confirmed.profile, goal).searches };
+}

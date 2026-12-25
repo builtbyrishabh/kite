@@ -2,8 +2,10 @@ import { useState, type FormEvent } from "react";
 import { Globe, LockKeyhole, MessageSquare, Plus } from "lucide-react";
 import type { DiscoveryConnection } from "../core/commands.ts";
 import { boardFromURL, boardId, boardSchema, channelsSchema, discoveryTerm } from "../core/sourcing.ts";
+import { edits } from "./edits.ts";
 import { Avatar, Section, Sheet, since, useKite } from "./ui.tsx";
 
+const useText = edits<{ value: string }>();
 const sampleBoard = "https://job-boards.greenhouse.io/cedarworks/jobs/4821";
 const platformName = { greenhouse: "Greenhouse", ashby: "Ashby" };
 
@@ -64,15 +66,15 @@ export function FollowBoard({ url, close }: { url?: string; close: () => void })
 function JobicySearch() {
   const { data, run } = useKite();
   const { settings, demo, busy } = data;
-  const [value, setValue] = useState(settings.jobicyQuery ?? "");
+  const { value: { value }, edit, save: keep } = useText("jobicy", { value: settings.jobicyQuery ?? "" });
   const term = discoveryTerm.safeParse(value).data;
   const suggestion = demo ? "TypeScript" : discoveryTerm.safeParse(
     settings.searches.find(s => s.enabled && s.publicQuery)?.publicQuery ?? settings.searches.find(s => s.enabled)?.titles[0]
   ).data;
   const valid = !!term && term !== settings.jobicyQuery;
   function save(query?: string) {
-    void run({ type: "configure", settings: { ...settings, jobicyQuery: query } },
-      query ? "Jobicy will check this phrase on your next scan" : "Jobicy keyword search removed");
+    void keep(() => run({ type: "configure", settings: { ...settings, jobicyQuery: query } },
+      query ? "Jobicy will check this phrase on your next scan" : "Jobicy keyword search removed"));
   }
   return <Section title="Jobicy keyword search" action={<span className="state">{settings.jobicyQuery ? "In scans" : "Optional"} · MCP</span>}>
     <form className="panel stack" onSubmit={event => {
@@ -83,11 +85,11 @@ function JobicySearch() {
         "Go beyond the latest listings. Each scan can also send one public phrase to Jobicy’s read-only MCP service. No account or API key needed."}</p>
       {!demo && <small>For India, Kite includes the India, APAC and worldwide filter. When you search only for clients, it asks for contract and part-time work.</small>}
       <label>Public keyword or role<input value={value} maxLength={80} placeholder="e.g. TypeScript" aria-invalid={!!value && !term}
-        onChange={e => setValue(e.target.value)}/></label>
+        onChange={e => edit({ value: e.target.value })}/></label>
       {value && !term && <small className="danger-text">Use 2–80 characters without links, email addresses or phone numbers.</small>}
       <div className="inline wrap">
         <button className="button" disabled={!valid || !!busy}>{settings.jobicyQuery ? "Update keyword" : "Add to scans"}</button>
-        {!value && suggestion && <button className="link" type="button" onClick={() => setValue(suggestion)}>Use “{suggestion}”</button>}
+        {!value && suggestion && <button className="link" type="button" onClick={() => edit({ value: suggestion })}>Use “{suggestion}”</button>}
         {settings.jobicyQuery && <button className="link" type="button" disabled={!!busy} onClick={() => save()}>Remove keyword</button>}
       </div>
       <small>{settings.jobicyQuery ? "Current phrase · " + settings.jobicyQuery + ". " : ""}Kite saves matches locally. Your usual filters and draft settings apply.</small>
@@ -98,16 +100,16 @@ function JobicySearch() {
 function Communities() {
   const { data, run, go } = useKite();
   const { settings, discovery, demo } = data;
-  const [names, setNames] = useState(settings.communities.map(name => "r/" + name).join(", "));
+  const { value: { value: names }, edit, save } = useText("communities", { value: settings.communities.map(name => "r/" + name).join(", ") });
   const channels = channelsSchema.safeParse(names.split(/[\s,]+/).filter(Boolean).map(s => s.replace(/^\/?r\//i, ""))).data;
   const changed = channels && channels.join(",") !== settings.communities.join(",");
   return <Section title="Reddit communities">
     <form className="panel stack" onSubmit={event => {
       event.preventDefault();
-      if (channels && changed && !data.busy) void run({ type: "configure", settings: { ...settings, communities: channels } },
-        channels.length ? "Communities saved" : "Community scans stopped");
+      if (channels && changed && !data.busy) void save(() => run({ type: "configure", settings: { ...settings, communities: channels } },
+        channels.length ? "Communities saved" : "Community scans stopped"));
     }}>
-      <label>Communities<input placeholder="r/forhire, r/remotejobs" value={names} onChange={e => setNames(e.target.value)}
+      <label>Communities<input placeholder="r/forhire, r/remotejobs" value={names} onChange={e => edit({ value: e.target.value })}
         spellCheck={false} aria-describedby="community-help" aria-invalid={!channels} maxLength={160}/></label>
       <small id="community-help" className={channels ? "" : "danger-text"}>{channels
         ? "Separate up to five names with commas. Clear the field to stop checking communities."
@@ -216,7 +218,7 @@ export function SourceSettings() {
         return <div className="service" key={id}>
           <Avatar company={board.company}/><div className="grow"><strong>{board.company}</strong>
             <p className="secondary">{platformName[board.platform]} · {source && scan
-              ? (source.failed ? "Couldn’t read board" : source.count + " listings checked") + " · " + since(scan.at)
+              ? (source.failed ? "Couldn’t read board" : source.count + (source.count === 1 ? " listing" : " listings") + " checked") + " · " + since(scan.at)
               : "Awaiting scan"}</p></div>
           <button className="button" disabled={!!data.busy} aria-label={"Unfollow " + board.company}
             onClick={() => void run({ type: "configure", settings: { ...settings, boards: settings.boards.filter(b => boardId(b) !== id) } },
@@ -226,8 +228,8 @@ export function SourceSettings() {
       <p className="footnote">{settings.boards.length >= 12 ? "You can follow up to 12 boards. Unfollow one to add another." :
         "Public boards work without setup. Follow an Ashby or Greenhouse board to include it in every scan."}</p>
     </Section>
-    <JobicySearch key={settings.jobicyQuery}/>
-    <Communities key={settings.communities.join(",")}/>
+    <JobicySearch/>
+    <Communities/>
     <SourceConnections/>
     {follow && <FollowBoard close={() => setFollow(false)}/>}
   </>;

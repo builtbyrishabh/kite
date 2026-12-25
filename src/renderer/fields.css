@@ -1,0 +1,22 @@
+.field { display: grid; gap: 6px; align-content: start; }
+.field > label { font-size: 13px; font-weight: 540; }
+.field [aria-invalid="true"] { border-color: #c4574e; }
+.field textarea, .grows { field-sizing: content; max-height: 60vh; }
+.row-fields { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.2fr) minmax(125px, .6fr); gap: 15px; }
+.choices { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 9px; }
+.choices legend { padding: 0 0 7px; }
+fieldset.choices .choice { flex: 1 1 150px; margin: 0; }
+.choices input { width: 16px; height: 16px; margin: 0; flex: none; }
+.fold { padding-top: 14px; }
+.proof { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 10px; align-items: start; padding: 9px 0; }
+.proof + .proof { border-top: 1px solid var(--rule); }
+.proof input[type="checkbox"] { margin-top: 12px; }
+.proof textarea { min-height: 0; border-color: transparent; background: transparent; resize: none; }
+.proof textarea:hover { border-color: var(--rule); }
+.proof textarea:focus { border-color: #87a9bf; background: white; }
+.proof textarea[aria-invalid="true"] { border-color: #c4574e; }
+.proof small { grid-column: 2 / -1; padding-left: 12px; }
+.proof .icon { margin-top: 6px; }
+.proof:has(input:not(:checked)) textarea { color: var(--muted); }
+.source-text { max-height: 40vh; overflow: auto; margin: 7px 0 0; padding: 12px 14px 12px 46px; border: 1px solid var(--rule); border-radius: 9px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.source-text li::marker { color: var(--muted); }

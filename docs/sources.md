@@ -1,6 +1,6 @@
 # Opportunity sources
 
-Start in **Discover → Matches**. Scout needs listing access and an enabled search. [Matching](../src/core/match.ts) runs locally without a model. Scheduled and manual scans honor your [alert, drafting and outreach settings](outreach.md).
+Start in **Jobs** or **Clients**. Sources are set up under **You → Searches and sources**. Scout needs listing access and an enabled search. [Matching](../src/core/match.ts) runs locally without a model. Scheduled and manual scans honor your [alert, drafting and outreach settings](outreach.md).
 
 ## What a scan reads
 
@@ -24,32 +24,32 @@ Hacker News uses top-level comments. Mastodon checks up to 40 posts per tag for 
 
 ## Search Jobicy through MCP
 
-In **Discover → Sources → Jobicy keyword search**, enter a public keyword such as `TypeScript` or `Design`. Choose **Add to scans**, then **Scan now** or wait for the next scheduled scan. Check **Activity** for the Jobicy · MCP row. **Remove keyword** stops that search. The standard Jobicy feed still runs, and your existing openings stay in the workspace.
+In **Boards and feeds → Jobicy keyword search**, enter a public keyword such as `TypeScript` or `Design`. Choose **Add to scans**, then **Scan now** or wait for the next scheduled scan. Check **Activity** for the Jobicy · MCP row. **Remove keyword** stops that search. The standard Jobicy feed still runs, and your existing openings stay in the workspace.
 
 The [read-only adapter](../src/integrations/sources/jobicy-mcp.ts) calls only `get_jobs` on [Jobicy’s public MCP endpoint](https://github.com/Jobicy/remote-jobs-mcp-server). It requests up to 25 results with the phrase you approved. India profiles add the same India, APAC and worldwide filter used by the standard feed. Client-only searches request contract and part-time work. The adapter uses no account or API key. The handshake and lookup share a 35-second timeout. A failure leaves the other sources running. Kite reuses results for one hour, merges duplicates with the standard feed and applies the same local filters, alerts and draft settings.
 
-Use **Discover → From an agent** for [public listings found by an agent with other connections](agent-workflow.md#bring-in-listings-from-a-connected-agent). That handoff accepts pasted JSON or a JSON file and never gives Kite the agent’s credentials.
+Use **Bring in results** for [public listings found by an agent with other connections](agent-workflow.md#bring-in-listings-from-a-connected-agent). That handoff accepts pasted JSON or a JSON file and never gives Kite the agent’s credentials.
 
 ## Follow an employer
 
-In **Discover → Sources → Follow board**, paste a public job or board link from `jobs.ashbyhq.com`, `job-boards.greenhouse.io` or `boards.greenhouse.io`. Kite extracts the board ID and reads the whole board through the provider’s API. It saves the platform, ID and company label for up to 12 boards. **Follow and scan** checks all sources.
+In **Boards and feeds → Follow board**, paste a public job or board link from `jobs.ashbyhq.com`, `job-boards.greenhouse.io` or `boards.greenhouse.io`. Kite extracts the board ID and reads the whole board through the provider’s API. It saves the platform, ID and company label for up to 12 boards. **Follow and scan** checks all sources.
 
 - [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) includes listed jobs with links on that board. Kite leaves pay unknown when salary tiers vary by location.
 - [Greenhouse](https://docs.greenhouse.io/job-board.html#retrieve-a-job) skips prospect pools and links outside the board. A detail check can show CV and letter requirements, suggested work questions and a count of other fields. Select up to six questions in **Application**. Check the live form and complete personal declarations yourself.
 
 ## Reddit
 
-Use **Discover → Sources → Connect Reddit** only with a confidential app approved by Reddit for this use. Review the [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) and [Data API Wiki](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki). Commercial use requires Reddit’s written approval. Enter the client ID, secret and owner username without `u/`. Kite checks access on the next request.
+Use **Boards and feeds → Connect Reddit** only with a confidential app approved by Reddit for this use. Review the [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) and [Data API Wiki](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki). Commercial use requires Reddit’s written approval. Enter the client ID, secret and owner username without `u/`. Kite checks access on the next request.
 
 Choose up to five public communities. Each scan or **Refresh Reddit** uses [read-only app OAuth](../src/integrations/sources/reddit.ts), identifies the owner in the user agent and requests up to 100 new posts per community. Kite discards author fields, masks common contact links and [matches recent hiring requests](../src/core/leads.ts) locally against enabled searches. Only the past seven days qualify.
 
-**Discover → Reddit** shows matches and errors by community. Open the original to check the rules and respond yourself. Kite never posts or replies on Reddit. After responding, **Track my response** opens an empty form with **Client pitch** or **Community reply** selected. Use the public company link and record only your own action. Kite copies no post text, link or username into the form. Clear the community list to pause or disconnect to remove credentials.
+**Reddit** shows matches and errors by community. Open the original to check the rules and respond yourself. Kite never posts or replies on Reddit. After responding, **Track my response** opens a form with **Client pitch** or **Community reply** selected, the matching skill from your profile and the community. Use the public company link and record only your own action. Kite copies no post text, link or username into the form. Clear the community list to pause or disconnect to remove credentials.
 
 ## Web search and contacts
 
-In **Discover → Web search**, choose **Employer boards** or **Client briefs**. For an opening, try **Contact → Find team pages**. These searches run only on request. Check the suggested phrase or company name and [preview the query](../src/core/sourcing.ts) before sharing it. A team search can include the exact role title if you tick that option.
+In **Web search**, choose **Employer boards** or **Client briefs**. For an opening, try **Contact → Find team pages**. These searches run only on request. Check the suggested phrase or company name and [preview the query](../src/core/sourcing.ts) before sharing it. A team search can include the exact role title if you tick that option.
 
-- In-app search requests up to eight web snippets through [Firecrawl](https://docs.firecrawl.dev/features/search). Try it without a key. If denied, add a key in **Sources** to use account credits. Kite filters out Reddit, common social networks, contact directories and suspect links.
+- In-app search requests up to eight web snippets through [Firecrawl](https://docs.firecrawl.dev/features/search). Try it without a key. If denied, add a key in **Boards and feeds** to use account credits. Kite filters out Reddit, common social networks, contact directories and suspect links.
 - **Search on Google** opens the same query in your browser without a Firecrawl key. Browser results stay outside Kite. You can paste a board link or add a project yourself.
 
 [Contact](../src/core/approach.ts) looks for explicit hiring responsibilities and restrictions in the listing. Verify responsibility for this opening on the employer’s page before saving a name, role and public link. Saved contact fields stay local and out of writer requests. Saving or removing a contact disables automatic email for that opening.

@@ -1,146 +1,5 @@
 import { skillAliases } from "../core/skill-terms.ts";
-import type { TextContent } from "pdfjs-dist/types/src/display/api.js";
-import type { MailPdf } from "../core/ports.ts";
-
-const maxText = 30_000;
-const maxXml = 2 * 1024 * 1024;
-class ResumeError extends Error {}
-
-function checkLength(text: string) {
-  if (text.length > maxText) throw new ResumeError("Choose a résumé under 30,000 characters.");
-}
-
-async function openPDF(data: Uint8Array) {
-  const [pdf, worker] = await Promise.all([
-    import("pdfjs-dist"),
-    import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
-  ]);
-  pdf.GlobalWorkerOptions.workerSrc = worker.default;
-  // No PDF viewer, scripting manager, URL or external resources.
-  const task = pdf.getDocument({
-    data, enableXfa: false, disableFontFace: true, useSystemFonts: true,
-    useWorkerFetch: false, useWasm: false, disableWorkerRendering: true, maxImageSize: 0,
-    verbosity: pdf.VerbosityLevel.ERRORS,
-  });
-  return { task, PasswordException: pdf.PasswordException };
-}
-
-async function pdfText(data: Uint8Array): Promise<string> {
-  const { task, PasswordException } = await openPDF(data);
-  try {
-    const document = await task.promise;
-    if (document.numPages > 20) throw new ResumeError("Choose a PDF with at most 20 pages.");
-    let text = "";
-    for (let number = 1; number <= document.numPages; number++) {
-      const page = await document.getPage(number);
-      const stream: ReadableStream<TextContent> = page.streamTextContent();
-      // PDF.js requires a reason for cancellation. Let task.destroy() close a partial stream.
-      for await (const { items } of stream.values({ preventCancel: true })) {
-        for (const item of items) {
-          if (!("str" in item)) continue;
-          text += item.str + (item.hasEOL ? "\n" : "");
-          checkLength(text);
-        }
-      }
-      text += "\n";
-      page.cleanup();
-    }
-    return text;
-  } catch (error) {
-    if (error instanceof PasswordException) throw new ResumeError("Choose a PDF without password protection.");
-    throw error;
-  } finally {
-    await task.destroy();
-  }
-}
-
-function download(name: string, bytes: Uint8Array, type: string) {
-  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = name;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
-}
-
-export function downloadDocument(file: MailPdf) {
-  download(file.name, file.bytes, "application/pdf");
-}
-
-export async function downloadApplication([resume, letter]: [MailPdf, MailPdf], company: string, letterFirst = false) {
-  const { zipSync } = await import("fflate");
-  const [first, second] = letterFirst ? [letter, resume] : [resume, letter];
-  // PDF.js can transfer the buffers to its worker. Keep the original attachments intact.
-  const { task } = await openPDF(first.bytes.slice());
-  try {
-    const doc = await task.promise;
-    const combined = await doc.extractPages([{ document: null }, { document: second.bytes.slice() }]);
-    const name = resume.name.replace(/-(?:Resume|CV)\.pdf$/i, "") + "-" +
-      (company.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "Application");
-    const conflict = [resume, letter].some(file => file.name.toLowerCase() === name.toLowerCase() + ".pdf");
-    const combinedName = name + (conflict ? "-Combined.pdf" : ".pdf");
-    const files = zipSync({ [resume.name]: resume.bytes, [letter.name]: letter.bytes, [combinedName]: combined });
-    download(name + ".zip", files, "application/zip");
-  } finally {
-    await task.destroy();
-  }
-}
-
-async function wordText(data: Uint8Array): Promise<string> {
-  const { unzipSync } = await import("fflate");
-  let found = false;
-  const path = "word/document.xml";
-  const xml = unzipSync(data, {
-    filter(entry) {
-      if (entry.name !== path) return false;
-      if (found || entry.originalSize > maxXml || entry.size > maxXml) {
-        throw new ResumeError("Choose a DOCX with a single document body under 2 MiB.");
-      }
-      found = true;
-      return true;
-    },
-  })[path];
-  if (!xml || xml.length > maxXml) throw new ResumeError("Choose a valid, unlocked DOCX file.");
-
-  const source = new TextDecoder("utf-8", { fatal: true }).decode(xml);
-  if (/<!DOCTYPE|<!ENTITY|<\?xml-stylesheet/i.test(source)) throw new ResumeError("Unsupported DOCX markup.");
-  const doc = new DOMParser().parseFromString(source, "application/xml");
-  const ns = doc.documentElement.namespaceURI;
-  const body = doc.getElementsByTagNameNS(ns, "body")[0];
-  if (!body || doc.querySelector("parsererror")) throw new ResumeError("Could not read the DOCX body.");
-
-  // Preserve adjacent runs of formatted text within a word. Never inject XML into the UI.
-  let text = "";
-  for (const element of body.getElementsByTagNameNS(ns, "*")) {
-    switch (element.localName) {
-      case "t": text += element.textContent; break;
-      case "tab": text += "\t"; break;
-      case "p": case "br": case "cr": text += "\n"; break;
-    }
-    checkLength(text);
-  }
-  return text;
-}
-
-export async function readResume(file: File): Promise<string> {
-  if (file.size > 5 * 1024 * 1024) throw new ResumeError("Choose a résumé up to 5 MiB.");
-  const ext = file.name.toLowerCase().match(/\.(pdf|docx|txt|md)$/)?.[1];
-  if (!ext) throw new ResumeError("Choose a PDF, DOCX, TXT or Markdown (.md) file.");
-  try {
-    const data = new Uint8Array(await file.arrayBuffer());
-    const raw = ext === "pdf" ? await pdfText(data)
-      : ext === "docx" ? await wordText(data)
-      : new TextDecoder("utf-8", { fatal: true }).decode(data);
-    checkLength(raw);
-    const text = raw.split(/\r\n?|\n/).map(line => line.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    if (!text) throw new ResumeError("No selectable text found. Try a searchable PDF or a text file.");
-    if (text.includes("\0")) throw new ResumeError("Save the résumé as UTF-8 text and try again.");
-    return text;
-  } catch (error) {
-    if (error instanceof ResumeError) throw error;
-    throw new ResumeError("Could not read that résumé. Try an unlocked document or UTF-8 text.");
-  }
-}
+import type { Proposal } from "../core/setup.ts";
 
 const names = [
   "TypeScript", "JavaScript", "React", "Next.js", "Node.js", "React Native", "Vue.js", "Angular", "Svelte",
@@ -178,25 +37,154 @@ export function suggestSkills(text: string): string[] {
   return [...found];
 }
 
+const contact = /@|https?:|www\.|\d{7}|(?:\d[\s().+-]*){10}/i;
+const roleEnding = /\b(?:engineer|designer|consultant|specialist|manager|analyst|developer|architect|scientist|writer|copywriter|marketer|editor|recruiter|accountant|illustrator|translator|researcher|artist|animator|videographer|representative|coordinator|strategist|producer|director)$/i;
+const introduction = /^(?:I(?: am|['’]m)|We(?: are|['’]re))\s+(?:an?\s+)?(.{3,80}?)(?=[.,;:]|\s+(?:who|that|with|for|in|based|helping|building|working)\b|$)/i;
+
 // Suggest a short role line. Never derive a public search from prose, links or contact information.
 export function suggestHeadline(text: string) {
-  return text.split("\n", 5).map(line => line.trim().replace(/^#+\s*/, "")).find(line =>
-    line.length <= 60 && line.split(/\s+/).length <= 6 &&
-    /^[\p{L}\p{M} .+#&/-]+$/u.test(line) &&
-    /\b(?:engineer|designer|consultant|specialist|manager|analyst|developer|architect|scientist|writer|copywriter|marketer|editor|recruiter|accountant|illustrator|translator|researcher|artist|animator|videographer|representative|coordinator|strategist|producer|director)$/i.test(line) &&
+  const lines = text.split("\n").map(line => line.trim().replace(/^#+\s*/, "")).filter(Boolean).slice(0, 5);
+  const role = lines.find(line => line.length <= 60 && line.split(/\s+/).length <= 6 &&
+    /^[\p{L}\p{M} .+#&/-]+$/u.test(line) && roleEnding.test(line) &&
     !/https?|www\.|\b(?:seeking|hiring|looking|need|hire|about|for)\b/i.test(line));
+  const described = introduction.exec(lines[0] ?? "")?.[1];
+  return role ?? (described && !contact.test(described) ? described[0]!.toUpperCase() + described.slice(1) : undefined);
 }
 
-// Suggest intact lines so the applicant can check every claim against the preview.
-export function suggestExamples(text: string) {
-  const actions = /^(?:I )?(?:built|created|delivered|designed|developed|grew|improved|increased|launched|led|managed|produced|reduced|shipped|wrote)\b/i;
-  const examples = new Set<string>();
-  for (const line of text.split("\n")) {
-    const example = line.trim().replace(/^[-*•]\s+/, "");
-    if (example.length < 30 || example.length > 500 || !actions.test(example) ||
-      /@|https?:|www\.|\d{7}|(?:\d[\s().+-]*){10}/i.test(example)) continue;
-    examples.add(example);
-    if (examples.size === 3) break;
+export function suggestName(text: string) {
+  const line = text.split("\n", 1)[0]!.trim();
+  const name = line.length <= 55 && /^(?:\p{Lu}[\p{L}\p{M}.'’-]* ){1,3}\p{Lu}[\p{L}\p{M}.'’-]*$/u.test(line);
+  return name && !roleEnding.test(line) && !/(?:^| )(?:résumé|resume|profile|cv|curriculum)(?: |$)/i.test(line) ? line : undefined;
+}
+
+const sections = {
+  work: /^(?:(?:work|professional|employment|relevant|career|selected|key|recent) )*(?:experience|employment|history|projects|work|case studies|portfolio|achievements)$/i,
+  education: /^(?:education|academic background|qualifications)$/i,
+  about: /^(?:(?:professional|career|executive) )?(?:summary|profile|about(?: me| us)?|objective)$/i,
+  skills: /^(?:(?:technical|core|key|professional) )?(?:skills|tools|technologies|competencies)$/i,
+  other: /^(?:languages|interests|hobbies|certifications?|awards|publications|references|contact|volunteering)$/i,
+};
+type Section = keyof typeof sections;
+const bullet = /^[-–—*•▪◦●‣·]\s+/;
+const month = "(?:[a-z]{3,9}\\.?\\s+|\\d{1,2}[./-])?";
+const period = new RegExp(`${month}\\b((?:19|20)\\d\\d)\\s*(?:[-–—]|to)\\s*(?:${month}((?:19|20)\\d\\d)|present|current|now|today)\\b`, "i");
+const degree = /\b(?:university|college|bachelor|master['’]?s|b\.?sc|m\.?sc|ph\.?d)\b/i;
+
+interface Block { text: string; item: boolean; section?: Section }
+
+// Put wrapped lines back together. A PDF breaks a sentence wherever the column ends.
+function blocks(text: string) {
+  const rows: Block[] = [];
+  let section: Section | undefined;
+  let before = "";
+  for (const raw of text.split("\n")) {
+    const line = raw.trim().replace(/^#+\s*/, "").replace(/\s+/g, " ");
+    const title = line.replace(/ ?:$/, "");
+    const heading = (Object.keys(sections) as Section[]).find(name => sections[name].test(title));
+    const wrapped = before && !bullet.test(line) && !period.test(line) &&
+      (/^[\p{Ll}\d(]/u.test(line) || before.length >= 60 && !/[.!?:]$/.test(before));
+    if (heading) section = heading;
+    else if (line && wrapped) rows.at(-1)!.text += " " + line;
+    else if (line) rows.push({ text: line.replace(bullet, ""), item: bullet.test(line), section });
+    before = heading ? "" : line;
   }
-  return [...examples];
+  return rows;
+}
+
+const sentences = (text: string) => text.split(/(?<=[.!?])\s+/);
+const words = (text: string) => text.split(" ").length;
+const isTitle = ({ text, item }: Block) => !item && text.length <= 60 && words(text) <= 6 && !/[.!?:]$/.test(text);
+
+const hasFigure = (text: string) => /\d/.test(text.replace(/\b(?:19|20)\d\d\b/g, "")) && !/\byears\b/i.test(text);
+
+// A line about finished work says something. A label, a list of tools and an address do not.
+function isFact(text: string) {
+  const parts = text.split(",");
+  return text.length >= 30 && text.length <= 500 && words(text) >= 5 && !contact.test(text) &&
+    !/^[\p{L} &/]{2,30}:/u.test(text) && !(parts.length >= 4 && parts.every(part => words(part.trim()) <= 3));
+}
+
+function workHistory(rows: Block[]) {
+  const roles: { heading: string; bullets: string[] }[] = [];
+  const education: string[] = [];
+  const facts: string[] = [];
+  const worked = new Set<number>();
+  let role: (typeof roles)[number] | undefined;
+  let titles: string[] = [];
+  let before: Section | undefined;
+  for (const row of rows) {
+    const { text, item, section } = row;
+    const dates = period.exec(text);
+    if (section !== before) { role = undefined; titles = []; }
+    before = section;
+    if (section === "education" || !section && !item && !/\.$/.test(text) && degree.test(text)) {
+      education.push(text);
+      role = undefined;
+    } else if (section === "skills" || section === "other") {
+      continue;
+    } else if (dates && !item && text.length <= 200 && !/\.$/.test(text)) {
+      const bare = text.length - dates[0].length < 4;
+      role = { heading: [...(section || bare ? titles : []), text].join(" · "), bullets: [] };
+      roles.push(role);
+      for (let year = Number(dates[1]); year < Number(dates[2] ?? new Date().getFullYear()); year++) worked.add(year);
+      titles = [];
+    } else if (isTitle(row)) {
+      if (role && !role.bullets.length) role.heading += " · " + text;
+      else titles = [...titles, text].slice(-2);
+    } else {
+      titles = [];
+      // Outside a role, only a listed item or a figure sets a result apart from a description.
+      const found = role || item || section === "work" ? [text] : sentences(text).filter(hasFigure);
+      for (const fact of found.filter(isFact)) {
+        facts.push(fact);
+        role?.bullets.push(fact);
+      }
+    }
+  }
+  return { roles, education, facts, years: worked.size };
+}
+
+// Suggest intact lines so the applicant can check every claim against the source.
+export function suggestExamples(text: string) {
+  return [...new Set(workHistory(blocks(text)).facts)].slice(0, 10);
+}
+
+function firstSentences(text: string, limit: number) {
+  let result = "";
+  for (const sentence of sentences(text)) {
+    if (result.length + sentence.length >= limit) break;
+    result += (result && " ") + sentence;
+  }
+  return result;
+}
+
+const list = new Intl.ListFormat("en-GB", { type: "conjunction" });
+
+// Reads a résumé, a business description or both without a model. Whatever it cannot find stays empty.
+export function summarize(text: string): Omit<Proposal, "dropped"> {
+  const rows = blocks(text);
+  const { roles, education, years } = workHistory(rows);
+  const headline = suggestHeadline(text) ??
+    roles[0]?.heading.split(/ · | at |[,|@]/).map(part => part.trim()).find(part => part.length <= 60 && roleEnding.test(part)) ?? "";
+  const named = rows.flatMap(({ text, section }) => {
+    const listed = /^(?:(?:technical|core|key) )?skills: ?(.+)$/i.exec(text)?.[1] ?? (section === "skills" ? text : "");
+    return listed.replace(/^[\p{L} &/]{2,30}: ?/u, "").split(/[,;|•·]/).map(skill => skill.trim().replace(/\.$/, ""))
+      .filter(skill => skill && skill.length <= 40 && words(skill) <= 4 && !contact.test(skill));
+  });
+  const skills = [...new Set([...suggestSkills(text), ...named.filter(skill => !suggestSkills(skill).length)])].slice(0, 24);
+  const history = rows.findIndex(row => row.section === "work" || period.test(row.text));
+  const prose = rows.find((row, i) => (row.section === "about" || !row.section && (history < 0 || i < history)) &&
+    !row.item && !isTitle(row) && words(row.text) >= 5 && !contact.test(row.text) && !/^[\p{L} &/]{2,30}:/u.test(row.text));
+  const stated = /\b(\d{1,2})\+? years\b(?=[^.\n]{0,40}\bexperience)|\bexperience\b[^.\n]{0,20}?\b(\d{1,2})\+? years\b/i.exec(text);
+  return {
+    headline, skills, keywords: skills.slice(0, 8), evidence: suggestExamples(text),
+    years: stated ? Number(stated[1] ?? stated[2]) : years,
+    offer: prose ? firstSentences(prose.text, 600) : headline && skills.length
+      ? headline + " working with " + list.format(skills.slice(0, 3)) + "." : "",
+    cv: {
+      experience: roles.filter(role => role.bullets.length).slice(0, 8)
+        .map(({ heading, bullets }) => ({ heading: heading.slice(0, 200), bullets: bullets.slice(0, 8) })),
+      education: education.filter(line => line.length <= 200 && !contact.test(line)).slice(0, 4),
+    },
+  };
 }

@@ -1,0 +1,8 @@
+.source { max-height: 38vh; min-height: 84px; font-size: 13px; }
+.command { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 13px; }
+.command code { background: var(--soft); border-radius: 7px; padding: 6px 10px; font-size: 13px; user-select: all; }
+.command small { flex-basis: 100%; }
+.hint .spinner { margin-top: 2px; }
+.step-actions { position: sticky; bottom: 0; z-index: 2; padding-block: 13px 16px; background: white; border-top: 1px solid var(--rule); display: grid; gap: 10px; }
+.step-actions .warning { margin: 0; }
+.sheet-body .step-actions { bottom: -24px; margin-bottom: -24px; }
