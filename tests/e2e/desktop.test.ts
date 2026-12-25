@@ -1442,6 +1442,7 @@ test("a chat request replaces the edited brief and completed documents stay visi
     await page.getByText("Documents reviewed", { exact: true }).waitFor();
     const original = await letter.inputValue();
     await button(page, "Change brief").click();
+    await instructions.and(page.locator(":focus")).waitFor();
     await instructions.fill("Never submitted");
     page.once("dialog", dialog => void dialog.dismiss());
     await button(page, "Back to current documents").press("Enter");
@@ -1770,6 +1771,31 @@ test("Saved focuses the next row when a bookmark is removed", async t => {
     await button(page, "Remove from saved").nth(3).press("Enter");
     await page.getByText("Showing 100 of 104").waitFor();
     await page.locator(".job-row:focus").filter({ hasText: "Slate 5" }).waitFor({ timeout: 2000 });
+    const search = page.getByLabel("Filter jobs");
+    await search.fill("Slate 105");
+    await button(page.locator(".row-wrap").filter({ hasText: "Slate 105" }), "Remove from saved").press("Enter");
+    await search.and(page.locator(":focus")).waitFor();
+  });
+});
+
+test("Back to an empty search does not interrupt typing when results return", async t => {
+  await savedJobs(t)(async page => {
+    await button(page, "Jobs").press("Enter");
+    const search = page.getByLabel("Filter jobs");
+    await search.fill("Slate 105");
+    await page.locator(".job-row").filter({ hasText: "Slate 105" }).press("Enter");
+    await page.getByLabel("Application stage").selectOption("closed");
+    await button(page, "Update stage").press("Enter");
+    await button(page, "Undo").waitFor();
+    await button(page, "Back").press("Enter");
+    await page.getByText("No matching records").waitFor();
+    await page.locator("main h1:focus").waitFor();
+    await search.selectText();
+    await page.keyboard.type("Slate 1");
+    await page.locator(".row-wrap .job-row").first().waitFor();
+    await page.keyboard.type("00");
+    assert.equal(await search.inputValue(), "Slate 100");
+    assert.ok(await search.evaluate(el => el === document.activeElement));
   });
 });
 
