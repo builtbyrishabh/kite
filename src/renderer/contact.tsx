@@ -119,9 +119,9 @@ export function Contact({ job, prepare }: { job: Opportunity; prepare: () => voi
           <p>{pending ? plan.project ? "Connect the client’s request to work you’ve shipped and ask one question about scope."
             : "Show what you could contribute with one concrete example and a question about the work."
             : "Ask about next steps in the original conversation. Check your inbox first."}</p>
-          {!profile.evidence.length ? <button className="button self" onClick={() => go("Profile")}>Add a confirmed example<ArrowRight size={14}/></button> :
+          {!profile.evidence.length ? <button className="button self" onClick={() => go("You", "business")}>Add a confirmed example<ArrowRight size={14}/></button> :
             agents.writer.autonomy === "off" || agents.reviewer.autonomy === "off"
-              ? <button className="button self" onClick={() => go("Specialists")}>Check Writer and Reviewer settings</button>
+              ? <button className="button self" onClick={() => go("Team", "writer")}>Check Writer and Reviewer settings</button>
               : <button className="primary self" disabled={!!data.busy}
                 onClick={() => void run({ type: "writeIntro", id: job.id })}><MessageSquare size={15}/>Draft {subject}</button>}
           <small>The message stays here. Drafting blocks automatic email for this opening. Use only a channel the recipient invites.</small>

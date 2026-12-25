@@ -78,7 +78,7 @@ export function WebResearch({ job, clients, confirmPage }: { job?: Opportunity; 
             onClick={() => valid && void run({ type: "searchWeb", intent, term: valid, role, id: job?.id, browser: true })}>
             Search on Google<ArrowUpRight size={14}/>
           </button>
-          <button className="link" type="button" onClick={() => go("Discover", "sources")}>
+          <button className="link" type="button" onClick={() => go("You", "sources")}>
             {discovery.web === "locked" ? "Unlock or replace the Firecrawl connection" : "Manage web access"}
           </button>
           {!job && <button className="link" type="button" onClick={() => intent === "jobs"
