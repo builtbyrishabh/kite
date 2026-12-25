@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AgentError, createAgents } from "../src/integrations/agents/index.ts";
+import { whatsapp } from "../src/integrations/whatsapp.ts";
 
 const request = {
   instructions: "Check the fit.",
@@ -25,6 +27,7 @@ interface Reply {
   stderr?: string;
   code?: number;
   hang?: boolean;
+  escape?: boolean; // Leave a descendant in its own session that holds the output pipes
 }
 interface Call {
   args: string[];
@@ -39,13 +42,19 @@ interface Call {
 function emulate(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), "kite-fake-"));
   const calls = join(dir, "calls");
+  const escaped = join(dir, "escaped");
   writeFileSync(calls, "");
+  writeFileSync(escaped, "");
   symlinkSync(process.execPath, join(dir, "node"));
   const previous = process.env;
-  process.env = { ...previous, PATH: dir, OPENAI_API_KEY: "fake", ANTHROPIC_API_KEY: "fake", GH_TOKEN: "fake" };
+  process.env = { ...previous, PATH: dir, OPENAI_API_KEY: "fake", ANTHROPIC_API_KEY: "fake", GH_TOKEN: "fake",
+    COMPOSIO_API_KEY: "fake", KITE_LINKEDIN_TOKEN: "fake" };
+  const descendants = () => readFileSync(escaped, "utf8").split("\n").filter(Boolean).map(Number);
   t.after(() => {
     process.env = previous;
+    const pids = descendants();
     rmSync(dir, { recursive: true, force: true });
+    for (const pid of pids) process.kill(pid, "SIGKILL");
   });
 
   function install(id: string, auth: Reply, run: Reply = {}) {
@@ -53,17 +62,22 @@ function emulate(t: TestContext) {
 const fs = require("node:fs");
 const args = process.argv.slice(2);
 const schema = args.includes("--output-schema") ? JSON.parse(fs.readFileSync(args[args.indexOf("--output-schema")+1])) : undefined;
-const call = { args, cwd: process.cwd(), input: fs.readFileSync(0,"utf8"), env: Object.keys(process.env), schema };
+const call = { args, cwd: process.cwd(), input: args[0] === "--json" ? "" : fs.readFileSync(0,"utf8"), env: Object.keys(process.env), schema };
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(call)+"\\n");
 const reply = args.includes("status") ? ${JSON.stringify(auth)} : ${JSON.stringify(run)};
 if (reply.stdout) console.log(typeof reply.stdout === "string" ? reply.stdout : JSON.stringify(reply.stdout));
 if (reply.stderr) console.error(reply.stderr);
+// "detached" calls setsid, so killing the CLI's process group misses this process.
+if (reply.escape) fs.appendFileSync(${JSON.stringify(escaped)}, require("node:child_process")
+  .spawn("node", ["-e", "setTimeout(() => {}, 20000)"], { detached: true, stdio: "inherit" }).pid+"\\n");
 if (reply.hang) setInterval(() => {}, 1000);
-process.exitCode = reply.code || 0;`;
+process.exitCode = reply.code || 0;
+if (reply.escape && !reply.hang) process.exit();`;
     writeFileSync(join(dir, id), script, { mode: 0o700 });
   }
   return {
     install,
+    descendants,
     calls(): Call[] {
       return readFileSync(calls, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
     },
@@ -103,7 +117,9 @@ test("both subscription CLIs receive the same task and yield the same structured
   assert.deepEqual(codex.schema, request.schema);
   assert.ok(codex.args.includes("--ephemeral") && codex.args.includes("--ignore-user-config"));
   assert.equal(codex.args[codex.args.indexOf("--sandbox") + 1], "read-only");
-  assert.ok(codex.args.includes("shell_tool") && codex.args.includes('web_search="disabled"'));
+  assert.ok(codex.args.includes("--no-subagents") && codex.args.includes('web_search="disabled"'));
+  const disabled = codex.args.filter((_, i) => codex.args[i - 1] === "--disable");
+  for (const feature of ["shell_tool", "code_mode_host", "multi_agent_v2", "hooks"]) assert.ok(disabled.includes(feature));
   assert.deepEqual(JSON.parse(claude.args[claude.args.indexOf("--json-schema") + 1]!), request.schema);
   assert.ok(claude.args.includes("--restricted") && claude.args.includes("--strict-mcp-config"));
   assert.equal(claude.args[claude.args.indexOf("--tools") + 1], "");
@@ -156,6 +172,41 @@ test("cancel a running CLI, time out a stalled one and clean up both workspaces"
   }), { code: "cancelled" });
   await assert.rejects(codex.run(request, signal), { code: "timeout" });
   assert.ok(fake.calls().every((call) => !existsSync(call.cwd)));
+});
+
+test("settle a stopped or timed-out CLI whose descendant left the process group and holds its output", async (t) => {
+  const fake = emulate(t);
+  const controller = new AbortController();
+  const resources = () => process.getActiveResourcesInfo().filter((name) => /Timeout|Pipe|Process/.test(name)).sort();
+  const before = resources();
+
+  fake.install("codex", chatgpt, { hang: true, escape: true });
+  await assert.rejects(createAgents()[0]!.run(request, controller.signal, (event) => {
+    if (event !== "working") return;
+    void t.waitFor(() => assert.equal(fake.descendants().length, 1), { timeout: 10_000 }).then(() => controller.abort());
+  }), { code: "cancelled" });
+  assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
+
+  // The CLI itself has already exited here, so nothing is left to kill.
+  fake.install("codex", chatgpt, { stdout: answer, escape: true });
+  await assert.rejects(createAgents({ timeoutMs: 2_000 })[0]!.run(request, signal), { code: "timeout" });
+
+  assert.equal(fake.descendants().length, 2);
+  for (const pid of fake.descendants()) assert.ok(process.kill(pid, 0)); // Still running, so it never released the pipes
+  assert.deepEqual(resources(), before);
+  assert.ok(fake.calls().every((call) => !existsSync(call.cwd)));
+});
+
+test("the WhatsApp CLI gets the same environment as the agents and none of Kite's credentials", async (t) => {
+  const fake = emulate(t);
+  fake.install("codex", chatgpt);
+  fake.install("wacli", { stdout: { success: true, data: { authenticated: true, linked_jid: "sample@s.whatsapp.net" } } });
+  await createAgents()[0]!.status();
+  assert.equal(await whatsapp().account(signal), "sample@s.whatsapp.net");
+  const [agent, wacli] = fake.calls();
+  assert.ok(agent && wacli);
+  assert.deepEqual(wacli.env.sort(), agent.env.sort());
+  assert.ok(!wacli.env.some((key) => key.endsWith("_KEY") || key.endsWith("_TOKEN")));
 });
 
 test("reject unsafe flags, oversized input and cancelled work before starting a process", async (t) => {

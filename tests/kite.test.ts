@@ -728,3 +728,106 @@ test("an application without both PDFs cannot reach the delivery claim", () => {
   const mail = { to: "team@example.test", subject: "Role", body: "My application" };
   assert.throws(() => applicationWithPdfs(mail), /Missing résumé and cover letter/);
 });
+
+test("a paused specialist leaves a public example unused, while a failed review spends it", async t => {
+  const posts: string[] = [];
+  let calls = 0;
+  let verdict = "pass";
+  const f = setup(t, { publisher: { member: "demo", async publish(text) { posts.push(text); return "ok"; } },
+    agents: [{ ...demoAgent(), async run(request) {
+      calls++;
+      const input = request.input as { role?: string; evidence: string[] };
+      return input.role === "social" ? { body: input.evidence[0] + " Would that help your team?" }
+        : { verdict, findings: verdict === "pass" ? [] : [{ issue: "Unclear", evidence: "Post", fix: "Rewrite" }], summary: "Checked" };
+    } }] });
+  f.feed([]);
+  const settings = { ...f.state.settings, dailyDrafts: 3 };
+  const { writer, reviewer } = settings.agents;
+  const [first, second] = settings.profile.evidence;
+  await f.act({ type: "configure", settings });
+  await f.act({ type: "publicPosts", examples: [first] });
+  for (const agents of [
+    { ...settings.agents, writer: { ...writer, autonomy: "manual" } },
+    { ...settings.agents, reviewer: { ...reviewer, autonomy: "off" } },
+    { ...settings.agents, writer: { ...writer, access: ["listing"] } },
+    { ...settings.agents, reviewer: { ...reviewer, access: ["listing"] } },
+  ]) {
+    await f.act({ type: "configure", settings: { ...settings, agents } });
+    await f.act({ type: "scan" });
+  }
+  assert.equal(calls, 0);
+  assert.equal(f.state.activity.filter(a => a.title === "LinkedIn posts paused").length, 4);
+  await f.act({ type: "configure", settings });
+  await f.act({ type: "scan" });
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0]?.includes(first!));
+
+  f.advance(73);
+  verdict = "revise";
+  await f.act({ type: "publicPosts", examples: [second] });
+  await f.act({ type: "scan" });
+  const attempted = calls;
+  assert.equal(attempted, 4);
+  verdict = "pass";
+  f.advance(73);
+  await f.act({ type: "scan" });
+  assert.equal(calls, attempted);
+  assert.equal(posts.length, 1);
+});
+
+test("a bookmark changed during discovery or writing survives the task", async t => {
+  const f = setup(t);
+  await f.act({ type: "scan" });
+  const id = f.state.jobs[0]!.id;
+  const agent = demoAgent();
+  const fetching = Promise.withResolvers<void>();
+  const writing = Promise.withResolvers<void>();
+  const listings = Promise.withResolvers<Listing[]>();
+  const resume = Promise.withResolvers<void>();
+  f.restart({
+    sources: () => [{ id: "sample", name: "Sample", website: "https://jobs.example.org",
+      fetch() { fetching.resolve(); return listings.promise; } }],
+    agents: [{ ...agent, async run(...args) { writing.resolve(); await resume.promise; return agent.run(...args); } }],
+  });
+  const scan = f.act({ type: "scan" });
+  await fetching.promise;
+  await f.act({ type: "saved", id, saved: true });
+  await f.act({ type: "read", id: f.state.inbox[0]!.id });
+  assert.ok(f.app.busy);
+  listings.resolve([role]);
+  await scan;
+  assert.ok(f.state.inbox[0]!.read);
+  assert.ok(f.state.jobs[0]!.saved);
+  const draft = f.act({ type: "write", id });
+  await writing.promise;
+  await f.act({ type: "saved", id, saved: false });
+  resume.resolve();
+  await draft;
+  assert.equal(f.state.jobs[0]!.saved, false);
+  assert.ok(f.state.jobs[0]!.draft);
+});
+
+test("pause interrupts discovery and blocks scheduled and manual work until explicit resume", async t => {
+  const started = Promise.withResolvers<AbortSignal>();
+  const f = setup(t, { sources: () => [{ id: "sample", name: "Sample", website: "https://jobs.example.org",
+    async fetch(signal) {
+      started.resolve(signal);
+      await new Promise(resolve => signal.addEventListener("abort", resolve));
+      return [role];
+    } }] });
+  const scan = f.app.act({ type: "scan" });
+  const signal = await started.promise;
+  await f.act({ type: "pause", paused: true });
+  assert.ok(signal.aborted);
+  assert.match((await scan).error ?? "", /stopped/i);
+  f.restart({ sources: () => [{ id: "sample", name: "Sample", website: "https://jobs.example.org", async fetch() { return [role]; } }] });
+  f.advance(7);
+  assert.ok(f.state.paused);
+  await f.app.tick();
+  for (const type of ["scan", "findClients"]) assert.match((await f.app.act({ type })).error ?? "", /paused/i);
+  assert.equal(f.state.scans.length, 1);
+  assert.equal(f.state.jobs.length, 0);
+  await f.act({ type: "pause", paused: false });
+  await f.app.tick();
+  assert.equal(f.state.jobs.length, 1);
+});

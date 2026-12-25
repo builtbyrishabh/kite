@@ -68,11 +68,21 @@ export function salary(
   }
 }
 
+// Only the clearest ways to ask for text or no files. "We store logs in plain text" describes the work.
+const wantsText = [
+  /\bno (?:\w+ ){0,2}(?:files|documents|docs|uploads)\b/i,
+  /\b(?:text|word|docx?)(?: format)? only\b/i,
+  /\be-?mail body\b|\bbody of (?:the|your|an?) e-?mail\b/i,
+  /\b(?:only|please|prefer|send|applications?)\b[^.!?]{0,60}\bplain[- ]?text\b|\bplain[- ]?text\b[^.!?]{0,30}\b(?:only|please)\b/i,
+];
+
 // Only the standard document pair can be supplied without more instructions.
 export function applicationAddress(text: string) {
-  if (applicationLimit(text)) return;
+  const flat = text.replace(/\s+/g, " ");
+  // Automatic mail always carries two PDFs. Leave any post that mentions PDFs or attachments to the applicant.
+  if (applicationLimit(text) || /pdf|\battach/i.test(flat) || wantsText.some(rule => rule.test(flat))) return;
   const extra = /\b(?:include|provide|submit|send|share)\b[^.!?\n]{0,80}\b(?:portfolio|links?|samples?|examples?|references?|github|videos?|rates?)\b/i;
-  if (/\b(?:no (?:emails?|agencies|bots|automated|attachments?|cover letters?|cvs?)|do not|don['’]t|unsubscribe|attach\w*|subject|referral|only via|apply (?:here|online)|form|without (?:a |your )?(?:cv|cover letter|resume))\b/i.test(text)) return;
+  if (/\b(?:no (?:emails?|agencies|bots|automated|attachments?|cover letters?|cvs?)|do not|don['’]t|unsubscribe|subject|referral|only via|apply (?:here|online)|form|without (?:a |your )?(?:cv|cover letter|resume))\b/i.test(flat)) return;
   if (/\b(?:no-reply|noreply|abuse|privacy|support)@/i.test(text)) return;
   const hits = text.match(/@/g);
   if (hits?.length !== 1) return;

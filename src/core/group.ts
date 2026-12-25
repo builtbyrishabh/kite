@@ -3,7 +3,10 @@ import type { Conversation, Outreach } from "./model.ts";
 import type { GroupChat } from "./ports.ts";
 import { fingerprint } from "./review.ts";
 
-const stop = /\b(stop|unsubscribe|no thanks|do not|don't|no longer|not interested|closed|filled|sorted|found someone|no bots)\b/i;
+// Ends the current request. "Sorted, thanks" says nothing about the next one.
+const stop = /\b(stop|unsubscribe|no thanks|do not|don['’]?t|no longer|not interested|closed|filled|sorted|found someone|no bots)\b/i;
+// Asks for silence from now on. "Stop by the office" doesn't.
+const optOut = /(?:^|[.!?\n])\W*(?:please\W+)?(?:stop(?! by\b)|unsubscribe)\b|\bno bots\b|\b(?:unsubscribe|stop (?:contacting|messaging|replying to)|(?:do not|don['’]?t) (?:contact|message|reply to)) me\b/i;
 const privateRequest = /\b(dms?|pm|inbox|privately|in private|private message|direct message|email me|message me|ping me)\b/i;
 const request = /\b(need|looking for|seeking|hiring|can someone|anyone (?:here|available|able))\b/i;
 const commercial = /\b(paid|budget|contract|freelancer?|hiring|hire)\b|[$₹€£]\s*\d/i;
@@ -17,24 +20,30 @@ export async function qualifyGroup(chat: GroupChat, group: NonNullable<Outreach[
   const threads = db.list("conversations").filter(c => c.group === group.id);
   const fresh = messages.filter(m => m.at > Math.max(group.since, now - 3_600_000) && m.at <= now)
     .sort((a, b) => a.at - b.at);
+  // An opt-out outlives the hour a request stays open. Record it before any reply.
+  const stopKey = (author: string) => fingerprint([group.id, group.account, author]);
+  for (const m of messages) {
+    if (m.at > group.since && optOut.test(m.text)) db.stopReplies(stopKey(m.author));
+  }
   // Respect a separate stop or “DM me” message on either side of a request.
   const blocked = new Set(fresh.filter(m => stop.test(m.text)).map(m => m.author));
   const privateOnly = new Set(fresh.filter(m => privateRequest.test(m.text)).map(m => m.author));
   for (const m of fresh) {
     signal.throwIfAborted();
     const author = fingerprint([group.id, m.author]);
-    const previous = threads.find(c => c.author === author);
+    const previous = threads.find(c => c.author === author && c.status !== "finished");
     const id = fingerprint([group.id, m.id]);
     if (threads.some(c => c.id === id)) continue;
-    if (previous && (previous.status === "stopped" || previous.status === "unknown")) continue;
-    if (blocked.has(m.author)) {
+    if (previous?.status === "stopped") continue;
+    const silenced = db.repliesStopped(stopKey(m.author));
+    if (silenced || blocked.has(m.author)) {
       if (previous) {
-        previous.status = "stopped";
+        previous.status = silenced ? "stopped" : "finished";
         db.put("conversations", previous);
       }
       continue;
     }
-    if (previous?.status === "handoff") continue;
+    if (previous?.status === "handoff" || previous?.status === "unknown") continue;
     const privateContact = privateOnly.has(m.author);
     let conversation: Conversation;
     let body: string;

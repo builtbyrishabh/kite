@@ -35,6 +35,21 @@ export interface JobSource {
   verify?(externalId: string, signal: AbortSignal): Promise<Listing | null>;
 }
 
+// A company with a current, public reason to buy. Not a job application.
+export interface Lead {
+  company: string;
+  website: string; // HTTPS origin
+  signal: { kind: "launch" | "hiring"; text: string; url: string; at: string }; // ISO 8601
+  location?: string; // As written by the source. Never treated as proof of a country.
+}
+
+export interface LeadSource {
+  id: string;
+  name: string;
+  website: string;
+  fetch(signal: AbortSignal): Promise<Lead[]>;
+}
+
 // Community posts stay in memory. They never become saved jobs or agent input.
 export interface CommunityPost {
   id: string;
@@ -60,6 +75,19 @@ export interface WebHit {
 
 export interface WebSearch {
   search(query: string, signal: AbortSignal): Promise<WebHit[]>;
+}
+
+// One public page of a company's own website, reduced to what a reader sees.
+export interface SitePage {
+  url: string;
+  title: string;
+  text: string;
+  emails: string[]; // Addresses published on this page, lower case
+  links: { text: string; url: string }[]; // Same site only
+}
+
+export interface SiteReader {
+  read(url: string, signal: AbortSignal): Promise<SitePage>;
 }
 
 export interface ProviderStatus {
