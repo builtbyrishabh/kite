@@ -1011,10 +1011,11 @@ export class Kite {
       try {
         const bounced = thread.to && failures.has(thread.to);
         if (!bounced && monitored.has(thread.id)) continue;
-        const { status, latest } = bounced ? { status: "bounced" as const, latest: undefined } : await mail.readThread(thread.id, signal);
-        if (thread.to && (status === "optout" || status === "bounced")) {
-          suppress(this.#db, thread.to, status, now());
-          if (status === "optout" && latest) suppress(this.#db, latest.from, status, now());
+        const { status: found, optouts = [] } = await mail.readThread(thread.id, signal);
+        // An opt-out in the conversation wins over a failure notice outside it.
+        const status = bounced && found !== "optout" ? "bounced" : found;
+        if (status === "optout" || status === "bounced") {
+          for (const address of [thread.to, ...optouts]) if (address) suppress(this.#db, address, status, now());
         }
         this.#applicationResponse(job, status);
       } catch {

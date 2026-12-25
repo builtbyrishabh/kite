@@ -136,7 +136,8 @@ test("unconfirmed actions never claim success, leak provider errors, or retry", 
     () => Response.json({ successful: false, data: { id: "abc" }, error: options.apiKey }),
     () => Response.json({ successful: true, data: { id: "abc" }, error: application.to }),
     () => Response.json({ successful: true, data: { message: { id: "abc" } } }),
-    () => new Response("not JSON"),
+    () => new Response("not JSON", { headers: { "content-type": "application/json" } }),
+    () => new Response('{"successful":true,"data":{"id":"abc","threadId":"abc","messages":[]}}', { headers: { "content-type": "text/plain" } }),
     () => { throw new Error(options.apiKey); },
   ];
   const adapter = createComposio(options);
@@ -307,7 +308,7 @@ test("thread reads select the newest human message across pages and remove quote
   assert.deepEqual(requests, [{ thread_id: "abc", user_id: "me" }, { thread_id: "abc", user_id: "me", page_token: "more" }]);
 });
 
-test("opt-outs outrank declines and replies, but never bounces or our quoted footer", async t => {
+test("opt-outs outrank everything else, but not our quoted footer", async t => {
   const adapter = createComposio(options);
   const message = { sender: "sam@example.test", labelIds: ["INBOX"], messageId: "ab", messageTimestamp: "2026-04-01T10:00:00Z" };
   const messages = [{ ...message, messageText: "Please reply no if unsure." }];
@@ -317,7 +318,7 @@ test("opt-outs outrank declines and replies, but never bounces or our quoted foo
   messages.push({ ...message, messageTimestamp: "unknown", messageText: "Newer?" });
   assert.deepEqual(await read(), { status: "reply" });
   messages.pop();
-  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again", "NO!", "No, thanks."]) {
+  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again", "STOP!"]) {
     messages[0]!.messageText = messageText + "\n> Reply no";
     assert.equal((await read()).status, "optout");
   }
@@ -325,9 +326,11 @@ test("opt-outs outrank declines and replies, but never bounces or our quoted foo
   assert.equal((await read()).status, "optout");
   const bounce = { ...message, sender: "postmaster@example.test", subject: "Undeliverable", messageText: "Failed" };
   messages.push(bounce);
+  assert.equal((await read()).status, "optout");
+  messages.shift();
   assert.equal((await read()).status, "bounced");
   messages.splice(0, messages.length, { ...message, messageText: "x".repeat(9000) + ". Please remove me" });
-  assert.deepEqual(await read(), { status: "optout",
+  assert.deepEqual(await read(), { status: "optout", optouts: ["sam@example.test"],
     latest: { from: "sam@example.test", id: "ab", at: Date.parse(message.messageTimestamp), text: "x".repeat(8000) } });
 });
 
@@ -359,6 +362,28 @@ test("no reply target is offered when the latest sender is missing or ambiguous"
   for (sender of ["", "Dana", "Dana <bad>", '"a@example.test" <b@example.test>', "a@example.test, B <b@example.test>", "noreply@example.test, b@example.test", "A <a@example.test>, B <b@example.test>"]) {
     assert.deepEqual(await createComposio(options).readThread!("abc", signal), { status: "reply" });
   }
+});
+
+test("no message is the latest when people sent several at the same newest time", async t => {
+  const first = { ...incoming, messageText: "Can we talk?" };
+  const second = { ...incoming, messageId: "bc", messageText: "We have already hired someone." };
+  const later = "2026-05-01T00:00:00Z";
+  let pages: unknown[][] = [];
+  t.mock.method(globalThis, "fetch", async (request: Request) => {
+    const page = Number((await request.json()).arguments.page_token ?? 0);
+    return Response.json({ successful: true, data: { messages: pages[page], nextPageToken: pages[page + 1] && String(page + 1) } });
+  });
+  const read = () => createComposio(options).readThread("abc", signal);
+  for (pages of [[[first, second]], [[second, first]], [[first], [second]], [[first, second], [first]],
+    [[{ ...first, messageTimestamp: "2026-03-01T10:00:00Z" }, first], [second]]]) assert.deepEqual(await read(), { status: "reply" });
+  pages = [[first], [{ ...second, messageText: "Please remove me from your list." }]];
+  assert.deepEqual(await read(), { status: "optout", optouts: [incoming.sender] });
+  // One message can come twice, and only people's messages count.
+  for (pages of [[[first], [first]], [[first, { ...second, labelIds: ["SENT"] }]], [[first, { ...second, subject: "Automatic reply: Project" }]]]) {
+    assert.equal((await read()).latest?.id, first.messageId);
+  }
+  pages = [[first, second], [{ ...first, messageId: "cd", messageTimestamp: later }]];
+  assert.equal((await read()).latest?.id, "cd");
 });
 
 test("spam and machine mail can stop follow-ups without replacing a person's reply target", async t => {
@@ -407,13 +432,13 @@ test("automatic evidence, explicit stops and spam determine thread status", asyn
     ["bounced", "Failed", { sender: "MicrosoftExchange123@example.test", subject: "Non remis : Offer" }],
     ["acknowledged", "Retrying", { sender: "postmaster@example.test", subject: "Delivery delayed" }],
     ["none", "Unsubscribe", { labelIds: ["DRAFT"] }],
-    ["optout", "Hi Sam,\nNo, thanks.\n--\nDana"],
-    ["optout", "Stop"],
+    ["reply", "Hi Sam,\nNo, thanks.\n--\nDana"],
+    ["optout", "Hi Sam,\nStop, please."],
     ["optout", "", { subject: "Unsubscribe" }],
     ["reply", "", { subject: "Re: Unsubscribe" }],
     ["acknowledged", "Action: delayed", { sender: "postmaster@example.test", subject: "Avis" }],
     ["optout", "Please remove me from your list.", {}, "auto-replied"],
-    ["optout", "Thanks.\nPlease remove us from your list."],
+    ["reply", "Thanks.\nPlease remove us from your list."],
     ["reply", "No Problem!"], ["reply", "No Worries"], ["reply", "No, Tuesday"],
     ["reply", "No\nBut please send it to Dana."], ["reply", "Interested\nNo"],
     ["reply", "No\n> Is it useful?\nYes!"], ["reply", "Remove me from the CC, Dana can help."],
@@ -439,16 +464,11 @@ test("new replies, signatures, automatic notices and delivery reports", async t 
     ["reply", "", "Re: Please remove me"],
     ["reply", "Available now", "Re: Automatic reply"],
     ["reply", "Looking into it", "Ticket received - Shipping"],
-    ["optout", "No thanks.\nKind regards,\nRin"],
+    ["reply", "No thanks.\nKind regards,\nRin"],
     ["bounced", "Action: failed\r\nStatus: 4.4.7", "Final report", system],
-    ["optout", "No\nRin West"],
-    ["optout", "No, cheers!\nRin"],
-    ["optout", "No thanks\nRin\nStudio Director\nGreen Hill"],
-    ["optout", "No\nSent from my tablet"],
-    ["optout", "No, thank you\nGet Outlook for iOS"],
+    ["reply", "NO!"],
     ["reply", "No\nWe can meet tomorrow."],
-    ["reply", "No\nPlease call instead"],
-    ["reply", "No\nRin\nWest\nStudio\nDirector"],
+    ["reply", "No.\nTry Sam"],
     ["reply", "No, Wednesday is better."],
     ["reply", "> Should I wait?\nNo"],
     ["unclear", "I can help.", "Re: Next steps", "postmaster@example.test"],
@@ -483,12 +503,14 @@ test("marked history is removed while unmarked and inline answers survive", asyn
     "Yes\nFrom: Sam\nSent: Thursday\nTo: Dana\nSubject: Pitch\n\nOld",
     "Yes\n-------- Original message --------\nFrom: Sam\nDate: Thursday\nTo: Dana\nSubject: Pitch\nOld",
     "Yes\n    On Thursday, 24 Dec 2026, Sam <sam@example.test> wrote:\n\nOld",
+    "Yes\n________________________________\nVon: Sam\nGesendet: Dienstag\nAn: Dana\nCc: Rin\nBetreff: Pitch\n\nOld",
     "<div>Yes</div><blockquote type='cite'>No</blockquote>",
     "<div>Yes</div><div class='gmail_quote'>Old</div>",
     "<blockquote type='cite'>Old</blockquote><p>Yes</p>",
   ]) assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, "Yes", messageText);
-  messageText = "From: Sam\nYes, send it";
-  assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, messageText);
+  for (messageText of ["From: Sam\nYes, send it", "No.\nFrom: Oslo\nDate: 3 May\nTo: Paris\nCan you quote?"]) {
+    assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, messageText);
+  }
 });
 
 test("only marked history disappears, including localized attribution lines", async t => {
@@ -500,6 +522,57 @@ test("only marked history disappears, including localized attribution lines", as
     const state = await createComposio(options).readThread!("abc", signal);
     assert.equal(state.latest?.text, "As Sam wrote: the budget is 5k\nLet's talk", header);
     assert.equal(state.status, "reply");
+  }
+});
+
+const footer = "This is a sales email. Reply “no” and I won't write again.";
+
+test("only a clear request in the first line is an opt-out, and Writer gets every other answer to read", async t => {
+  let messageText = "";
+  t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
+  for (messageText of [
+    "Please do not contact me anymore.\n\nMarta Quill\nOperations Lead\nNorth Harbour Ltd\n+1 555 0142",
+    "Unsubscribe\n\nBest regards,\nJonas Field\nHead of Operations\nLantern Works Ltd\n12 Mill Lane, Example City",
+    "Hi Alex, please take me off your list. Thanks",
+    "Could you please remove us from your mailing list?\n\nKind regards,\nIda Sommer | Office Manager\nPaper Boat Studio",
+    "Stop sending me emails.\n\nSent from my iPhone",
+    "This is spam!! Do not write to us any more!!\nDIRECTOR\nEXAMPLE FREIGHT",
+    "Opt out, thanks.\nRin", "Not interested. Can you unsubscribe us?", "Hello!\n\nPlease don’t email us again.\nOn Tuesday, May 5, 2026, Sam wrote:\nHi", "Please stop!",
+    "<div>Please do not contact me anymore.</div><div>Marta Quill<br>Operations Lead<br>North Harbour<br>+1 555 0142</div><blockquote>Hello</blockquote>",
+  ]) assert.equal((await createComposio(options).readThread("abc", signal)).status, "optout", messageText);
+  for (messageText of [
+    "Please don't stop here, tell me more!",
+    "We don't want to unsubscribe from your updates, please send the next one.",
+    "Do not contact me by phone, email is best.",
+    "Sounds good, what would it cost?\n\n" + footer,
+    "Yes, let's talk on Monday.\n\nDana\nYou receive this email because you signed up for our newsletter.\nUnsubscribe | Manage preferences\n" +
+      "If you no longer wish to receive these emails, please unsubscribe.",
+    "Can you build an unsubscribe page? Ours never removes people from the list.",
+    "Please remove me from the CC and write to Dana instead.",
+    "Please don't email me the file, share a link instead.",
+    "No, Tuesday doesn't work. How about Thursday?",
+    "Stop by our office on Monday if you are in town.",
+    "Please don't contact us before January, we are moving offices. After that, gladly.",
+    "We want customers to be able to opt out of text messages. Is that something you do?",
+    "Our last agency would not stop emailing us, so one weekly update is enough.",
+    "Don't write to us at hello@example.test, Dana is the right person: dana@example.test",
+    "Never email passwords, please use our portal. Otherwise we are in.",
+    // Whatever starts below the first line can be a quoted message.
+    "Yes!\nOn Tuesday, May 5, 2026, Pat wrote:\nDo not contact us again.", "Yes!\nAm Dienstag schrieb Pat:\nDo not contact us again.",
+    "Sounds good.\n\nFrom: Pat\nSent: Tuesday\nDo not contact us again.", "Fine\nSent from my iPhone\nDo not contact us again.",
+    "Yes\n\n---------- Forwarded message ---------\nFrom: Rin <rin@example.test>\nDate: Tuesday\nSubject: Pitch\nTo: Dana\n\nRemove me.",
+    "Do not contact us again\n until January.", "Do not contact us again\nBefore January.", "Stop.\nI got approval! Can you start today?",
+    "Thank you for applying. Please do not contact us. We will contact you.", "Please don't email me. Call me.",
+    "Please remove this address from your list. Use dana@example.test instead.", "Remove me from your list, the old one. Tell me more!",
+    "“Stop emailing me.” is what our customers write. Can you help?", "Unsubscribe us? Never!", "Unsubscribe, preferences and the footer need a redesign.",
+    "Stop emailing me, call me.", "Please take my name off the list of speakers.", "Unsubscribe rates are our problem.",
+    "Interesting.\n> " + footer + "\n> Remove me from your list\nHow much is it?",
+    // Writer can hold back here.
+    "Merci de ne plus jamais m’écrire.", "Ikke kontakt meg igjen.", "One more email and I will report you.", "Leave me alone.",
+    "Not interested. Please don't email us again, and delete my address from your records.", "No", "Please stop.\n\nKind regards,\nRuth Hale",
+  ]) {
+    const { status, latest } = await createComposio(options).readThread("abc", signal);
+    assert.deepEqual([status, latest?.id], ["reply", "ab"], messageText);
   }
 });
 
@@ -533,7 +606,7 @@ test("read and write deadlines remain active while the response body stalls", as
       }, 500);
       t.after(() => clearTimeout(finish));
     },
-  })));
+  }), { headers: { "content-type": "application/json" } }));
   await assert.rejects(adapter.readThread!("abc", signal), /unavailable/);
   deadline = new AbortController();
   await assert.rejects(adapter.reply!("abc", application, signal), /unconfirmed/);
@@ -548,7 +621,7 @@ test("hostile text is bounded before quote and stop matching", async t => {
   assert.equal(state.latest?.text.length, 8000);
 });
 
-test("thread limits apply across pages and a known stop skips older bodies but still checks senders", async t => {
+test("thread limits apply across pages and keep a known stop", async t => {
   const old = { ...incoming, messageText: "a".repeat(64_000) };
   const stop = { ...incoming, messageText: "Stop", messageTimestamp: "2026-05-01T00:00:00Z" };
   let first = [old];
@@ -560,9 +633,146 @@ test("thread limits apply across pages and a known stop skips older bodies but s
   const read = () => createComposio(options).readThread!("abc", signal);
   assert.deepEqual(await read(), { status: "reply" });
   first = [stop];
-  assert.equal((await read()).status, "optout");
-  rest.push({ ...old, sender: "mailer-daemon@example.test", subject: "Failure notice" });
-  assert.equal((await read()).status, "bounced");
+  assert.deepEqual(await read(), { status: "optout", optouts: [incoming.sender] });
+});
+
+test("everyone who asked to be left alone is named, whatever else the thread holds", async t => {
+  const dana = { ...incoming, messageText: "Can we talk?" };
+  const marta = { ...incoming, messageId: "bc", sender: "Marta <Marta@Harbour.test>", messageText: "Unsubscribe" };
+  const rin = { ...marta, messageId: "cd", sender: "rin@example.net", messageTimestamp: "2026-03-01T10:00:00Z", messageText: "Please remove me from your list." };
+  const bounce = { ...incoming, messageId: "de", sender: "postmaster@example.test", subject: "Undeliverable", messageText: "Failed" };
+  const later = { messageTimestamp: "2026-05-01T00:00:00Z" };
+  const json = { headers: { "content-type": "application/json" } };
+  let pages: (unknown[] | (() => Response))[] = [];
+  t.mock.method(globalThis, "fetch", async (request: Request) => {
+    const index = Number((await request.json()).arguments.page_token ?? 0);
+    const page = pages[index]!;
+    return typeof page === "function" ? page()
+      : Response.json({ successful: true, data: { messages: page, nextPageToken: pages[index + 1] && String(index + 1) } });
+  });
+  const read = () => createComposio(options).readThread("abc", signal);
+  const one = ["marta@harbour.test"], both = [...one, "rin@example.net"];
+  for (const [optouts, ...thread] of [
+    [one, [dana, marta]], [one, [dana], [marta]], [one, [marta, { ...dana, messageId: undefined }]],
+    [one, [marta], () => oversized(json).response], [one, [marta], () => new Response(null, { status: 503 })],
+    [one, [marta, { ...bounce, ...later }]], [one, [bounce, marta]], [one, [{ ...bounce, ...later }], [marta]],
+    [one, [marta, ...Array(9).fill({ ...dana, messageText: "a".repeat(64_000) })]], [one, [marta, ...Array(1000).fill(dana)]],
+    [both, [rin, dana, marta]], [both, [marta, bounce], [rin]],
+  ] as [string[], ...typeof pages][]) {
+    pages = thread;
+    const state = await read();
+    assert.deepEqual([state.status, state.optouts], ["optout", optouts]);
+  }
+  pages = [[rin, { ...marta, subject: "Automatic reply: Project" }, { ...dana, ...later }]];
+  const { latest, optouts } = await read();
+  assert.deepEqual([latest?.from, optouts], [incoming.sender, both], "A newer message from somebody else hides nobody.");
+  pages = [[{ ...marta, sender: "no-reply@harbour.test" }, dana]];
+  assert.deepEqual([(await read()).status, (await read()).optouts], ["optout", undefined], "A machine is not a person to block.");
+  pages = [[bounce], () => new Response(null, { status: 503 })];
+  assert.deepEqual(await read(), { status: "bounced" });
+});
+
+test("a response that can't be cancelled changes nothing that is already known", async t => {
+  const broken = [
+    () => new ReadableStream({ start(stream) { stream.error(new Error("Connection reset.")); } }),
+    () => new ReadableStream({ cancel() { return new Promise(() => {}); } }),
+  ];
+  const adapter = createComposio(options);
+  const known = { 401: 3_600_000, 403: 3_600_000, 429: 900_000 };
+  for (const body of broken) {
+    for (const [status, retryAfter] of Object.entries(known)) {
+      const network = t.mock.method(globalThis, "fetch", async () => new Response(body(), { status: Number(status) }));
+      for (const act of [adapter.sendOutreach(application, signal), adapter.reply("abc", application, signal), adapter.createDraft(packet, signal)]) {
+        await assert.rejects(act, error => error instanceof MailNotSent && error.retryAfter === retryAfter);
+      }
+      network.mock.restore();
+    }
+    const network = t.mock.method(globalThis, "fetch", async (request: Request) => request.method === "PUT" ? new Response(body())
+      : Response.json(request.url.endsWith("/files/upload/request") ? { key: "key", new_presigned_url: "https://files.s3.us-east-1.amazonaws.com/pdf" }
+        : { successful: true, data: { id: "01", threadId: "abc" } }));
+    assert.equal((await adapter.sendOutreach(packet, signal)).id, "01");
+    network.mock.restore();
+  }
+  // Over the limit: the reader stops, even if the connection doesn't.
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    pull(stream) { stream.enqueue(new Uint8Array(3 * 1024 * 1024)); },
+    cancel() { throw new Error("Connection reset."); },
+  }), { headers: { "content-type": "application/json" } }));
+  assert.deepEqual(await adapter.readThread("abc", signal), { status: "unclear" });
+});
+
+// A valid 16 MiB response that counts what the adapter takes from it.
+function oversized(init: ResponseInit) {
+  const body = { bytes: 0, cancelled: false };
+  const encoder = new TextEncoder();
+  const response = new Response(new ReadableStream({
+    pull(stream) {
+      const chunk = encoder.encode(body.bytes ? "x".repeat(256 * 1024)
+        : '{"successful":true,"data":{"id":"abc","threadId":"abc","emailAddress":"owner@example.org","messages":[]},"padding":"');
+      body.bytes += chunk.length;
+      stream.enqueue(chunk);
+      if (body.bytes < 16 * 1024 * 1024) return;
+      stream.enqueue(encoder.encode('"}'));
+      stream.close();
+    },
+    cancel() { body.cancelled = true; },
+  }), init);
+  return { body, response };
+}
+
+test("a response over 8 MiB, of another type or with an error is not read to its end", async t => {
+  const adapter = createComposio(options);
+  const actions: [() => Promise<unknown>, string][] = [
+    [() => adapter.readThread("abc", signal), "Thread unavailable."],
+    [() => adapter.deliveryFailures([{ to: application.to, since: 1 }], signal), "Thread unavailable."],
+    [() => adapter.account(signal), "Account unavailable."],
+    [() => adapter.sendOutreach(application, signal), "Mail action unconfirmed. Check Gmail before trying again."],
+    [() => adapter.reply("abc", application, signal), "Mail action unconfirmed. Check Gmail before trying again."],
+    [() => adapter.sendOutreach(packet, signal), "Document upload failed. No request was sent to Gmail."],
+  ];
+  let current = oversized({});
+  t.mock.method(globalThis, "fetch", async () => current.response);
+  const json = { "content-type": "application/json" };
+  for (const [act, message] of actions) {
+    for (const init of [{ headers: { "content-type": "text/plain" } }, { status: 500, headers: json }]) {
+      current = oversized(init);
+      await assert.rejects(act(), { message });
+      assert.ok(current.body.cancelled && current.body.bytes < 1024 * 1024, message);
+    }
+    for (const status of [401, 429]) {
+      current = oversized({ status, headers: json });
+      await assert.rejects(act());
+      assert.ok(current.body.cancelled && current.body.bytes < 1024 * 1024, status + " " + message);
+    }
+    current = oversized({ headers: json });
+    await act().catch(() => {});
+    assert.ok(current.body.cancelled && current.body.bytes < 9 * 1024 * 1024, message);
+  }
+});
+
+test("a long thread with all its parts is read, a longer one ends the follow-ups for the user to read in Gmail", async t => {
+  // Every message quotes the ones before it and carries its text again as encoded plain text and HTML.
+  const messages = Array.from({ length: 28 }, (_, i) => {
+    const messageText = "Yes, we still need the search.\n" + "> An earlier line of this long conversation about the search\n".repeat(20 * i);
+    const part = (text: string) => ({ body: { data: Buffer.from(text).toString("base64url") } });
+    return { ...incoming, messageId: "a" + i, messageTimestamp: new Date(Date.parse("2026-04-01") + i * 86_400_000).toISOString(), messageText,
+      payload: { headers: [], parts: [part(messageText), part(messageText.replaceAll("\n", "<br>".padEnd(180, " ")))] } };
+  });
+  const long = JSON.stringify({ successful: true, data: { messages } });
+  assert.ok(long.length > 3 * 1024 * 1024 && long.length < 8 * 1024 * 1024, "Bytes: " + long.length);
+  const headers = { "content-type": "application/json; charset=utf-8" };
+  let first = () => new Response(long, { headers });
+  t.mock.method(globalThis, "fetch", async (request: Request) =>
+    (await request.json()).arguments.page_token ? oversized({ headers }).response : first());
+  const read = () => createComposio(options).readThread("abc", signal);
+  assert.equal((await read()).latest?.id, "a27");
+  first = () => oversized({ headers }).response;
+  assert.deepEqual(await read(), { status: "unclear" }, "Kite saw no answer.");
+  for (const [status, messages] of [["reply", [incoming]], ["unclear", [{ ...incoming, labelIds: ["SENT"] }]],
+    ["unclear", [{ ...incoming, subject: "Automatic reply: Project" }]]] as const) {
+    first = () => Response.json({ successful: true, data: { messages: messages.map(message => ({ ...message, messageText: "Hello" })), nextPageToken: "more" } });
+    assert.deepEqual(await read(), { status });
+  }
 });
 
 test("hostile mail at the size limit stays within a second of CPU time", async t => {
@@ -570,7 +780,8 @@ test("hostile mail at the size limit stays within a second of CPU time", async t
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
   const adapter = createComposio(options);
   const start = process.cpuUsage();
-  for (const shape of [".", "!", " ", "On 1 wrote ", "<div>", "From: team\n", "Am 1 schrieb ", "No\n", "remove me "]) {
+  for (const shape of [".", "!", " ", "On 1 wrote ", "<div>", "From: team\n", "From: a\nSent: b\n", "_____\n\n\n", "-----Original Message-----\n\n", "Am 1 schrieb ", "No\n", "remove me ",
+    "please ", "I want you to ", "please remove a@", "please don't email us and "]) {
     messageText = shape.repeat(Math.ceil(64_000 / shape.length)).slice(0, 63_999) + "x";
     await adapter.readThread!("abc", signal);
   }

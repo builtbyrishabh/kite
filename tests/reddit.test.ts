@@ -140,6 +140,8 @@ test("Reddit errors never echo provider text, credentials, malformed tokens or t
       assert.equal(tokens, 2);
     }
   }
+  const stuck = new ReadableStream({ cancel() { return new Promise(() => {}); } });
+  await assert.rejects(reddit(credentials, async () => new Response(stuck, { status: 401 })).read("example", signal), /401/);
   for (const transport of [
     async () => Response.json({ ...token, access_token: "fictional\nbad" }),
     async () => new Response("fictional", { status: 401 }),

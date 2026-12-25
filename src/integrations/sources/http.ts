@@ -1,5 +1,6 @@
+import { discard, readJson } from "../body.ts";
 import { withDeadline } from "../../core/deadline.ts";
-import type { JobSource, Listing } from "../../core/ports.ts";
+import { SourceError, type JobSource, type Listing } from "../../core/ports.ts";
 
 export type Transport = (url: string, options: RequestInit) => Promise<Response>;
 export type GetJson = (url: string) => Promise<unknown>;
@@ -13,7 +14,6 @@ export interface PublicFeed<Row> extends Pick<JobSource, "id" | "name" | "websit
 export interface Feed extends PublicFeed<Listing>, Pick<JobSource, "complete"> {}
 
 const hour = 60 * 60_000;
-const byteLimit = 8 * 1024 * 1024;
 
 export function retryAfter(headers: Headers, now: number) {
   const retry = headers.get("retry-after") ?? "";
@@ -21,36 +21,26 @@ export function retryAfter(headers: Headers, now: number) {
   return Number.isFinite(date) && date > now ? date : now + 60_000;
 }
 
-// Count decoded bytes too, since Content-Length may refer to compressed data.
-export async function readBoundedText(body: NonNullable<Response["body"]>) {
-  const decoder = new TextDecoder();
-  const reader = body.getReader();
-  let size = 0;
-  let text = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > byteLimit) {
-      await reader.cancel();
-      throw new Error("Job feed exceeded the download limit.");
-    }
-    text += decoder.decode(value, { stream: true });
+// One request to a service that the user set up. Errors name the service and never repeat what it answered.
+// "inspect" sees every response first. It can note a pause and say what a failed status means.
+export async function ask(name: string, transport: Transport, url: string, options: RequestInit & { signal: AbortSignal },
+  inspect: (response: Response) => string | undefined): Promise<unknown> {
+  const { signal } = options;
+  const response = await transport(url, { ...options, credentials: "omit", redirect: "error", cache: "no-store" }).catch(() => {
+    signal.throwIfAborted();
+    throw new SourceError(`Could not reach ${name}. Check your connection.`);
+  });
+  const problem = inspect(response);
+  if (!response.ok) {
+    discard(response.body);
+    throw new SourceError(problem ?? `${name} returned HTTP ${response.status}.`);
   }
-  return text + decoder.decode();
-}
-
-export async function readJson(response: Response): Promise<unknown> {
-  if (!response.body || !response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
-    await response.body?.cancel();
-    throw new Error("Expected a JSON job feed.");
-  }
-  const text = await readBoundedText(response.body);
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("The job feed contained malformed JSON.");
-  }
+  const data = await readJson(response).catch(() => {
+    signal.throwIfAborted();
+    throw new SourceError(`Could not read ${name}’s response. Try again later.`);
+  });
+  signal.throwIfAborted();
+  return data;
 }
 
 // One instance per feed. A manual refresh reuses the most recent successful poll.
@@ -81,7 +71,7 @@ export function publicSource<Row>(feed: PublicFeed<Row>, transport: Transport, n
         if (response.status === 429 || response.status === 503) {
           retryAt = retryAfter(response.headers, now());
         }
-        await response.body?.cancel();
+        discard(response.body);
         if (single && (response.status === 410 || response.status === 404)) return null;
         throw new Error(`${feed.name} returned HTTP ${response.status}.`);
       }

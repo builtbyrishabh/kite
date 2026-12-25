@@ -31,10 +31,11 @@ export function replyText(raw: string) {
     if (line.startsWith(">") || (!line && !result.length)) continue;
     const next = lines[i + 1]?.trim() ?? "";
     if ((original.test(line) || /^_{5,}$/.test(line)) && from.test(next)) continue;
-    if (from.test(line) && sent.test(next) && /^\*?(?:To|An|À) *:/i.test(lines[i + 2]?.trim() ?? "")) {
-      i += 2;
-      if (/^\*?Cc *:/i.test(lines[i + 1]?.trim() ?? "")) i++;
-      if (/^\*?(?:Subject|Betreff|Objet) *:/i.test(lines[i + 1]?.trim() ?? "")) i++;
+    const cc = /^\*?Cc *:/i.test(lines[i + 3]?.trim() ?? "") ? 1 : 0;
+    // Without a subject, these can be the person's own words: "From: Oslo", "Date: 3 May", "To: Paris".
+    if (from.test(line) && sent.test(next) && /^\*?(?:To|An|À) *:/i.test(lines[i + 2]?.trim() ?? "") &&
+        /^\*?(?:Subject|Betreff|Objet) *:/i.test(lines[i + 3 + cc]?.trim() ?? "")) {
+      i += 3 + cc;
     } else if (!(line.length <= 500 && /\d/.test(line) && attribution.test(line))) {
       result.push(lines[i]!);
       continue;
@@ -45,18 +46,28 @@ export function replyText(raw: string) {
   return result.join("\n").trim();
 }
 
-const refusal = /^(?:please )?(?:no(?: thanks?| thank you| cheers)?|nope|stop|opt[- ]?out|unsubscribe|nein danke|non merci|no gracias)[.!]*$/i;
-const signature = /^(?:--|(?:Sent (?:from|with)|Get Outlook for) [^!?]+|(?:Regards|Cheers|Best|(?:Best|Kind) regards)|[\p{Lu}][\p{L}'-]*(?: [\p{Lu}][\p{L}'-]*){0,2})$/u;
-const removal = /^(?:please )?(?:unsubscribe (?:me|us)|remove (?:me|us)|stop (?:emailing|contacting|messaging) (?:me|us)|(?:do not|don't|never) (?:contact|email|write to) (?:me|us)(?: again)?)(?: please)?$/i;
+const greeting = /^(?:hi|hello|hey|dear)(?: [\p{L}-]+){0,3}[,!]\s*/iu;
+const question = /^(?:can|could|would) you,? (.*?)\??$/i;
+const polite = /^(?:please|kindly),? |,? (?:please|thanks|thank you)(?=[.!]*$)/gi;
+const optOutWord = /^(?:unsubscribe|opt[- ]?out)[.!]*$/i;
+const requests = [
+  /^(?:remove|unsubscribe) (?:me|us)[.!]*$/i,
+  // "Take our company off your mailing list". A request about an address can be a correction: "Use the new one."
+  /^(?:delete|remove|take) (?:me|us|(?:my|our) company) (?:from|off) (?:your|this) (?:(?:contact|e-?mail|mailing) )?(?:database|list|records)[.!]*$/i,
+  // "Stop emailing me", "Stop sending us messages any more"
+  /^stop (?:contacting|e-?mailing|messaging|sending|writing to) (?:me|us)(?: e-?mails| messages)?(?: again| any ?more)?[.!]*$/i,
+  // Without "again" it can go on with "We will contact you".
+  /^(?:do not|don't|never) (?:contact|e-?mail|message|write to) (?:me|us) (?:again|any ?more)[.!]*$/i,
+];
 
-export function optedOut(text: string, raw: string) {
-  const answer = text.replaceAll("’", "'").replace(/^(?:hi|hello|hey|dear)(?: [\p{L}-]+){0,3}[,!]\s*/iu, "").replace(/[,“”"]/g, "");
-  if (text.length <= 200) {
-    // A bare "no" under a quoted question can be an answer to that question.
-    if (/^no[.!]*$/i.test(answer) && /^>[^\n]*\?\s+no[.!]*[ \t]*$/im.test(raw.slice(0, messageLimit))) return false;
-    const [first = "", ...rest] = answer.split("\n").map(line => line.trim()).filter(Boolean);
-    if (refusal.test(first) && rest.length <= 3 && rest.every(line => line.length <= 60 && signature.test(line))) return true;
-  }
-  return answer.split(/[.!\n]+/).some(part => removal.test(part.trim()) ||
-    /^(?:please )?(?:remove|take) (?:me|us|(?:my|this) address) (?:from|off) (?:your|the|this) (?:mailing )?(?:list|records)\b/i.test(part.trim()));
+// An opt-out blocks the company for good, so it takes a clear request in the first line. What follows can be a quoted message.
+// Writer reads every other answer.
+export function optedOut(text: string) {
+  const answer = text.trim().replaceAll("’", "'").replace(greeting, "");
+  if (/^stop[.!]*$/i.test(answer.replace(polite, ""))) return true;
+  const [line = "", next = ""] = answer.split("\n", 2).map(part => part.trim());
+  // "Do not contact us again" can go on with "before January" on the next line.
+  if (next && !/[.!?]$/.test(line)) return false;
+  const sentences = line.replace(/\s+/g, " ").split(/(?<=[.!?]) /).map(sentence => sentence.replace(question, "$1").replace(polite, ""));
+  return optOutWord.test(sentences[0]!) || sentences.some(sentence => requests.some(request => request.test(sentence)));
 }

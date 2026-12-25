@@ -114,11 +114,13 @@ test("invalid phrases and unsuccessful handshakes never reach get_jobs", async (
 });
 
 test("an empty jobs page succeeds while malformed, oversized and failed responses stay out of the feed", async () => {
-  const read = (response: Response) => {
-    const replies = [stream(start), ready(), response];
+  const read = (response: Response, confirmed = ready()) => {
+    const replies = [stream(start), confirmed, response];
     return jobicyMcp({ term: "Design" }, async () => replies.shift()!).fetch(signal);
   };
   assert.deepEqual(await read(stream(page([]))), []);
+  const reset = new ReadableStream({ start(controller) { controller.error(new Error("Connection reset.")); } });
+  assert.deepEqual(await read(stream(page([])), new Response(reset, { status: 202 })), []);
   for (const response of [
     stream({ ...page([]), id: 3 }), stream({ ...page([]), result: { ...page([]).result, isError: true } }),
     Response.json({ jsonrpc: "2.0", id: 2, error: { message: "sensitive" } }),
