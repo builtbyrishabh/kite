@@ -1,4 +1,6 @@
 import { useSyncExternalStore } from "react";
+import type { API } from "../core/commands.ts";
+import { complete, type Update } from "../core/update.ts";
 import type { Snapshot } from "../core/model.ts";
 
 let current: Snapshot | undefined;
@@ -22,9 +24,8 @@ function reuseRows<T>(before: T[], after: T[]) {
   return before.length === after.length && after.every((row, i) => row === before[i]);
 }
 
-// The bridge copies every record each time. Keep the earlier object wherever its content is the same,
-// so that a component showing it has nothing to draw again.
 export function reuse<T>(before: T, after: T): T {
+  if (before === after) return before;
   if (typeof before !== "object" || typeof after !== "object" || !before || !after) return after;
   if (Array.isArray(before) || Array.isArray(after)) {
     return Array.isArray(before) && Array.isArray(after) && reuseRows(before, after) ? before : after;
@@ -32,14 +33,46 @@ export function reuse<T>(before: T, after: T): T {
   let same = Object.keys(before).length === Object.keys(after).length;
   for (const key in after) {
     after[key] = reuse(before[key], after[key]);
-    if (after[key] !== before[key]) same = false;
+    if (!Object.hasOwn(before, key) || after[key] !== before[key]) same = false;
   }
   return same ? before : after;
 }
 
-export function receive(next: Snapshot) {
-  current = current ? reuse(current, next) : next;
-  listeners.forEach(listener => listener());
+type Feed = Pick<API, "onChange"> & { snapshot(have?: number): Promise<Update> };
+
+export function follow(kite: Feed, report: (failed: boolean) => void) {
+  let version: number | undefined;
+  let active = true, pending = false, again = false;
+  async function refresh() {
+    if (pending) { again = true; return; }
+    pending = true;
+    let held = current, retry = true;
+    do {
+      again = false;
+      try {
+        const update = await kite.snapshot(version);
+        if (!active) return;
+        held = complete(update, held);
+        retry = true;
+        version = update.version;
+        if (!again) {
+          current = current ? reuse(current, held) : held;
+          listeners.forEach(listener => listener());
+          report(false);
+        }
+      } catch {
+        if (!active) return;
+        version = undefined;
+        if (retry) again = true;
+        else report(true);
+        retry = false;
+      }
+    } while (again && active);
+    pending = false;
+  }
+  const off = kite.onChange(refresh);
+  void refresh();
+  return () => { active = false; off(); };
 }
 
 export function useSnapshot() {

@@ -13,7 +13,7 @@ import { canPrepare } from "../core/freshness.ts";
 import { QueueBadge, QueueProvider, Today } from "./today.tsx";
 import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
-import { latest, receive, useData, useSnapshot } from "./workspace.ts";
+import { follow, latest, useData, useSnapshot } from "./workspace.ts";
 
 const Clients = lazy(async () => ({ default: (await import("./clients.tsx")).Clients }));
 const ClientPage = lazy(async () => ({ default: (await import("./clients.tsx")).ClientPage }));
@@ -185,19 +185,7 @@ function App() {
     setNotice({ text, error });
     timer.current = window.setTimeout(() => setNotice(undefined), error ? 8500 : 3500);
   }, []);
-  useEffect(() => {
-    let version = 0;
-    async function refresh() {
-      const current = ++version;
-      try {
-        const next = await window.kite.snapshot();
-        if (version === current) { receive(next); setFailure(false); }
-      } catch { setFailure(true); }
-    }
-    const off = window.kite.onChange(() => void refresh());
-    void refresh();
-    return () => { version++; off(); };
-  }, []);
+  useEffect(() => follow(window.kite, setFailure), []);
   const configured = !!data?.configured;
   useEffect(() => {
     if (!configured) return;
