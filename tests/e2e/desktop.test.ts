@@ -91,6 +91,11 @@ async function ask(page: Page, question: string) {
   await button(recruiter, "Send question").click();
 }
 
+// No key does this on both macOS and Linux.
+async function cursorToStart(field: Locator) {
+  await field.evaluate((element: HTMLTextAreaElement) => { element.focus(); element.setSelectionRange(0, 0); });
+}
+
 // Puts text into a field in the moment its form is saving, before Kite can answer.
 async function typeWhileSaving(field: Locator, text: string) {
   await field.evaluate(async (element, value) => {
@@ -555,7 +560,7 @@ test("the approval works by keyboard, and what is typed during a save stays", as
     const body = card("Trellis Bay").getByLabel("First email");
     await focused(body);
     const original = await body.inputValue();
-    await page.keyboard.press("Control+Home");
+    await cursorToStart(body);
     await page.keyboard.type("Good morning. ");
     await typeWhileSaving(body, "Dear team. " + original);
     await page.getByText("Saved. Check it again before you approve it.").waitFor();
@@ -974,7 +979,7 @@ if (process.argv.includes("auth")) {
     const work = page.getByLabel("What you did", { exact: true });
     const example = page.getByLabel("Example 1", { exact: true });
     const lost = page.getByText(/^No longer in this role, but still an example above/);
-    await work.press("ControlOrMeta+Home");
+    await cursorToStart(work);
     for (let i = 0; i < "Cut checkout errors by 45".length; i++) await page.keyboard.press("ArrowRight");
     await page.keyboard.press("Backspace");
     await page.keyboard.press("1");
@@ -1333,9 +1338,8 @@ test("a client pitch stays distinct from a payment until manually updated", asyn
     await stages.selectOption("pitch");
     await page.getByRole("button", { name: /Sample Press.*Pitch sent/ }).click();
     const stage = page.getByLabel("Application stage");
-    await stage.press("ArrowDown");
-    assert.equal(await page.evaluate(async () => (await window.kite.snapshot()).jobs.find(j => j.company === "Sample Press")?.stage), "pitch");
     await stage.selectOption("paid");
+    assert.equal(await page.evaluate(async () => (await window.kite.snapshot()).jobs.find(j => j.company === "Sample Press")?.stage), "pitch");
     await button(page, "Update stage").click();
     await button(page, "Undo").click();
     await page.waitForFunction(async () => (await window.kite.snapshot()).jobs.find(j => j.company === "Sample Press")?.stage === "pitch");
