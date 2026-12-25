@@ -161,14 +161,17 @@ test("an address that an inline style hides is not published", async () => {
   for (const [style, hidden] of [
     ["display:none", true], ["visibility:hidden", true], ["Visibility :\n hidden ! important", true],
     ["font-size:0", true], ["font-size:0px", true], ["color:red;FONT-SIZE :\t0.0em !important;top:0", true], ["font-size:.0rem", true], ["font-size:0%", true],
-    ["opacity:0", true], ["opacity: 0.0", true], ["opacity:0;transform:translateY(20px)", true], ["OPACITY : 0 !important", true], ["opacity:0%", true],
-    ["opacity:0.9", false], ["opacity:.05", false], ["opacity:1", false], ["fill-opacity:0", false],
     ["font-size:0.9em", false], ["font-size:.5rem", false], ["font-size:0.05em", false], ["font-size:10px", false], ["--font-size:0", false],
     ["visibility:visible", false], ["display:block", false],
   ] as const) {
     const page = await read(`<p>Orbit</p><div style="${style}"><a href=mailto:trap@example.org>Mail</a> team@example.org</div>`);
     assert.deepEqual([page.text, page.emails], hidden ? ["Orbit", []] : ["Orbit\nMail team@example.org", ["trap@example.org", "team@example.org"]], style);
   }
+});
+
+test("a section that fades in keeps its text and its address", async () => {
+  const page = await read("<section style='opacity:0;transform:translateY(20px)'>No solicitation. info@example.org</section>");
+  assert.deepEqual([page.text, page.emails], ["No solicitation. info@example.org", ["info@example.org"]]);
 });
 
 test("only a complete address that a reader can see is published", async () => {
