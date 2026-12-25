@@ -1,4 +1,4 @@
-import { readJson, ResponseTooLarge } from "../body.ts";
+import { discard, readJson, ResponseTooLarge } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
 import { messageLimit, optedOut, replyText } from "./replies.ts";
 import { z } from "zod";
@@ -241,7 +241,7 @@ export function createComposio(options?: Options): MailAdapter {
       });
       const accepted = request.url.startsWith(endpoint) ? response.status === 200 : response.ok;
       if (accepted && request.method !== "PUT") return readJson(response);
-      await response.body?.cancel();
+      discard(response.body);
       if (accepted) return;
       // Composio rejects these requests at its API boundary. A tool error in a 200 response is ambiguous.
       if (request.url.startsWith("https://backend.composio.dev/")) {

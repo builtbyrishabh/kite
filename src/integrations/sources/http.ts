@@ -1,4 +1,4 @@
-import { readJson } from "../body.ts";
+import { discard, readJson } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
 import { SourceError, type JobSource, type Listing } from "../../core/ports.ts";
 
@@ -32,7 +32,7 @@ export async function ask(name: string, transport: Transport, url: string, optio
   });
   const problem = inspect(response);
   if (!response.ok) {
-    await response.body?.cancel().catch(() => {});
+    discard(response.body);
     throw new SourceError(problem ?? `${name} returned HTTP ${response.status}.`);
   }
   const data = await readJson(response).catch(() => {
@@ -71,7 +71,7 @@ export function publicSource<Row>(feed: PublicFeed<Row>, transport: Transport, n
         if (response.status === 429 || response.status === 503) {
           retryAt = retryAfter(response.headers, now());
         }
-        await response.body?.cancel();
+        discard(response.body);
         if (single && (response.status === 410 || response.status === 404)) return null;
         throw new Error(`${feed.name} returned HTTP ${response.status}.`);
       }

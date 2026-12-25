@@ -633,6 +633,35 @@ test("thread limits apply across pages and a known stop skips older bodies but s
   assert.equal((await read()).status, "bounced");
 });
 
+test("a response that can't be cancelled changes nothing that is already known", async t => {
+  const broken = [
+    () => new ReadableStream({ start(stream) { stream.error(new Error("Connection reset.")); } }),
+    () => new ReadableStream({ cancel() { return new Promise(() => {}); } }),
+  ];
+  const adapter = createComposio(options);
+  const known = { 401: 3_600_000, 403: 3_600_000, 429: 900_000 };
+  for (const body of broken) {
+    for (const [status, retryAfter] of Object.entries(known)) {
+      const network = t.mock.method(globalThis, "fetch", async () => new Response(body(), { status: Number(status) }));
+      for (const act of [adapter.sendOutreach(application, signal), adapter.reply("abc", application, signal), adapter.createDraft(packet, signal)]) {
+        await assert.rejects(act, error => error instanceof MailNotSent && error.retryAfter === retryAfter);
+      }
+      network.mock.restore();
+    }
+    const network = t.mock.method(globalThis, "fetch", async (request: Request) => request.method === "PUT" ? new Response(body())
+      : Response.json(request.url.endsWith("/files/upload/request") ? { key: "key", new_presigned_url: "https://files.s3.us-east-1.amazonaws.com/pdf" }
+        : { successful: true, data: { id: "01", threadId: "abc" } }));
+    assert.equal((await adapter.sendOutreach(packet, signal)).id, "01");
+    network.mock.restore();
+  }
+  // Over the limit: the reader stops, even if the connection doesn't.
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({
+    pull(stream) { stream.enqueue(new Uint8Array(3 * 1024 * 1024)); },
+    cancel() { throw new Error("Connection reset."); },
+  }), { headers: { "content-type": "application/json" } }));
+  assert.deepEqual(await adapter.readThread("abc", signal), { status: "reply" });
+});
+
 // A valid 16 MiB response that counts what the adapter takes from it.
 function oversized(init: ResponseInit) {
   const body = { bytes: 0, cancelled: false };

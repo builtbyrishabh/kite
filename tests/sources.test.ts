@@ -218,6 +218,9 @@ test("the individual job endpoint distinguishes a closed post, an outage and a c
   assert.equal((await source.verify!(guid, signal))?.title, job.title);
   const closed = jobSource(feed, async () => new Response("", { status: 410 }));
   assert.equal(await closed.verify!(guid, signal), null);
+  const reset = () => new ReadableStream({ start(stream) { stream.error(new Error("Connection reset.")); } });
+  assert.equal(await jobSource(feed, async () => new Response(reset(), { status: 404 })).verify!(guid, signal), null);
+  await assert.rejects(jobSource(feed, async () => new Response(reset(), { status: 429 })).fetch(signal), /HTTP 429/);
   const down = jobSource(feed, async () => new Response("", { status: 503 }));
   await assert.rejects(down.verify!(guid, signal), /HTTP 503/);
   const changed = jobSource(feed, async () => Response.json({ job: { ...job, guid: guid + "-other" } }));

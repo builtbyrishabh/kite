@@ -4,6 +4,11 @@ const byteLimit = 8 * 1024 * 1024;
 
 export class ResponseTooLarge extends Error {}
 
+// Ends a response nobody reads. A lost connection must neither change nor delay what is already known.
+export function discard(body: Pick<ReadableStream, "cancel"> | null) {
+  void body?.cancel().catch(() => {});
+}
+
 // Count decoded bytes too, since Content-Length may refer to compressed data.
 export async function readBoundedText(body: NonNullable<Response["body"]>) {
   const decoder = new TextDecoder();
@@ -15,7 +20,7 @@ export async function readBoundedText(body: NonNullable<Response["body"]>) {
     if (done) break;
     size += value.length;
     if (size > byteLimit) {
-      await reader.cancel();
+      discard(reader);
       throw new ResponseTooLarge("The response exceeded the download limit.");
     }
     text += decoder.decode(value, { stream: true });
@@ -25,7 +30,7 @@ export async function readBoundedText(body: NonNullable<Response["body"]>) {
 
 export async function readJson(response: Response): Promise<unknown> {
   if (!response.body || !response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
-    await response.body?.cancel();
+    discard(response.body);
     throw new Error("Expected a JSON response.");
   }
   const text = await readBoundedText(response.body);

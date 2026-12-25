@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { JobSource } from "../../core/ports.ts";
 import { discoveryTerm } from "../../core/sourcing.ts";
-import { readBoundedText, readJson } from "../body.ts";
+import { discard, readBoundedText, readJson } from "../body.ts";
 import { jobSource, type Transport } from "./http.ts";
 import { indiaRegion, parseJobicy } from "./jobicy.ts";
 
@@ -29,7 +29,7 @@ async function jsonReply(response: Response) {
   const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (response.status !== 200 || response.headers.has("mcp-session-id") || !response.body ||
       (type !== "application/json" && type !== "text/event-stream")) {
-    await response.body?.cancel();
+    discard(response.body);
     throw new Error("Unsupported Jobicy MCP response.");
   }
   if (type === "application/json") return response;
@@ -72,7 +72,7 @@ export function jobicyMcp({ term, country, projectsOnly }: Search, transport: Tr
     }
     const ready = await post({ method: "notifications/initialized" });
     if (!ready.ok) return ready;
-    await ready.body?.cancel();
+    discard(ready.body);
     if (ready.status !== 202) throw new Error("Jobicy MCP did not accept initialization.");
     const result = await post({ method: "tools/call", id: 2, params: { name: "get_jobs", arguments: {
       count, tag, geo: country === "IN" ? indiaRegion : undefined, type: projectsOnly ? "contract,part-time" : undefined,
