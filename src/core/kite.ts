@@ -97,6 +97,7 @@ export class Kite {
   #outbox: Outbox;
   #active?: Role;
   #providers: Snapshot["providers"];
+  #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
   #session: SourceSession;
 
   constructor({ connections, ...deps }: Dependencies) {
@@ -113,7 +114,7 @@ export class Kite {
       event: event => this.#outboxEvent(event),
     });
     this.#session = new SourceSession(connections);
-    this.#providers = deps.agents.map(({ id, name }) => ({ id, name, ready: false, message: "Connection not checked" }));
+    this.#providers = deps.agents.map(({ id, name }) => ({ id, name, checking: false, ready: false, message: "Connection not checked" }));
     const settings = this.#db.settings();
     const consent = this.#db.outreach();
     if (consent.email && (consent.email.binding !== this.#binding() || !consent.email.resumeId ||
@@ -259,9 +260,30 @@ export class Kite {
   }
 
   async checkProviders() {
-    this.#providers = await Promise.all(this.#deps.agents.map(async provider =>
-      ({ id: provider.id, name: provider.name, ...await provider.status() })));
+    for (const check of this.#checks.keys()) check.abort();
+    const check = new AbortController();
+    const results = Promise.all(this.#deps.agents.map(async provider =>
+      ({ id: provider.id, name: provider.name, checking: false, ...await provider.status(check.signal) })));
+    this.#checks.set(check, results);
+    this.#providers = this.#providers.map(row => ({ ...row, checking: true, ready: false, message: "Connection not checked" }));
     this.#deps.changed();
+    try {
+      const providers = await results;
+      if (!check.signal.aborted) {
+        this.#providers = providers;
+        this.#deps.changed();
+      }
+    } finally {
+      this.#checks.delete(check);
+    }
+    // Startup must wait for a replacement check before scheduling work.
+    if (check.signal.aborted) await Promise.all(this.#checks.values());
+  }
+
+  async close() {
+    this.cancel();
+    for (const check of this.#checks.keys()) check.abort();
+    await Promise.allSettled(this.#checks.values());
   }
 
   async tick() {

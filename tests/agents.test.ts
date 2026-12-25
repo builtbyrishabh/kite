@@ -416,3 +416,17 @@ test("reject unsafe flags, oversized input and cancelled work before starting a 
   await assert.rejects(codex.run(request, AbortSignal.abort()), { code: "cancelled" });
   assert.deepEqual(fake.calls(), []);
 });
+
+test("aborting status stops both Codex checks and removes their workspace", async t => {
+  const cli = emulate(t);
+  cli.install("codex", { hang: true }, {}, { help: { hang: true } });
+  const controller = new AbortController();
+  const pending = createAgents()[0]!.status(controller.signal);
+  await t.waitFor(() => assert.equal(cli.calls().length, 2));
+  const cwd = cli.calls()[0]!.cwd;
+  controller.abort();
+  const result = await pending;
+  assert.equal(result.ready, false);
+  assert.match(result.message, /cancelled/i);
+  assert.equal(existsSync(cwd), false);
+});
