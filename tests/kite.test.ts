@@ -670,7 +670,7 @@ test("private paid requests surface once without messaging the group or mistakin
   assert.doesNotMatch(JSON.stringify(f.state.outreach.conversations), /buyer|owner|DM me/);
 });
 
-test("a group request stays in its own conversation and stops at commercial terms", async t => {
+test("Kite answers a group request once, then the user decides when the conversation is done", async t => {
   let account = "linked";
   const rows: import("../src/core/ports.ts").GroupMessage[] = [];
   const responses: string[] = [];
@@ -685,23 +685,56 @@ test("a group request stays in its own conversation and stops at commercial term
   } });
   await f.act({ type: "outreach", email: false, group });
   const at = Date.now() + 1000;
+  const status = () => f.state.outreach.conversations.map(c => c.status);
   rows.push({ id: "one", author: "buyer", text: "Need paid help with TypeScript.", at });
   f.advance(0.1);
   await f.act({ type: "pollGroup" });
-  f.restart();
-  await f.act({ type: "pollGroup" });
-  assert.equal(responses.length, 1);
+  assert.match(responses[0] ?? "", /automated assistant/);
   rows.push({ id: "two", author: "reader", quoted: "reply-one", text: "Interested", at: at + 1 });
-  rows.push({ id: "three", author: "buyer", quoted: "reply-one", text: "Add scheduled exports", at: at + 2 });
-  await f.act({ type: "pollGroup" });
-  assert.equal(responses.length, 2);
-  rows.push({ id: "four", author: "buyer", quoted: "reply-three", text: "How much will that cost?", at: at + 3 });
-  await f.act({ type: "pollGroup" });
-  assert.equal(f.state.outreach.conversations[0]?.status, "handoff");
-  assert.equal(responses.length, 2);
+  assert.deepEqual([status(), f.alerts], [["scope"], 0]);
+  for (const [i, text] of ["Add scheduled exports", "Need paid help with TypeScript again."].entries()) {
+    rows.push({ id: "next-" + i, author: "buyer", quoted: "reply-one", text, at: at + 2 + i });
+    await f.act({ type: "pollGroup" });
+    assert.deepEqual([status(), f.alerts], [["handoff"], i + 1]);
+    assert.equal(f.state.activity[0]?.title, "WhatsApp reply needs you");
+    await f.act({ type: "endConversation", id: f.state.outreach.conversations[0]!.id });
+    f.restart();
+    await f.act({ type: "pollGroup" });
+    assert.deepEqual([status(), f.alerts], [["finished"], i + 1]);
+  }
+  assert.equal(responses.length, 1);
   account = "changed";
   assert.ok((await f.app.act({ type: "pollGroup" })).error);
   assert.equal(f.state.outreach.group, undefined);
+});
+
+test("a pause during a group reply cancels it for good and answers nobody else", async t => {
+  const calling = Promise.withResolvers<void>();
+  const replies: string[] = [];
+  const at = Date.now() + 1000;
+  const text = "Need paid help with TypeScript.";
+  const rows = [{ id: "one", author: "buyer", text, at }, { id: "two", author: "studio", text, at }];
+  const f = setup(t, { chat: {
+    async account() { return "linked"; }, async read() { return rows; },
+    async reply(_group, id, _body, signal) {
+      replies.push(id);
+      if (id === "two") return "reply-two";
+      calling.resolve();
+      return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    },
+  } });
+  await f.act({ type: "outreach", email: false, group: "123456789@g.us" });
+  f.advance(0.1);
+  const poll = f.app.act({ type: "pollGroup" });
+  await calling.promise;
+  await f.act({ type: "pause", paused: true });
+  assert.ok((await poll).error);
+  assert.deepEqual(replies, ["one"]);
+  assert.deepEqual(f.state.outreach.conversations.map(c => c.status), ["unknown"]);
+  await f.act({ type: "pause", paused: false });
+  rows.push({ id: "three", author: "buyer", text, at: at + 1 });
+  await f.act({ type: "pollGroup" });
+  assert.deepEqual([replies, f.alerts], [["one", "two"], 1]);
 });
 
 test("public posts use a selected fact once and wait 72 hours between publications", async t => {

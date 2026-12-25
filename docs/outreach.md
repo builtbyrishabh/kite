@@ -45,8 +45,11 @@ Kite uses the optional third-party [wacli](https://github.com/openclaw/wacli) li
 
 1. Install a compatible wacli on the desktop PATH. Run `wacli auth` and link the intended account. Keep `wacli sync --follow` running independently.
 2. Use `wacli groups list --json` to identify a group that allows automated replies. Paste its numeric ID ending in `@g.us` under Connections. Saving binds the permission to the linked account.
-3. Each minute when idle Kite checks the latest 100 messages. Only text from the last hour after activation qualifies. Paid requests need a matching profile skill. Kite skips its own messages, forwards, edits, deleted messages and common job-seeking posts. A matching request for private contact appears on Today for you to review. Kite sends no DM or group response to that request.
-4. Kite identifies itself publicly as an assistant and asks about scope. It follows a quoted reply from the same author with a timing question. Questions, pricing, deadlines and subsequent replies go to a human. It never accepts contracts, requests payment or promises delivery. Unquoted answers require a manual check. Each author has one open conversation per group. A message such as “sorted, thanks” finishes it, and a later paid request starts a new one. Kite remembers an explicit “stop”, “unsubscribe”, “no bots” or “don’t contact me” and never replies to that author in the group again. Stop replies in Connections to retire one or clear the group ID to disable all.
+3. Each minute when idle Kite checks the latest 100 messages. Only requests from the last hour after activation qualify. Paid requests need a matching profile skill. Kite skips its own messages, forwards, edits, deleted messages and common job-seeking posts. A matching request for private contact appears on Today for you to review. Kite sends no DM or group response to that request.
+4. Kite writes to each person in the group at most once. This first reply says that Kite is an automated assistant and asks about scope. Kite stays silent if the person wrote something like “stop”, “no bots”, “filled” or “not interested” in the hour before the request or after it.
+5. Everything that person writes later is yours to answer, including thanks, refusals and new requests. Kite sends nothing more. It alerts you with **WhatsApp reply needs you**, once for the new messages it finds in a check. Today and Connections show who is waiting. Open the group to read the messages.
+6. Choose **Mark done** under Connections when you have dealt with a conversation. It comes back if the person writes again.
+7. If Kite cannot confirm its reply, the person still counts as written to. Check the group. People who asked an earlier version of Kite for no replies get no first reply either. Kite knows people by their WhatsApp sender ID, so it can take someone with a new ID for a new person. Clear the group ID to turn replies off.
 
 The app retains the group ID, hashed participant identifiers, timestamps, message references, matched skill and state. A read or account error pauses the group. Check sync before re-enabling it.
 
@@ -58,4 +61,4 @@ Choose only public examples and save publishing permissions. Kite attempts one p
 
 ## Limits
 
-All three channels together allow at most five outbound attempts per rolling 24 hours. A full budget can leave an application or post as a manual task. No backlog is bulk-sent. WhatsApp uses fixed questions outside the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.
+All three channels together allow at most five outbound attempts per rolling 24 hours. A full budget can leave an application or post as a manual task. No backlog is bulk-sent. WhatsApp uses one fixed question outside the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.

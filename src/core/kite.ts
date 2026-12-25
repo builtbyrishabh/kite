@@ -373,7 +373,7 @@ export class Kite {
     if (cmd.type === "endConversation") {
       const thread = this.#db.get("conversations", cmd.id);
       if (!thread || this.#db.outreach().group?.id !== thread.group) throw new Error("Conversation unavailable.");
-      this.#db.put("conversations", { ...thread, status: "stopped" });
+      this.#db.put("conversations", { ...thread, status: "finished" });
       return;
     }
     if (cmd.type === "publicPosts") {

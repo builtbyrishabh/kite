@@ -247,8 +247,7 @@ export type Outreach = {
 };
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
-  status: "scope" | "timing" | "handoff" | "finished" | "stopped" | "unknown";
-  lastReply?: string;
+  status: "scope" | "handoff" | "finished" | "unknown";
 };
 
 export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sources" | "total" | "added"> {

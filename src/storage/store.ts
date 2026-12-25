@@ -169,10 +169,7 @@ export class Store {
     return this.#db.prepare("DELETE FROM mail_holds WHERE id=?").run(id).changes === 1;
   }
 
-  stopReplies(id: string) {
-    this.#db.prepare("INSERT OR IGNORE INTO group_stops VALUES(?)").run(id);
-  }
-
+  // Only earlier versions added rows here.
   repliesStopped(id: string) {
     return Boolean(this.#db.prepare("SELECT 1 FROM group_stops WHERE id=?").get(id));
   }

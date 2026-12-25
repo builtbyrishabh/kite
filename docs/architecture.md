@@ -75,8 +75,8 @@ The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commit
 | `email_consent` | Account and digest recipient binding |
 | `application_resume` | One optional PDF selected for employers, filename and version ID. Only the name and ID enter workspace snapshots. |
 | `outreach` | Channel permissions and account bindings |
-| `conversations` | Group qualification state and hashed author identities |
-| `group_stops` | Hashed group, account and author of everyone who asked for no replies |
+| `conversations` | One row per person Kite answered or handed over in a group: hashed identity, skill, last message time and state |
+| `group_stops` | Hashed group, account and author of everyone who asked an earlier version for no replies. Kite only reads it. |
 | `mail_holds` | Openings with an unconfirmed automatic email. Keeps the company, title and links from the time of sending. |
 | `prospects` | Companies, public buying signals, research, contact evidence and current stage |
 | `client_runs` | Client searches, source results and counts of new, ready and held prospects |
