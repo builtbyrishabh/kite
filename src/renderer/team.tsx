@@ -12,6 +12,12 @@ const icons = { scout: Telescope, researcher: ScanSearch, recruiter: Bot, writer
 // In the order the work passes through them.
 const order: Role[] = ["scout", "researcher", "writer", "reviewer", "cv", "recruiter"];
 
+// What these four may do without being asked.
+const automatic: Partial<Record<Role, string>> = {
+  scout: "Run scheduled scans", researcher: "Read companies’ websites when Kite looks for clients",
+  writer: "Prepare drafts within the daily limit", reviewer: "Review drafts automatically",
+};
+
 type Draft = { agent: Agent; dailyDrafts: number };
 // Settings that are typed but not saved, by role.
 const drafts = unsaved<Draft>();
@@ -21,6 +27,7 @@ function usually(role: Role, { agents, dailyDrafts }: Settings) {
   if (autonomy === "off") return "Nothing. This specialist is off.";
   if (autonomy === "manual") return "Waits until you ask.";
   if (role === "scout") return "Scans on schedule.";
+  if (role === "researcher") return "Reads companies’ websites when Kite looks for clients.";
   if (role === "reviewer") return "Checks each new text.";
   return dailyDrafts ? `Prepares up to ${dailyDrafts} application drafts in 24 hours.` : "Writes when there is a client email or an answer to draft.";
 }
@@ -51,7 +58,7 @@ function RoleSettings({ role, settings }: { role: Role; settings: Settings }) {
   }
   return <form className="stack form" onSubmit={event => void save(event)}>
     <label>Autonomy<select value={agent.autonomy} onChange={event => change({ autonomy: event.target.value as Agent["autonomy"] })}>
-      {(role === "scout" || role === "writer" || role === "reviewer") && <option value="automatic">{role === "scout" ? "Run scheduled scans" : role === "writer" ? "Prepare drafts within the daily limit" : "Review drafts automatically"}</option>}
+      {automatic[role] && <option value="automatic">{automatic[role]}</option>}
       <option value="manual">Only when I ask</option><option value="off">Off</option>
     </select></label>
     {role === "writer" && <label>Automatic drafts per 24 hours<input type="number" min={0} max={5} required value={Number.isNaN(dailyDrafts) ? "" : dailyDrafts}

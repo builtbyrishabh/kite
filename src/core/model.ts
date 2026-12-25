@@ -150,7 +150,7 @@ export function initialSettings(provider: string, sample: boolean): Settings {
       titles: [...search.titles, "TypeScript", "Next.js", "workflow", "automation", "web developer", "freelance", "AI", "LLM"],
     }],
     agents: {
-      recruiter: { ...common, skills: ["concise"] }, scout: { ...common, skills: ["constraints"], autonomy: "automatic" }, researcher: { ...common, skills: ["constraints"] },
+      recruiter: { ...common, skills: ["concise"] }, scout: { ...common, skills: ["constraints"], autonomy: "automatic" }, researcher: { ...common, skills: ["constraints"], autonomy: "automatic" },
       writer: { ...writing, skills: ["concise", "proof"] }, reviewer: { ...writing, skills: ["constraints"] },
       cv: { ...writing, autonomy: "manual", skills: ["concise"] },
     },
@@ -191,7 +191,7 @@ export interface Opportunity extends Listing {
   matches: Fit[];
   stage: Stage;
   stageAt: number;
-  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean };
+  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean; checkWarned?: boolean };
   saved: boolean;
   notes: string;
   contact?: { name: string; role: string; url: string; confirmedAt: number };

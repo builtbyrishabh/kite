@@ -185,11 +185,12 @@ function SinceAway() {
   const deliveries = useData(data => data.deliveries);
   const inbox = useData(data => data.inbox);
   const jobs = useData(data => data.jobs);
+  const outbox = useData(data => data.outbox);
   const prospects = useData(data => data.prospects);
   const scans = useData(data => data.scans);
   const settings = useData(data => data.settings);
-  const events = useMemo(() => happened({ activity, clientRun, deliveries, inbox, jobs, prospects, scans, settings }).slice(0, 5),
-    [activity, clientRun, deliveries, inbox, jobs, prospects, scans, settings]);
+  const events = useMemo(() => happened({ activity, clientRun, deliveries, inbox, jobs, outbox, prospects, scans, settings }).slice(0, 5),
+    [activity, clientRun, deliveries, inbox, jobs, outbox, prospects, scans, settings]);
   return <Section title="Since you were away" action={<More label="Full log" onClick={() => go("Team", "log")}/>}>
     {events.length ? <ul className="list tasks">{events.map(event => <EventRow key={event.key} event={event}/>)}</ul>
       : <p className="muted">Nothing yet. Replies, sends, new matches and problems will show up here.</p>}

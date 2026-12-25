@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
 import { latest, useData } from "./workspace.ts";
-import { edits, outdated, Sequence, type OutboxItem } from "./message.tsx";
+import { edits, Sequence, type OutboxItem } from "./message.tsx";
 import { dailySends, missing } from "./queue.ts";
 import { useNextSend } from "./status.tsx";
 import { moment, useActions } from "./ui.tsx";
@@ -26,22 +26,7 @@ function Choice({ item, ticked }: { item: OutboxItem; ticked: boolean }) {
     <h3><label className="check"><input type="checkbox" disabled={!possible} checked={possible && !changed && !!choice?.ticked}
       onChange={event => choices.hold(id, { fingerprint, ticked: event.target.checked })}/>{label}</label></h3>
     {possible && changed && <p className="warning" role="status">This email changed after you first saw it. Read it again, then tick it.</p>}
-    {item.review?.verdict === "pass" && !canApprove && !editing && !outdated(item) && <CannotSend/>}
   </>;
-}
-
-function useSetup() {
-  const demo = useData(data => data.demo);
-  const mail = useData(data => data.mail);
-  const outbox = useData(data => data.outbox);
-  const settings = useData(data => data.settings);
-  return missing({ demo, mail, outbox, settings });
-}
-
-function CannotSend() {
-  const { address, mailbox } = useSetup();
-  if (address || mailbox) return null; // Said once for all of them, above the queue
-  return <p className="warning">Kite can’t send this one as it is. It may have written to this company before, or your settings changed. Skip it, or write to them yourself.</p>;
 }
 
 function SignalReason({ id }: { id: string }) {
@@ -113,7 +98,7 @@ export function BeforeSending({ address, mailbox }: ReturnType<typeof missing>) 
   const { go } = useActions();
   return <div className="panel before-sending stack">
     <h3>Before Kite can send</h3>
-    {mailbox && <div className="inline wrap"><p className="grow">Connect the Gmail account your emails should come from. Do this before you work on the emails below. They are written for one mailbox and stop when it changes.</p>
+    {mailbox && <div className="inline wrap"><p className="grow">Connect the Gmail account your emails should come from. Do this before you edit the emails below. Kite writes them again for the account you connect.</p>
       <button className="button" onClick={() => go("You", "accounts")}>Connect Gmail</button></div>}
     {address && <AddressForm/>}
   </div>;
@@ -143,7 +128,6 @@ export function Approvals({ items, noun, children }: { items: OutboxItem[]; noun
   const { run } = useActions();
   const held = choices.useAll();
   const editing = edits.useAll();
-  const { mailbox } = useSetup();
   const [sending, setSending] = useState(false);
   const ticked = items.filter(({ id, fingerprint, canApprove }) => {
     const choice = held.get(id);
@@ -159,7 +143,7 @@ export function Approvals({ items, noun, children }: { items: OutboxItem[]; noun
   }
   return <div className="approvals">
     <ul className="list">{children}</ul>
-    {!mailbox && items.some(item => item.canApprove) && <div className={chosen.length ? "approve-bar ready" : "approve-bar"}>
+    {items.some(item => item.canApprove) && <div className={chosen.length ? "approve-bar ready" : "approve-bar"}>
       <Consequence chosen={chosen} noun={noun}/>
       <button className="primary" disabled={sending || !chosen.length} onClick={() => void approve()}>
         <Send size={15} aria-hidden/>Approve and send{chosen.length > 0 && ` ${counted(chosen.length, noun)}`}</button>
@@ -184,8 +168,9 @@ function Batch({ items, sendAt }: { items: OutboxItem[]; sendAt: number }) {
   const { run, toast } = useActions();
   const paused = useData(data => data.paused);
   const next = useNextSend();
-  const later = Math.max(0, next ?? 0, ...items.map(item => item.waitUntil ?? 0));
-  const limited = later > sendAt;
+  const limited = next !== undefined && next > sendAt;
+  const retry = Math.max(0, ...items.map(item => item.retryAt ?? 0));
+  const delayed = retry > sendAt;
   const open = items.filter(item => !item.pending);
   const noun = items.every(item => item.kind === "reply") ? "answer" : "email";
   const what = counted(items.length, noun);
@@ -195,10 +180,12 @@ function Batch({ items, sendAt }: { items: OutboxItem[]; sendAt: number }) {
   }
   return <li className="batch">
     <div className="grow"><p><strong>{paused ? `${what} approved. Waiting until you resume.`
-      : limited ? `${what} approved. The daily limit is reached, so sending goes on ${moment(later)}.` : `Sending ${what} ${moment(sendAt)}.`}</strong></p>
-      <p className="muted">{items.map(item => item.label).join(", ")}</p></div>
+      : limited ? `${what} approved. The daily limit is reached, so sending goes on ${moment(next)}.`
+      : delayed ? `${what} approved. Kite tries again ${moment(retry)}.` : `Sending ${what} ${moment(sendAt)}.`}</strong></p>
+      <p className="muted">{items.map(item => item.label).join(", ")}</p>
+      {items.map(item => item.problem && <p className="problem" key={item.id}>{item.label}: {item.problem}</p>)}</div>
     {/* The time above is enough for a screen reader. A ticking text would never stop talking. */}
-    {!paused && !limited && <span aria-hidden><Countdown until={sendAt}/></span>}
+    {!paused && !limited && !delayed && <span aria-hidden><Countdown until={sendAt}/></span>}
     {open.length > 0 && <button className="button" onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>}
   </li>;
 }
