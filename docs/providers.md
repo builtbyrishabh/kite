@@ -11,7 +11,7 @@ Install the official CLI for the provider you want. Sign in through that CLI on 
 | [Codex](https://developers.openai.com/codex/auth/) | `codex login status` | ChatGPT |
 | [Claude Code](https://code.claude.com/docs/en/cli-reference) | `claude auth status --json` | Claude subscription on the first-party service |
 
-The integration needs Codex CLI 0.179.0 or later and was developed with Claude Code 2.1.346. The executable needs to be on Kite's `PATH`. The login check also tests the flags that Kite uses, without calling a model. If the installed version rejects one, **Connections** and each task ask you to update that CLI before any input is sent.
+The integration was developed with Codex CLI 0.179.0 and Claude Code 2.1.346. The executable needs to be on Kite's `PATH`. Kite does not read the version number. The login check tries the flags that a task uses, without calling a model. If the CLI rejects one, **Connections** and each task ask you to update it before any input is sent.
 
 Each task checks the signed-in account before sending input. An API-key-only login, an unknown login type or a missing CLI blocks that provider. Kite does not switch providers or retry a failed model request. Subscription quotas and any optional paid overages still depend on account settings. See [Codex sign-in options](https://developers.openai.com/codex/auth/) and [Claude plan usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
 
@@ -23,7 +23,7 @@ Each task checks the signed-in account before sending input. An API-key-only log
 - A live request shares the task instructions and the selected input with the chosen provider. They enter the CLI on standard input. The model name and output schema are configuration, so keep private information out of them.
 - Each task runs in a fresh temporary directory with a small environment allowlist. Parent API keys and tokens are excluded. The adapter removes the directory after completion, cancellation or failure.
 - The optional [WhatsApp CLI](outreach.md#whatsapp) gets the same allowlist. Settings such as `WACLI_STORE_DIR` do not reach it, so it uses its default store and account file.
-- [Codex exec](https://developers.openai.com/codex/noninteractive/) uses a read-only sandbox, ephemeral session and a temporary schema file. Its final answer is JSON on standard output.
+- [Codex exec](https://developers.openai.com/codex/noninteractive/) uses a read-only sandbox, ephemeral session and a temporary schema file. It reports events as JSON on standard output. Kite takes the last message as the answer and reads quota and sign-in problems only from the event for a failed turn.
 - Kite turns off Codex's shell, web search, subagents, code mode host, apps, plugins, hooks, goals, image and sleep tools. Codex 0.179.0 still lists `exec` for current models, but every call to it fails. That covers patches and MCP resources. A model can still post a progress note or question, which Kite discards.
 - Codex gets no list of your installed skills. It would also load a skill for each `$name` in its input, so Kite escapes every `$` in the task data and a job post cannot trigger one. A `$name` that you write in **Specialists → Custom instructions** still loads that skill.
 - Codex still adds your global `AGENTS.md` to each task. No Codex setting leaves that file out: `--ignore-user-config` skips only `config.toml`, and `project_doc_max_bytes` limits only project files. Keep private details and conflicting rules out of `~/.codex/AGENTS.md`.
