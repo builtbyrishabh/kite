@@ -19,6 +19,21 @@ Select **Client pitch** when recording a proposal to an agency or a prospective 
 
 Mark **Payment received** yourself when the money arrives. Kite counts paid records by source. It does not infer payment from an offer or a message.
 
+## Finding clients
+
+Turn on client finding, describe your offer, add keywords and enter your postal address. Kite then looks for companies after each scan, or when you ask. For runs after a scan, set Researcher, Writer and Reviewer to automatic.
+
+1. Kite reads public launch and hiring posts. A company needs one of your keywords in a post from the last 45 days. Kite skips excluded companies and companies in your pipeline.
+2. It reads the home page and up to four more pages of the company’s own website. A company is held if it already got an email or refused one, or if its pages can’t be read, don’t show its name, ask for no sales messages, list no general address such as hello@ or name a country that Kite doesn’t email. No model is used up to this point.
+3. Researcher describes one likely need. The quotes for the need and the country must appear word for word on the website. Writer drafts one email and up to two follow-ups from one confirmed example. Reviewer checks the complete text. One rewrite is allowed.
+4. Each email waits for your approval. Kite adds your name, headline and postal address, and tells the company how to say no.
+
+Kite starts up to five companies in 24 hours, three by default. A failed attempt counts. A company held before the research does not. A held company shows the reason and a page to open, so you can write to them yourself.
+
+Kite emails companies in the United States, Canada, New Zealand, Ireland, France, Finland and Norway. In the United Kingdom, the website must show that the company is Ltd, PLC or LLP. The [rules and their sources](../src/core/clients/qualify.ts) are not legal advice. Check the law that applies to you.
+
+A reply stops the follow-ups. Writer drafts an answer and lists prices, dates and other decisions for you. It waits for your approval too. If Kite can’t draft one, answer in Gmail. Mark a company as won or closed to stop every email that hasn’t left.
+
 ## Gmail
 
 [Connect Composio](composio.md) and choose a searchable résumé PDF under Connections. Check the file before enabling automatic applications. Replacing or removing the PDF pauses sending. The profile importer never selects a file for employers.

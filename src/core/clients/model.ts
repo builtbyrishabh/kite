@@ -16,9 +16,12 @@ export interface Prospect {
   contact?: { to: string; page: string } | { form: string };
   outgoing?: string;
   answer?: string;
+  decide?: string[]; // What the drafted answer leaves to the user, such as a price or a date
   reply?: { at: number; text: string };
   stage: "found" | "drafting" | "ready" | "contacted" | "replied" | "won" | "held" | "closed";
   held?: string;
+  attempts?: number[]; // Every start that spends today's budget, even if it failed
+  retryAt?: number; // After a failure, Kite leaves this company alone until then
 }
 
 export const tags = z.array(z.string().trim().min(1).max(140).regex(/^[^\r\n]+$/)).max(60);

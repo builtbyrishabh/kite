@@ -32,7 +32,7 @@ export interface Outgoing {
 
 export interface OutboxEvent {
   item: Outgoing; // As stored after the change
-  type: "sent" | "reply" | "optout" | "bounced" | "declined" | "stopped" | "finished";
+  type: "sent" | "reply" | "optout" | "bounced" | "declined" | "stopped" | "outdated" | "finished";
   at: number;
   text?: string; // Latest inbound message, plain text
 }
@@ -153,7 +153,7 @@ export class Outbox {
     this.#save({ ...item, state: "stopped", pending: undefined, stopped }, type, text);
   }
 
-  #blocked(item: Outgoing) {
+  blocked(item: Pick<Outgoing, "to" | "kind" | "sent">) {
     const [address, domain] = recipientKeys(item.to);
     return this.#db.suppressed([address, domain]) || (!item.sent.length && item.kind !== "reply" &&
       (this.#db.suppressed(["first:" + domain]) || this.#db.hasDelivery("outreach-email-" + fingerprint(address))));
@@ -165,7 +165,7 @@ export class Outbox {
     const fingerprint = outgoingFingerprint({ ...item, warning }, binding);
     const canApprove = !!binding && !!(item.kind === "reply" ? mail?.reply : mail?.sendOutreach) &&
       item.state === "waiting" && item.review?.verdict === "pass" && item.review.fingerprint === outgoingFingerprint(item, binding) &&
-      !!settings && safe(item, settings) && !this.#blocked(item) && this.#options.valid(item);
+      !!settings && safe(item, settings) && !this.blocked(item) && this.#options.valid(item);
     return { ...item, warning, fingerprint, canApprove };
   }
 
@@ -195,7 +195,7 @@ export class Outbox {
     for (const item of this.#db.list("outbox")) {
       if (!matches(item) || item.state === "stopped" || item.state === "done") continue;
       if (item.pending) this.cancel();
-      else this.#stop(item, reason);
+      else this.#stop(item, reason, "outdated");
     }
   }
 
@@ -329,7 +329,7 @@ export class Outbox {
         this.#save({ ...current, state: "waiting", approval: undefined, waitUntil: undefined });
         return;
       }
-      if (this.#blocked(current)) {
+      if (this.blocked(current)) {
         this.#stop(current, "This address or company is already contacted or suppressed.");
         return;
       }

@@ -3,6 +3,7 @@ import { qualifyGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { AttachmentError } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
+import { awaitingAnswer, draftAnswers, findClients, mayWrite, moveProspect, openMessages, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
 import { clearReviews, discover, startScan, verifyOpening } from "./discovery.ts";
 import { canPrepare, followUpDue, stale } from "./freshness.ts";
@@ -12,7 +13,7 @@ import { existingOpening, mentionsCompany, namesPrivateOpening, publicOpeningUrl
 import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requireReviewedMaterials, reviewMaterials } from "./materials.ts";
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
 import { initialSettings, roles, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
-import type { AgentProvider, CvDocument, JobSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher } from "./ports.ts";
+import type { AgentProvider, CvDocument, JobSource, LeadSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher, SiteReader } from "./ports.ts";
 import { applicationFilesRule, automatic, listing, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
 import { fingerprint } from "./review.ts";
@@ -26,6 +27,8 @@ export type Dependencies = {
   demo: boolean;
   sources: (plan: ReturnType<typeof sourcePlan>) => JobSource[];
   connections?: SourceConnections;
+  leads?: () => LeadSource[];
+  site?: SiteReader;
   agents: AgentProvider[];
   mail?: MailAdapter;
   renderLetter?: (letter: Letter, signal: AbortSignal) => Promise<Uint8Array>;
@@ -63,7 +66,7 @@ function hasManualWork(job: Opportunity) {
     job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact);
 }
 
-const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve"]);
+const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve", "prospect", "openProspect"]);
 const blockedWhilePaused = new Set<Command["type"]>([
   "scan", "findClients", "pollGroup", "scanCommunities", "searchWeb", "write", "writeIntro",
   "prepareMaterials", "mailDraft", "digest",
@@ -100,8 +103,8 @@ export class Kite {
     this.#db = deps.store;
     this.#outbox = new Outbox({
       store: deps.store, now: deps.now, agents: deps.agents, hold: deps.demo ? 0 : 600_000, changed: deps.changed,
-      mailbox: () => ({ mail: deps.mail, binding: deps.mail?.mode === "emulator" ? "emulator" : this.#binding() }),
-      valid: item => item.owner.type === "opening" ? this.#validApplication(item) : !!this.#db.settings()?.clients.enabled,
+      mailbox: () => ({ mail: deps.mail, binding: this.#sender() }),
+      valid: item => item.owner.type === "opening" ? this.#validApplication(item) : mayWrite(deps.store, item),
       attachments: (item, signal) => this.#applicationFiles(item, signal),
       reviewContext: item => item.owner.type === "opening"
         ? { task: applicationFilesRule, evidence: [JSON.stringify(listing(this.#get(item.owner.id)))] }
@@ -129,6 +132,10 @@ export class Kite {
     return mail?.mode === "live" && recipient ? fingerprint([mailboxId ?? "", recipient]) : undefined;
   }
 
+  #sender() {
+    return this.#deps.mail?.mode === "emulator" ? "emulator" : this.#binding();
+  }
+
   #activity(title: string, detail: string, error = false, role?: Role) {
     this.#db.put("activity", { title, detail, error, role, at: this.#deps.now() });
   }
@@ -151,8 +158,26 @@ export class Kite {
       ({ ...job, saved, notes, stage, stageAt, sentThread }));
   }
 
-  #outboxEvent({ item, type, at }: OutboxEvent) {
-    if (item.owner.type !== "opening" || type !== "sent") return;
+  #notify(title: string, body: string) {
+    if (!this.#db.settings()?.notify) return;
+    try { this.#deps.notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See your Inbox.", true); }
+  }
+
+  async #openPage(url: string | undefined) {
+    if (this.#deps.demo || !url || !safeLink(url)) throw new Error("This link is unavailable.");
+    try { await this.#deps.open(url); }
+    catch { throw new Error("Could not open the page in your browser."); }
+  }
+
+  #outboxEvent(event: OutboxEvent) {
+    const { item, type, at } = event;
+    if (item.owner.type === "prospect") {
+      prospectEvent(this.#db, event);
+      if (type !== "reply") return;
+      this.#activity("Reply received", item.label);
+      return this.#notify(item.label + " replied", "Open Kite to see it and answer.");
+    }
+    if (type !== "sent") return;
     this.#db.update("opportunities", item.owner.id, job => ({ ...job, stage: "applied", stageAt: at,
       sentThread: item.thread ? { id: item.thread, binding: this.#binding()!, to: item.to } : undefined }));
     this.#activity("Application sent", item.label + " · Gmail accepted the résumé and cover letter.");
@@ -236,6 +261,8 @@ export class Kite {
     if (this.#session.expire(this.#deps.now())) this.#deps.changed();
     if (this.#controller) return;
     const settings = this.#db.settings();
+    const work = settings && !this.#db.outreach().paused && this.#clientWork(settings);
+    if (work && awaitingAnswer(work).length) await this.#run(signal => draftAnswers(work, signal));
     if (settings && this.#db.outreach().group) await this.act({ type: "pollGroup" });
     const due = timeOfNextScan(settings, this.#db.list("scans", 1)[0]?.at, this.#deps.now());
     if (due !== null && due <= this.#deps.now()) await this.act({ type: "scan" });
@@ -253,14 +280,19 @@ export class Kite {
       return { error: "Kite is paused. Resume to start this task." };
     }
     if (!local && this.#controller) return { error: "Finish or stop the current task first." };
+    return this.#run(signal => this.#dispatch(cmd, signal), { local, record: cmd.type !== "readBrief" });
+  }
+
+  async #run(work: (signal: AbortSignal) => Promise<ActionResult | void>,
+    { local = false, record = true } = {}): Promise<ActionResult> {
     const controller = new AbortController();
     if (!local) this.#controller = controller;
     try {
-      return await this.#dispatch(cmd, controller.signal) ?? {};
+      return await work(controller.signal) ?? {};
     } catch (error) {
       const message = error instanceof DeliveryUnknown ? error.message
         : controller.signal.aborted ? "Task stopped." : error instanceof Error ? error.message : "Task failed.";
-      if (cmd.type !== "readBrief") this.#activity(controller.signal.aborted ? "Stopped" : "Needs attention", message, true);
+      if (record) this.#activity(controller.signal.aborted ? "Stopped" : "Needs attention", message, true);
       return { error: message };
     } finally {
       if (local) this.#deps.changed();
@@ -322,8 +354,11 @@ export class Kite {
       case "editOutgoing": return this.#outbox.edit(cmd.id, cmd.version, cmd.messages);
       case "reviewOutgoing": return this.#outbox.review(cmd.id, cmd.version, signal);
       case "stopOutgoing": return this.#outbox.stop(cmd.id);
-      case "findClients": case "prospect": case "openProspect":
-        throw new Error("Not available yet.");
+      case "prospect":
+        moveProspect(this.#db, cmd.id, cmd.stage, this.#blocked);
+        for (const item of openMessages(this.#db, cmd.id)) this.#outbox.stop(item.id);
+        return;
+      case "openProspect": return this.#openPage(prospectLink(this.#db, cmd.id, cmd.target));
     }
     if (cmd.type === "readBrief") {
       this.#progress("Recruiter is reading your brief", "recruiter");
@@ -459,6 +494,7 @@ export class Kite {
       return;
     }
     if (cmd.type === "scan") return this.#scan(settings, signal);
+    if (cmd.type === "findClients") return this.#findClients(settings, signal);
     if (cmd.type === "read" || cmd.type === "digest") {
       const notice = this.#db.get("notices", cmd.id);
       if (!notice) throw new Error("Notification unavailable.");
@@ -603,9 +639,7 @@ export class Kite {
       case "open": {
         const url = cmd.target === "contact" ? job.contact?.url :
           cmd.target === "source" ? job.source.website : cmd.target === "apply" ? job.applyUrl ?? job.url : job.url;
-        if (demo || !url || !safeLink(url)) throw new Error("This link is unavailable.");
-        try { return await open(url); }
-        catch { throw new Error("Could not open the page in your browser."); }
+        return this.#openPage(url);
       }
       case "saved":
         this.#db.update("opportunities", job.id, current => ({ ...current, saved: cmd.saved }));
@@ -729,7 +763,7 @@ export class Kite {
 
   async #scan(settings: Settings, signal: AbortSignal) {
     checkSearch(settings);
-    const { now, notify } = this.#deps;
+    const { now } = this.#deps;
     await this.#replies(signal);
     signal.throwIfAborted();
     const sources = this.#sources(settings);
@@ -761,9 +795,9 @@ export class Kite {
     }
     if (scan.state === "failed") throw new Error("No job board responded. Your existing openings are unchanged.");
     const { strong, jobs } = results;
-    if (strong.length && settings.notify) {
+    if (strong.length) {
       const { title, body } = newMatches(strong, now());
-      try { notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See your Inbox.", true); }
+      this.#notify(title, body);
     }
     if (strong.length && settings.email && this.#binding() && this.#binding() === this.#db.consent()) {
       try { await this.#digest(strong.slice(0, 5), signal); }
@@ -776,6 +810,36 @@ export class Kite {
       await this.#publish(settings, signal);
       await this.#prepareDrafts(jobs, sources, settings, signal);
     }
+    if (settings.clients.enabled && this.#deps.leads && this.#deps.site) {
+      try {
+        if (!unattended(settings)) throw new Error("Set the Researcher, Writer and Reviewer to automatic to look for clients after each scan.");
+        await this.#findClients(settings, signal);
+      } catch (error) {
+        // The scan itself is complete.
+        signal.throwIfAborted();
+        this.#activity("Client search", error instanceof Error ? error.message : "Task failed.", true);
+      }
+    }
+  }
+
+  #blocked = (to: string) => this.#outbox.blocked({ to, kind: "pitch", sent: [] });
+
+  #clientWork(settings: Settings) {
+    const { agents, now } = this.#deps;
+    return {
+      store: this.#db, settings, agents, now,
+      fingerprint: (item: Outgoing) => outgoingFingerprint(item, this.#sender()), blocked: this.#blocked,
+      progress: (text: string, role: Role) => this.#progress(text, role),
+      activity: (title: string, detail: string, error: boolean, role?: Role) => this.#activity(title, detail, error, role),
+    };
+  }
+
+  #findClients(settings: Settings, signal: AbortSignal) {
+    const { leads, site } = this.#deps;
+    if (!leads || !site) throw new Error("Client finding is unavailable.");
+    return findClients({
+      ...this.#clientWork(settings), sources: leads(), site, notify: (title, body) => this.#notify(title, body),
+    }, signal);
   }
 
   async #replies(signal: AbortSignal) {
