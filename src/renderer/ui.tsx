@@ -116,7 +116,7 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
     {children}{error && <p className="warning" role="alert">{error}</p>}</div>
   </dialog>;
 }
-export function sourceLabel(job: Opportunity) {
+function sourceLabel(job: Opportunity) {
   const parts = job.source.name.split(" · ");
   return ["Ashby", "Greenhouse"].includes(parts.at(-1)!) ? parts.at(-1) : parts[0];
 }
@@ -124,7 +124,7 @@ export function sourceLabel(job: Opportunity) {
 export function Row({ job, subtitle, label, action }: { job: Opportunity; subtitle?: string; label?: string; action?: () => void }) {
   const { show } = useKite();
   return <button className="job-row" onClick={action ?? (() => show(job))}><Avatar company={job.company}/>
-    <span className="grow"><strong>{job.company}</strong><span className="origin">{sourceLabel(job)}</span>
+    <span className="grow"><strong>{job.company}</strong> <span className="origin">{sourceLabel(job)}</span>
       <span className="secondary">{subtitle ?? job.title}</span></span>
     {label ? <span className="mini-action">{label}<ChevronRight size={14}/></span> :
       <><span className="row-pay">{pay(job)}</span>

@@ -1,6 +1,6 @@
 import type { Prospect } from "../core/clients/model.ts";
 import { canPrepare, followUpDue } from "../core/freshness.ts";
-import type { Opportunity, Snapshot, Stage } from "../core/model.ts";
+import { roles, type Opportunity, type Role, type Snapshot, type Stage } from "../core/model.ts";
 import type { JobTab, Page } from "./ui.tsx";
 import { counted } from "./words.ts";
 
@@ -33,6 +33,14 @@ const urgency: Stage[] = ["offer", "interview", "reply", "screening"];
 export function missing({ demo, mail, outbox, settings }: Pick<Snapshot, "demo" | "mail" | "outbox" | "settings">) {
   const { address, enabled } = settings.clients;
   return { address: enabled && !address, mailbox: !demo && mail.mode !== "live" && outbox.some(item => item.state === "waiting") };
+}
+
+// CLIs that can’t work yet, each with the specialists that wait for it. Scans read the job boards without one.
+export function notReady({ providers, settings: { agents } }: Pick<Snapshot, "providers" | "settings">) {
+  const users = (Object.keys(roles) as Role[]).filter(role => role !== "scout" && agents[role].autonomy !== "off");
+  return providers.filter(provider => !provider.ready)
+    .map(({ id, message }) => ({ id, message, waiting: users.filter(role => agents[role].provider === id) }))
+    .filter(({ waiting }) => waiting.length);
 }
 
 // As far as Kite knows, nobody has answered this company yet.

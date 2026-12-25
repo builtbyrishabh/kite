@@ -70,9 +70,6 @@ small { font-size: 12.5px; line-height: 1.55; }
 button.state:hover { background: #dceaf4; }
 .good { color: var(--green); background: #e8f7ef; }
 .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #29a37b; flex: none; }
-.blue { background: #5094d5; }
-.orange { background: #e68b48; }
-.purple { background: #9976bd; }
 .off { background: #9ca8b0; }
 .amber { background: #de9144; }
 .desktop { display: flex; height: 100dvh; overflow: hidden; }
@@ -149,7 +146,7 @@ section { margin-top: 25px; }
 .save { margin-left: auto; position: relative; }
 .filled svg { stroke: #245787; fill: #c9e2ff; }
 .origin { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
-.job-row .origin { margin-left: 9px; }
+.job-row .origin { margin-left: 5px; }
 .fit { font-size: 12.5px; font-weight: 600; gap: 4px; color: var(--green); white-space: nowrap; }
 .fit.check { color: #885819; }
 footer { background: #fff; }

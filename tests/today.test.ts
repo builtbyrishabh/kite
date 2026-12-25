@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Prospect } from "../src/core/clients/model.ts";
 import { initialSettings, type Opportunity, type Snapshot } from "../src/core/model.ts";
 import { happened, progress, type Records } from "../src/renderer/history.ts";
-import { needsYou, nextSend, type Work } from "../src/renderer/queue.ts";
+import { needsYou, nextSend, notReady, type Work } from "../src/renderer/queue.ts";
 
 const now = Date.parse("2026-03-10T12:00:00Z");
 const hour = 3_600_000;
@@ -103,6 +103,16 @@ test("a real workspace asks for the mailbox and the postal address, and the samp
   assert.deepEqual(setup({ outbox: [email("a")], demo: true }), { address: false, mailbox: false, count: 1 });
   settings.clients.enabled = true;
   assert.deepEqual(setup({ mail: { mode: "live", managed: false, message: "" } }), { address: true, mailbox: false, count: 1 });
+});
+
+test("a CLI that is not ready names the specialists that wait for it, and scans go on without one", () => {
+  const settings = initialSettings("claude", false);
+  settings.agents.cv.autonomy = "off";
+  settings.agents.reviewer.provider = "codex";
+  const providers = [{ id: "claude", name: "Claude Code", ready: false, message: "Sign in" }, { id: "codex", name: "Codex", ready: true, message: "Connected" }];
+  assert.deepEqual(notReady({ providers, settings }).map(({ id, waiting }) => [id, ...waiting]), [["claude", "recruiter", "researcher", "writer"]]);
+  for (const role of ["recruiter", "researcher", "writer"] as const) settings.agents[role].provider = "codex";
+  assert.deepEqual(notReady({ providers, settings }), []);
 });
 
 test("the next send opens a day after the fifth most recent one", () => {
