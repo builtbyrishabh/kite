@@ -11,7 +11,7 @@ Install the official CLI for the provider you want. Sign in through that CLI on 
 | [Codex](https://developers.openai.com/codex/auth/) | `codex login status` | ChatGPT |
 | [Claude Code](https://code.claude.com/docs/en/cli-reference) | `claude auth status --json` | Claude subscription on the first-party service |
 
-The integration was developed with Codex CLI 0.179.0 and Claude Code 2.1.346. The executable needs to be on Kite's `PATH`. Kite does not read the version number. The login check tries the flags that a task uses, without calling a model. If the CLI rejects one, **Connections** and each task ask you to update it before any input is sent.
+The integration was developed with Codex CLI 0.179.0 and Claude Code 2.1.346. The executable needs to be on Kite's `PATH`. Kite does not read the version number. The login check tries the flags that a task uses, without calling a model. If the CLI rejects one, **You → Accounts and limits** and each task ask you to update it before any input is sent.
 
 Each task checks the signed-in account before sending input. An API-key-only login, an unknown login type or a missing CLI blocks that provider. Kite does not switch providers or retry a failed model request. Subscription quotas and any optional paid overages still depend on account settings. See [Codex sign-in options](https://developers.openai.com/codex/auth/) and [Claude plan usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
 

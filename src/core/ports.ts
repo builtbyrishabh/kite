@@ -165,6 +165,8 @@ export interface ThreadState {
 
 export interface MailAdapter {
   mode: "emulator" | "live";
+  // The address of the connected account, as the provider reports it.
+  account(signal: AbortSignal): Promise<string>;
   readThread(thread: string, signal: AbortSignal): Promise<ThreadState>;
   reply(thread: string, message: Mail, signal: AbortSignal): Promise<MailReceipt>;
   deliveryFailures(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
@@ -179,12 +181,14 @@ export interface GroupMessage {
   at: number;
   text: string;
   quoted?: string;
+  chat?: string; // Name of the group
 }
 
 export interface GroupChat {
   account(signal: AbortSignal): Promise<string>;
-  read(group: string, signal: AbortSignal): Promise<GroupMessage[]>;
-  reply(group: string, id: string, text: string, signal: AbortSignal): Promise<string>;
+  // The latest messages, or everything one person wrote since a time
+  read(group: string, signal: AbortSignal, from?: { author: string; since: number }): Promise<GroupMessage[]>;
+  reply(group: string, id: string, text: string): Promise<string>;
 }
 
 export interface Publisher {

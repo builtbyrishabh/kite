@@ -19,3 +19,4 @@
 .check-result .stack { gap: 7px; }
 .check-result.passed { background: #f4fbf8; color: var(--green); }
 .check-result details p { margin-top: 5px; color: var(--ink); }
+.problem { font-size: 13px; color: #6f4711; }

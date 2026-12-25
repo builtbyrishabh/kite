@@ -263,7 +263,7 @@ for (const status of ["confirmed", "unknown"] as const) {
     f.listing.invitation = "new@other.test";
     await f.refresh();
     const item = f.app.snapshot().outbox[0]!;
-    assert.match(item.warning ?? "", /this company on 3 December 2025/);
+    assert.match(item.warning ?? "", /this company on December 3, 2025/);
     assert.equal(item.warning?.includes("may already"), status === "unknown");
     assert.deepEqual(f.sent, []);
     await f.approve();

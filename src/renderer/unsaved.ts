@@ -10,6 +10,8 @@ export function unsaved<T>() {
     return () => { listeners.delete(listener); };
   }
   return {
+    restore(key: string, value: T) { if (!held.has(key)) this.hold(key, value); },
+    clear(key: string, saved: T | undefined) { if (held.get(key) === saved) this.hold(key, undefined); },
     hold(key: string, value: T | undefined) {
       const next = new Map(held);
       if (value === undefined) next.delete(key);
@@ -20,5 +22,18 @@ export function unsaved<T>() {
     peek: (key: string) => held.get(key),
     useHeld: (key: string) => useSyncExternalStore(subscribe, () => held.get(key)),
     useAll: () => useSyncExternalStore(subscribe, () => held),
+  };
+}
+
+// A successful save replaces the version. Keep its editor locked even if the page remounts.
+const saving = unsaved<boolean>();
+export function useSaving(key: string) {
+  return {
+    saving: !!saving.useHeld(key),
+    async save<T>(write: () => Promise<T>) {
+      saving.hold(key, true);
+      try { return await write(); }
+      finally { saving.hold(key, undefined); }
+    },
   };
 }

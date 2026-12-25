@@ -534,10 +534,12 @@ export function moveProspect(store: Store, id: string, stage: Extract<Command, {
         throw new Error("There is no message for you to send. Approve or skip an email that waits.");
       }
       recordContact(store, id, now);
+      prospect.contactedAt = now;
     }
     if (stage === "ready") {
       if (prospect.stage !== "contacted" || !prospect.draft) throw new Error("This can no longer be undone.");
       undoContact(store, id);
+      delete prospect.contactedAt;
     }
     store.put("prospects", { ...prospect, stage, held: undefined });
   });

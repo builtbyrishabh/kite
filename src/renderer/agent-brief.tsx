@@ -1,3 +1,4 @@
+import { copy } from "./clipboard.ts";
 import { useRef, useState } from "react";
 import { Clipboard, FileText } from "lucide-react";
 import { agentBriefSchema, personalDeclaration, writingQuestions, type MaterialRequest } from "../core/brief.ts";
@@ -41,9 +42,9 @@ function Preview({ job, request, close }: { job: Opportunity; request: MaterialR
     : request.questions.some(q => personalDeclaration(q.text)) ? "Remove personal declarations and answer them on the employer’s form."
     : undefined;
   const text = input.success ? (jsonOnly ? "" : instructions + "\n\n") + JSON.stringify(input.data, null, 2) : "";
-  async function copy() {
+  async function copyPreview() {
     try {
-      await navigator.clipboard.writeText(text);
+      await copy(text);
       setNotice("Copied to your clipboard. Nothing was sent.");
     } catch {
       preview.current?.select();
@@ -77,7 +78,7 @@ function Preview({ job, request, close }: { job: Opportunity; request: MaterialR
     <div className="sheet-foot stack">
       {notice && <small role="status">{notice}</small>}
       <div className="inline"><button type="button" className="button" onClick={close}>Close preview</button><span className="spacer"/>
-        <button type="button" disabled={!!problem} className="primary" onClick={() => void copy()}>
+        <button type="button" disabled={!!problem} className="primary" onClick={() => void copyPreview()}>
           <Clipboard size={15}/>{jsonOnly ? "Copy JSON" : "Copy agent prompt"}
         </button></div>
     </div>

@@ -71,7 +71,7 @@ function warningFor(item: Outgoing, history: ReturnType<Store["mailHistory"]>) {
   const prior = history.find(row => keys.includes(row.key) ||
     (company && companyKey(row.label.replace(/^Application · /, "")) === company));
   if (!prior) return;
-  const date = new Date(prior.at).toLocaleDateString("en-GB", { dateStyle: "long" });
+  const date = new Date(prior.at).toLocaleDateString("en-US", { dateStyle: "long" });
   const verb = prior.status === "unknown" ? "may already have emailed" : "already emailed";
   const target = keys.includes(prior.key) ? "this address" : "this company";
   return `Kite ${verb} ${target} on ${date}. Check your Sent folder before you approve.`;
@@ -92,13 +92,29 @@ type Options = {
 
 const unknown = "Gmail didn't confirm this one. Check your Sent folder.";
 const day = 86_400_000;
+const dailySends = 5;
+
+// When the daily limit leaves room again. Sends: newest first.
+function nextSlot(sends: number[]) {
+  const oldest = sends[dailySends - 1];
+  return oldest === undefined ? 0 : oldest + day;
+}
+
+// The next message leaves after the time for Undo, some days after the last one, or after a delay.
+function planned({ approval, messages, retryAt = 0, sent, state }: Outgoing) {
+  const last = sent.at(-1);
+  const next = messages[sent.length];
+  const at = state === "approved" ? approval?.sendAt : state === "active" && last && next ? last.at + next.after * day : undefined;
+  return Math.max(retryAt, at ?? Infinity);
+}
 
 export function due(item: Outgoing, now: number) {
-  if (item.pending || !item.approval || (item.retryAt !== undefined && now < item.retryAt)) return false;
-  if (item.state === "approved") return now >= item.approval.sendAt;
-  const last = item.sent.at(-1);
-  const next = item.messages[item.sent.length];
-  return item.state === "active" && last && next && now >= last.at + next.after * day;
+  return !item.pending && !!item.approval && now >= planned(item);
+}
+
+// Conversations go first, then the message that waits longest. Items: oldest first.
+function inOrder(items: Outgoing[]) {
+  return items.toSorted((a, b) => Number(!!b.thread) - Number(!!a.thread));
 }
 
 export class Outbox {
@@ -177,7 +193,27 @@ export class Outbox {
     }
   }
 
-  snapshot(item: Outgoing, settings?: Settings, history = this.#db.mailHistory(), valid = this.#options.valid) {
+  // When each approved or due message leaves if nobody answers. Follow-ups take their place in the daily limit too.
+  slots(items: Outgoing[]) {
+    const now = this.#options.now();
+    const sends = this.#db.latestOutreach(dailySends);
+    const slots = new Map<string, number>();
+    let queue = items.filter(item => !item.pending && !!item.approval && planned(item) < Infinity).reverse();
+    const open = new Set(queue.filter(item => item.state === "approved" || due(item, now)).map(item => item.id));
+    while (open.size) {
+      const at = Math.max(now, this.#resumeAt, nextSlot(sends), Math.min(...queue.map(planned)));
+      const [next] = inOrder(queue.filter(item => planned(item) <= at));
+      if (!next) break;
+      if (open.delete(next.id)) slots.set(next.id, at);
+      sends.push(at);
+      sends.sort((a, b) => b - a);
+      const sent: Outgoing = { ...next, state: "active", sent: [...next.sent, { at, id: "" }], thread: next.thread ?? next.id, retryAt: undefined };
+      queue = queue.map(item => item === next ? sent : item).filter(item => planned(item) < Infinity);
+    }
+    return slots;
+  }
+
+  snapshot(item: Outgoing, settings?: Settings, history = this.#db.mailHistory(), valid = this.#options.valid, slot = 0) {
     const warning = warningFor(item, history);
     const fingerprint = outgoingFingerprint({ ...item, warning }, this.#options.mailbox().binding);
     const waiting = item.state === "waiting";
@@ -185,13 +221,14 @@ export class Outbox {
     let retryAt = item.retryAt;
     if (!item.pending && (item.state === "approved" || item.state === "active")) {
       const now = this.#options.now();
-      const slot = due(item, now) ? this.#db.nextOutreachSlot(5) ?? 0 : 0;
+      const start = Math.max(now, planned(item));
       if (!this.#options.mailbox().binding) problem = "Reconnect Gmail to send this message.";
       else if (this.#db.outreach().paused) problem = "Resume Kite to send this message.";
-      else if (this.#resumeAt > now) problem = "Kite waits an hour after an unconfirmed delivery.";
-      else if (slot > now) problem = "The daily outreach limit has been reached.";
+      else if (slot > Math.max(start, this.#resumeAt)) problem = "Held back by the daily outreach limit.";
+      else if (this.#resumeAt > start) problem = "Kite waits an hour after an unconfirmed delivery.";
       else if (!item.problem && due(item, now)) problem = "Kite will try to send this message on the next check.";
-      if (Math.max(slot, this.#resumeAt) > now) retryAt = Math.max(slot, this.#resumeAt, retryAt ?? 0);
+      const later = Math.max(slot, this.#resumeAt);
+      if (later > start) retryAt = later;
     }
     return { ...item, warning, fingerprint, retryAt, problem: problem ?? item.problem ?? item.stopped, canApprove: waiting && !problem };
   }
@@ -280,16 +317,16 @@ export class Outbox {
     const stopped = () => signal.aborted || this.#db.outreach().paused;
     try {
       const items = this.#db.list("outbox").reverse();
-      const ready = items.filter(item => due(item, now())).sort((a, b) => Number(!!b.thread) - Number(!!a.thread));
+      const ready = inOrder(items.filter(item => due(item, now())));
       const checked = new Set<string>();
       for (const item of ready) {
         if (stopped()) return;
         if (now() < this.#resumeAt) break;
-        const slot = this.#db.nextOutreachSlot(5);
-        if (slot && slot > now()) {
+        const slot = nextSlot(this.#db.latestOutreach(dailySends));
+        if (slot > now()) {
           if (this.#limitNotice !== slot) {
             this.#limitNotice = slot;
-            this.#log(item, "Daily outreach limit reached", "The next slot opens at " + new Date(slot).toLocaleString() + ".");
+            this.#log(item, "Daily outreach limit reached", "The next slot opens at " + new Date(slot).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ".");
             changed();
           }
           break;
@@ -338,7 +375,7 @@ export class Outbox {
     const first = !current.thread;
     const key = first ? "email-" + fingerprint(address) : "reply-" + current.id + "-" + current.sent.length;
     this.#db.releaseFailed("outreach-" + key);
-    if (!this.#db.claimOutreach(key, current.label, at, 5)) {
+    if (!this.#db.claimOutreach(key, current.label, at, dailySends)) {
       if (this.#db.hasDelivery("outreach-" + key)) this.#stop(current, "This delivery has already been attempted.");
       return;
     }
@@ -404,6 +441,7 @@ export class Outbox {
     }
     const current = this.#db.atomic(() => this.#claim(item, signal));
     if (!current) return true;
+    this.#options.changed(); // From here on, Undo is too late.
     const { subject, body } = current.messages[current.sent.length]!;
     const message = { subject, body, to: current.to, attachments };
     let receipt: MailReceipt;

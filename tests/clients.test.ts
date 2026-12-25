@@ -155,7 +155,7 @@ test("the sample goes from public leads to an answered reply without an account 
   await app.act({ type: "approve", items: [{ id, fingerprint }] });
   await minuteLater();
   assert.equal(app.snapshot().outbox.find(item => item.id === id)?.state, "done");
-  assert.match((await app.act({ type: "openProspect", id: "trellisbay.example.test", target: "website" })).error ?? "", /unavailable/);
+  assert.match((await app.act({ type: "openProspect", id: "trellisbay.example.test", target: "website" })).error ?? "", /Sample links stay offline/);
 });
 
 test("a waiting email shows where the address was published and carries the sender's signature", async t => {
@@ -933,7 +933,7 @@ test("someone who only looks for clients gets a pass at every interval, without 
   const runs = () => f.store.list("client_runs").length;
   await f.app.tick();
   assert.equal(runs(), 1);
-  assert.match(f.app.snapshot().team.scout.next ?? "", /^Look for clients at /);
+  assert.equal(f.app.snapshot().team.scout.next?.text, "Look for clients");
   f.advance(6 * hour - 1);
   await f.app.tick();
   assert.equal(runs(), 1);

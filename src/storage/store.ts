@@ -156,13 +156,16 @@ export class Store {
   }
 
   allow(value: Outreach) {
+    if (value.group) value = { ...value, accounts: [...new Set([...value.accounts ?? [], value.group.account])] };
     this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
   }
 
-  stopReplies(id: string) {
-    this.#db.prepare("INSERT OR IGNORE INTO group_stops VALUES(?)").run(id);
+  expireRequests(before: number) {
+    return this.#db.prepare(`DELETE FROM conversations
+      WHERE json_extract(data, '$.status') IN ('open', 'dismissed') AND json_extract(data, '$.at') <= ?`).run(before).changes > 0;
   }
 
+  // Only earlier versions added rows here, one for each account.
   repliesStopped(id: string) {
     return Boolean(this.#db.prepare("SELECT 1 FROM group_stops WHERE id=?").get(id));
   }
@@ -171,10 +174,10 @@ export class Store {
     return Number(this.#db.prepare("SELECT MAX(at) AS at FROM deliveries WHERE key LIKE ?").get(prefix + "%")?.at ?? 0);
   }
 
-  nextOutreachSlot(limit: number) {
-    const row = this.#db.prepare(`SELECT at FROM deliveries WHERE key LIKE 'outreach-%'
-      ORDER BY at DESC LIMIT 1 OFFSET ?`).get(limit - 1);
-    return row && Number(row.at) + 86_400_000;
+  // When the latest sends happened, newest first.
+  latestOutreach(count: number) {
+    return this.#db.prepare("SELECT at FROM deliveries WHERE key LIKE 'outreach-%' ORDER BY at DESC LIMIT ?").all(count)
+      .map(row => Number(row.at));
   }
 
   releaseFailed(key: string) {

@@ -273,8 +273,18 @@ test("a manual client pitch keeps its own history and one follow-up becomes due 
   const pitch = job(id).introduction!;
   assert.equal(pitch.kind, "pitch");
   assert.equal(pitch.review?.verdict, "pass");
+  const at = job(id).stageAt;
+  advance(3600);
   await run({ type: "stage", id, stage: "pitch" });
   assert.equal(job(id).introduction?.review, undefined);
+  for (const invalid of [job(id).firstSeen - 1, job(id).stageAt + 1]) {
+    assert.ok((await app.act({ type: "stage", id, stage: "new", at: invalid })).error);
+    assert.equal(job(id).stage, "pitch");
+  }
+  await run({ type: "stage", id, stage: "new", at });
+  assert.equal(job(id).stageAt, at);
+  assert.deepEqual(job(id).introduction?.review, pitch.review);
+  await run({ type: "stage", id, stage: "pitch" });
   advance(6 * day - 1);
   assert.ok((await app.act({ type: "writeIntro", id })).error);
   assert.ok((await app.act({ type: "followedUp", id })).error);

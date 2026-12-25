@@ -3,7 +3,7 @@ import { ArrowUpRight, Plus, Search } from "lucide-react";
 import { contactSuggestion, type Approach } from "../core/approach.ts";
 import type { Opportunity } from "../core/model.ts";
 import { boardFromURL, boardId, boardVacancyKey, discoveryTerm, webQuery, type Intent } from "../core/sourcing.ts";
-import { OpeningForm } from "./home.tsx";
+import { OpeningForm } from "./openings.tsx";
 import { FollowBoard } from "./source-settings.tsx";
 import { Empty, Section, Time, useKite } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
@@ -109,7 +109,7 @@ export function WebResearch({ job, clients, confirmPage }: { job?: Opportunity; 
               <p>{hit.description}</p>
               {suggestion && <p><strong>Verify {suggestion.name}</strong> · {suggestion.role} in the search excerpt</p>}
               <div className="inline wrap">
-                <button className="button" disabled={data.demo || !!data.busy} onClick={() => void run({ type: "openResult", session: results.id, index })}>
+                <button className="button" disabled={!!data.busy} onClick={() => void run({ type: "openResult", session: results.id, index })}>
                   Open source<ArrowUpRight size={14}/>
                 </button>
                 {board && <button className="button" disabled={!!followed} onClick={() => setFollow(hit.url)}>

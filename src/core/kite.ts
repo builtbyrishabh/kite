@@ -1,6 +1,6 @@
 import { Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
 import { selectExample } from "./outgoing-text.ts";
-import { qualifyGroup } from "./group.ts";
+import { AccountChanged, requestLife, sendReply, waiting, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
 import { MailNotSent, type ThreadStatus } from "./ports.ts";
@@ -14,7 +14,7 @@ import { manualOpening } from "./manual.ts";
 import { existingOpening, mentionsCompany, namesPrivateOpening, publicOpeningUrl } from "./opening-key.ts";
 import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requireReviewedMaterials, reviewMaterials } from "./materials.ts";
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
-import { initialSettings, roles, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
+import { initialSettings, roles, type Conversation, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
 import type { AgentProvider, CvDocument, JobSource, LeadSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher, SiteReader } from "./ports.ts";
 import { applicationFilesRule, automatic, listing, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
@@ -72,7 +72,7 @@ function hasManualWork(job: Opportunity) {
     job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact);
 }
 
-const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve", "prospect", "openProspect"]);
+const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve", "endConversation", "sendReply", "prospect", "openProspect"]);
 const blockedWhilePaused = new Set<Command["type"]>([
   "scan", "findClients", "pollGroup", "scanCommunities", "searchWeb", "write", "writeIntro",
   "prepareMaterials", "mailDraft", "digest",
@@ -83,15 +83,14 @@ function teamActivity(activity: Snapshot["activity"], busy: string, active: Role
     const last = activity.find(row => row.role === role);
     return {
       now: active === role ? busy : undefined,
-      last: last && { text: last.title + " · " + last.detail, at: last.at },
+      last: last && { text: last.title === roles[role].name ? last.detail : last.title + " · " + last.detail, at: last.at },
     };
   }
   const team: Snapshot["team"] = {
     recruiter: status("recruiter"), scout: status("scout"), researcher: status("researcher"),
     writer: status("writer"), cv: status("cv"), reviewer: status("reviewer"),
   };
-  const [next] = Object.entries(plans).flatMap(([task, at]) => at === null ? [] : [{ task, at }]).sort((a, b) => a.at - b.at);
-  if (next) team.scout.next = next.task + " at " + new Date(next.at).toLocaleTimeString([], { timeStyle: "short" });
+  team.scout.next = Object.entries(plans).flatMap(([text, at]) => at === null ? [] : [{ text, at }]).sort((a, b) => a.at - b.at)[0];
   return team;
 }
 
@@ -102,10 +101,15 @@ export class Kite {
   #busy = "";
   #outbox: Outbox;
   #closing = false;
+  #account?: string | null;
+  #lookup?: { stop: AbortController; done: Promise<string | undefined> };
+  #nextLookup = 0;
   #active?: Role;
   #providers: Snapshot["providers"];
   #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
   #session: SourceSession;
+  // WhatsApp replies on their way. They run beside other tasks.
+  #sending = new Map<string, { card: Conversation; stop: AbortController; sent: Promise<boolean> }>();
 
   constructor({ connections, ...deps }: Dependencies) {
     this.#deps = deps;
@@ -128,6 +132,7 @@ export class Kite {
         consent.email.resumeId !== this.#db.applicationResume()?.id)) delete consent.email;
     if (consent.social && consent.social.member !== deps.publisher?.member) delete consent.social;
     this.#db.allow(consent);
+    this.#db.expireRequests(deps.now() - requestLife);
     if (deps.demo && !settings) this.#db.configure(initialSettings(this.#providers[0]!.id, true));
     if (settings?.email && (!this.#binding() || this.#db.consent() !== this.#binding())) {
       this.#db.configure({ ...settings, email: false });
@@ -173,7 +178,8 @@ export class Kite {
   }
 
   async #openPage(url: string | undefined) {
-    if (this.#deps.demo || !url || !safeLink(url)) throw new Error("This link is unavailable.");
+    if (this.#deps.demo) throw new Error("Sample links stay offline.");
+    if (!url || !safeLink(url)) throw new Error("This link is unavailable.");
     try { await this.#deps.open(url); }
     catch { throw new Error("Could not open the page in your browser."); }
   }
@@ -214,8 +220,10 @@ export class Kite {
     const nextClientRun = permission.paused ? null : this.#timeOfNextClientRun(settings);
     const jobs = this.#db.list("opportunities").sort(rank);
     const holds = jobs.filter(job => job.stage !== "new" || hasManualWork(job));
-    const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history,
-      message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message)));
+    const messages = this.#db.list("outbox");
+    const slots = this.#outbox.slots(messages);
+    const outbox = messages.map(item => this.#outbox.snapshot(item, settings, history,
+      message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message), slots.get(item.id)));
     const activity = this.#db.list("activity", 100);
     // A previous version of Kite may have reviewed the same text against different criteria.
     if (settings) for (const job of jobs) {
@@ -241,16 +249,16 @@ export class Kite {
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
-        conversations: this.#db.list("conversations").filter(c => c.group === permission.group?.id) },
+        conversations: waiting(this.#db).map(c => this.#sending.get(c.id)?.card ?? c) },
       mail: {
-        mode: mail?.mode ?? "unavailable", recipient, managed: Boolean(this.#deps.managedMail),
+        mode: mail?.mode ?? "unavailable", account: this.#account, recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
           : mail.mode === "live" ? "Gmail through Composio" : "Offline simulator. No email leaves this device.",
       },
     };
   }
 
-  get busy() { return Boolean(this.#controller) || this.#outbox.busy; }
+  get busy() { return Boolean(this.#controller) || this.#outbox.busy || this.#sending.size > 0; }
 
   changeSources(connections: SourceConnections) {
     this.#session = new SourceSession(connections);
@@ -267,10 +275,29 @@ export class Kite {
     this.#deps.mailboxId = mailboxId;
     this.#deps.mail = mail;
     this.#deps.recipient = recipient;
+    this.#lookup?.stop.abort();
+    this.#account = undefined;
+    this.#nextLookup = 0;
     this.#deps.changed();
+    void this.#findAccount();
+  }
+
+  // Only the mailbox knows whose it is. The user sees the address before approving an email.
+  async #findAccount() {
+    const { mail, now, changed } = this.#deps;
+    if (this.#account || !mail || !this.#sender() || now() < this.#nextLookup) return;
+    this.#nextLookup = now() + 900_000;
+    const stop = new AbortController();
+    const done = mail.account(stop.signal).catch(() => undefined);
+    this.#lookup = { stop, done };
+    const account = await done;
+    if (stop.signal.aborted) return;
+    this.#account = account ?? null;
+    changed();
   }
 
   async checkProviders() {
+    void this.#findAccount();
     for (const check of this.#checks.keys()) check.abort();
     const check = new AbortController();
     const results = Promise.all(this.#deps.agents.map(async provider =>
@@ -294,15 +321,22 @@ export class Kite {
   async close() {
     this.#closing = true;
     this.cancel();
+    this.#lookup?.stop.abort();
     for (const check of this.#checks.keys()) check.abort();
-    await Promise.allSettled([this.#outbox.idle, ...this.#checks.values()]);
+    // A reply that is not claimed yet stops here. One that is leaving keeps its receipt.
+    for (const { stop } of this.#sending.values()) stop.abort();
+    await Promise.allSettled([this.#outbox.idle, this.#lookup?.done, ...this.#checks.values(),
+      ...[...this.#sending.values()].map(reply => reply.sent)]);
   }
 
   async tick() {
     if (this.#closing || this.#outbox.busy) return;
+    void this.#findAccount();
     await this.#outbox.sendDue();
     if (this.#closing) return;
-    if (this.#session.expire(this.#deps.now())) this.#deps.changed();
+    const now = this.#deps.now();
+    const expired = [this.#session.expire(now), this.#db.expireRequests(now - requestLife)];
+    if (expired.includes(true)) this.#deps.changed();
     if (this.#controller) return;
     const settings = this.#db.settings();
     const work = settings && !this.#db.outreach().paused && this.#clientWork(settings);
@@ -493,9 +527,26 @@ export class Kite {
       return;
     }
     if (cmd.type === "endConversation") {
-      const thread = this.#db.get("conversations", cmd.id);
-      if (!thread || this.#db.outreach().group?.id !== thread.group) throw new Error("Conversation unavailable.");
-      this.#db.put("conversations", { ...thread, status: "stopped" });
+      const thread = waiting(this.#db).find(c => c.id === cmd.id);
+      if (!thread) return; // A second click. The card is gone already.
+      this.#db.put("conversations", { ...thread, request: undefined, status: thread.status === "open" ? "dismissed" : "answered" });
+      return;
+    }
+    if (cmd.type === "sendReply") {
+      const { chat } = this.#deps;
+      if (this.#closing) return { error: "Kite is closing." };
+      if (!chat || demo) throw new Error("WhatsApp unavailable.");
+      const item = waiting(this.#db).find(c => c.id === cmd.id);
+      if (!item) throw new Error("This request is no longer open.");
+      if (this.#sending.has(cmd.id)) return { error: "Kite is already sending this reply." };
+      const stop = new AbortController();
+      const sent = sendReply(chat, cmd.id, cmd.fingerprint, this.#db, now, stop.signal);
+      this.#sending.set(cmd.id, { card: { ...item, status: "sending" }, stop, sent });
+      this.#deps.changed();
+      try {
+        if (!await sent) throw new Error("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
+      } finally { this.#sending.delete(cmd.id); }
+      this.#activity("WhatsApp reply sent", "You approved it. Kite tells you if someone answers it.");
       return;
     }
     if (cmd.type === "publicPosts") {
@@ -522,9 +573,7 @@ export class Kite {
       let account: string | undefined;
       if (cmd.group) {
         if (demo || !chat) throw new Error("WhatsApp unavailable.");
-        try {
-          account = fingerprint(await chat.account(signal));
-        } catch { throw new Error("Check wacli installation and authentication before enabling group replies."); }
+        account = fingerprint(await chat.account(signal));
       }
       signal.throwIfAborted();
       const prior = this.#db.outreach();
@@ -532,23 +581,24 @@ export class Kite {
         ? prior.group : { id: cmd.group, account, since: now() });
       this.#db.allow({ ...prior, email: cmd.email && binding && resume
         ? prior.email ?? { binding, since: now(), resumeId: resume.id } : undefined, group });
-      this.#activity("Outreach updated", "Email " + (cmd.email ? "on" : "off") + " · Group replies " + (group ? "on" : "off"));
+      this.#activity("Outreach updated", "Email " + (cmd.email ? "on" : "off") + " · WhatsApp group " + (group ? "on" : "off"));
       return;
     }
     if (cmd.type === "pollGroup") {
       const { chat } = this.#deps;
-      const group = this.#db.outreach().group;
-      if (!chat || !group || demo) return;
+      if (!chat || demo) return;
       try {
-        await qualifyGroup(chat, group, this.#db, settings.profile.skills, now(), signal, (title, detail) => {
+        await watchGroup(chat, this.#db, settings.profile, now, signal, (title, detail) => {
           this.#activity(title, detail);
-          if (settings.notify && title.includes("needs you")) {
-            try { this.#deps.notify(title, detail); } catch { /* Activity retains the handoff. */ }
-          }
+          this.#notify(title, detail);
         });
-      } catch {
-        if (!signal.aborted) this.#db.allow({ ...this.#db.outreach(), group: undefined });
-        throw new Error("WhatsApp unavailable. Check the linked account and sync, then re-enable replies.");
+      } catch (error) {
+        if (signal.aborted || error instanceof AccountChanged) throw error;
+        // The group stays on and the next check tries again.
+        const consent = this.#db.outreach();
+        if (!consent.group || consent.group.warned) return;
+        this.#db.allow({ ...consent, group: { ...consent.group, warned: true } });
+        this.#activity("WhatsApp group not read", "Kite keeps trying and your open requests stay. Check wacli and its sync.", true);
       }
       return;
     }
@@ -707,8 +757,9 @@ export class Kite {
         this.#db.update("opportunities", job.id, current => ({ ...current, notes: cmd.notes.trim() }));
         return;
       case "stage":
+        if (cmd.at !== undefined && (cmd.at < job.firstSeen || cmd.at > now())) throw new Error("Choose a date between the first listing and now.");
         if (cmd.stage === "new" && job.source.id === "application-record") throw new Error("This entry has no job listing to review.");
-        this.#db.update("opportunities", job.id, current => ({ ...current, stage: cmd.stage, stageAt: now() }));
+        this.#db.update("opportunities", job.id, current => ({ ...current, stage: cmd.stage, stageAt: cmd.at ?? now() }));
         if (cmd.stage !== "new") {
           for (const item of this.#db.list("outbox")) {
             if (item.kind === "application" && item.owner.id === job.id && !item.pending && ["waiting", "approved"].includes(item.state)) {
