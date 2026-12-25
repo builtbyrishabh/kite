@@ -27,6 +27,14 @@ export type ReviewPacket = z.input<typeof packetSchema>;
 export type Verdict = z.infer<typeof verdictSchema>;
 export type Review = Verdict & { fingerprint: string; reviewer: string };
 
+// Problems that Kite finds itself don't use a subscription.
+export function localReview(issues: string[], evidence: string, fingerprint: string): Review {
+  return {
+    reviewer: "Local checks", verdict: "revise", summary: "Fix these issues before a model review.", fingerprint,
+    findings: issues.map(issue => ({ issue, evidence, fix: issue })),
+  };
+}
+
 export function validateVerdict(value: unknown): Verdict {
   const result = verdictSchema.safeParse(value);
   if (!result.success || !result.data.summary.trim()

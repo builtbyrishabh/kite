@@ -5,7 +5,7 @@ import type { AgentProvider } from "./ports.ts";
 import type { MaterialRequest } from "./brief.ts";
 import { approach } from "./approach.ts";
 import { escaped, mentionsCompany, publicListingText } from "./opening-key.ts";
-import { fingerprint, reviewWork, type Review, type ReviewPacket } from "./review.ts";
+import { fingerprint, localReview, reviewWork, type Review, type ReviewPacket } from "./review.ts";
 
 export function required(settings: Settings, role: Role, providers: AgentProvider[]) {
   const agent = settings.agents[role];
@@ -191,11 +191,7 @@ export async function checkDraft(job: Opportunity, settings: Settings, providers
   if (!job.draft) throw new Error("Prepare a draft first.");
   const packet = applicationPacket(job, job.draft, settings);
   const issues = localIssues(job.draft, settings.profile.years);
-  if (issues.length) return {
-    reviewer: "Local checks", verdict: "revise", summary: "Fix these issues before a model review.",
-    findings: issues.map(issue => ({ issue, evidence: "Current draft", fix: issue })),
-    fingerprint: fingerprint(packet),
-  };
+  if (issues.length) return localReview(issues, "Current draft", fingerprint(packet));
   return reviewWork(packet, provider, signal, agent);
 }
 

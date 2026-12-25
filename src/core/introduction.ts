@@ -3,7 +3,7 @@ import { approach } from "./approach.ts";
 import { publicListingText } from "./opening-key.ts";
 import { draftSchema, type Draft, type Opportunity, type Settings } from "./model.ts";
 import type { AgentProvider } from "./ports.ts";
-import { fingerprint, reviewWork, type Review, type ReviewPacket } from "./review.ts";
+import { fingerprint, localReview, reviewWork, type Review, type ReviewPacket } from "./review.ts";
 import { contribution, evidence, listing, literal, localIssues, reader, readerBrief, required, task } from "./specialists.ts";
 
 export type Introduction = {
@@ -103,10 +103,7 @@ export async function checkIntroduction(job: Opportunity, note: Introduction, se
   const { provider, agent } = required(settings, "reviewer", providers);
   const { packet, stamp } = assessment(job, note, settings);
   const problems = issues(note.draft, settings.profile.years);
-  if (problems.length) return {
-    reviewer: "Local checks", verdict: "revise", summary: "Fix these issues before a model review.",
-    findings: problems.map(issue => ({ issue, evidence: "Current note", fix: issue })), fingerprint: stamp,
-  };
+  if (problems.length) return localReview(problems, "Current note", stamp);
   const review = await reviewWork(packet, provider, signal, agent);
   return { ...review, fingerprint: stamp };
 }

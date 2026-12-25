@@ -3,7 +3,7 @@ import { approach, ownWordsNotice } from "./approach.ts";
 import { formQuestionIssue, writingQuestions, type MaterialRequest } from "./brief.ts";
 import type { Opportunity, Profile, Settings } from "./model.ts";
 import type { AgentProvider, CvDocument } from "./ports.ts";
-import { fingerprint, reviewWork, type Review, type ReviewPacket } from "./review.ts";
+import { fingerprint, localReview, reviewWork, type Review, type ReviewPacket } from "./review.ts";
 import { contribution, copyIssues, evidence, listing, literal, reader, readerBrief, required, task } from "./specialists.ts";
 
 export const copySchema = z.strictObject({
@@ -261,11 +261,7 @@ export async function reviewMaterials(job: Opportunity, materials: Materials, se
   const { agent, provider } = required(settings, "reviewer", providers);
   const input = packet(job, materials, settings);
   const issues = issuesFor(materials, settings.profile.years);
-  if (issues.length) return {
-    reviewer: "Local checks", verdict: "revise", summary: "Fix these items before independent review.",
-    findings: issues.map(issue => ({ issue, evidence: "Application documents", fix: issue })),
-    fingerprint: fingerprint(input),
-  };
+  if (issues.length) return localReview(issues, "Application documents", fingerprint(input));
   return reviewWork(input, provider, signal, agent);
 }
 
