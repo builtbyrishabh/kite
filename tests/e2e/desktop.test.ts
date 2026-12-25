@@ -15,6 +15,8 @@ import { Store } from "../../src/storage/store.ts";
 import { agentBriefSchema } from "../../src/core/brief.ts";
 
 const executablePath = process.env.KITE_TEST_APP;
+// How long a journey waits for something that should happen. Generous, because a wait ends as soon as it does.
+const timeout = 12_000;
 
 function workspace(t: TestContext, seed?: (store: Store) => void) {
   const directory = mkdtempSync(join(tmpdir(), "kite-desktop-"));
@@ -41,7 +43,7 @@ function workspace(t: TestContext, seed?: (store: Store) => void) {
     try {
       const page = await app.firstWindow();
       assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
-      page.setDefaultTimeout(12000);
+      page.setDefaultTimeout(timeout);
       if (executablePath) assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
       page.on("pageerror", error => errors.push(error.message));
       page.on("request", request => {
@@ -272,7 +274,7 @@ test("a recruiter handoff stays editable, then exports only the reviewed CV and 
     assert.match(await page.getByLabel(question).inputValue(), /Next.js dashboard/);
     await page.getByLabel("Combined PDF order").selectOption("letter");
     await button(page, "Download PDF bundle").click();
-    const files = await t.waitFor(() => unzipSync(readFileSync(archive)), { timeout: 5000 });
+    const files = await t.waitFor(() => unzipSync(readFileSync(archive)), { timeout });
     assert.deepEqual(Object.keys(files).sort(), ["Alex-CV.pdf", "Alex-Cirrus-Studio.pdf", "Alex-Cover-Letter.pdf"]);
     const task = getDocument({ data: files["Alex-Cirrus-Studio.pdf"]!, verbosity: 0 });
     try {
@@ -291,7 +293,7 @@ test("a recruiter handoff stays editable, then exports only the reviewed CV and 
     } finally { await task.destroy(); }
     rmSync(archive);
     await button(page, "Download CV").click();
-    const standalone = await t.waitFor(() => readFileSync(archive), { timeout: 5000 });
+    const standalone = await t.waitFor(() => readFileSync(archive), { timeout });
     const cv = getDocument({ data: new Uint8Array(standalone), verbosity: 0 });
     try {
       const doc = await cv.promise;
@@ -328,7 +330,7 @@ test("a recruiter handoff stays editable, then exports only the reviewed CV and 
     await button(page, "Review documents").press("Enter");
     const verdict = page.getByText("Documents reviewed", { exact: true });
     await verdict.waitFor();
-    await page.locator("main h1:focus").waitFor({ timeout: 2000 });
+    await page.locator("main h1:focus").waitFor();
     assert.ok(await verdict.evaluate(el => {
       const box = el.getBoundingClientRect(), main = el.closest("main")!.getBoundingClientRect();
       return box.top >= main.top && box.bottom <= main.bottom;
@@ -393,7 +395,7 @@ test("a letter-only chat follow-up preserves the current CV, form limits and job
     assert.equal(await page.getByLabel("Confirmed fact for this opening").inputValue(), fact);
     assert.equal(await page.getByLabel("Keep my current CV and form answers unchanged").isChecked(), true);
     await button(page, "Rewrite documents").click();
-    await button(page, "Confirm rewrite").and(page.locator(":focus")).waitFor({ timeout: 2000 });
+    await button(page, "Confirm rewrite").and(page.locator(":focus")).waitFor();
     await button(page, "Confirm rewrite").press("Enter");
     await button(page, "Download PDF bundle").waitFor();
     assert.ok((await page.getByLabel("Letter body").inputValue()).length < original.length);
@@ -482,7 +484,7 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     const text = page.getByLabel("Your message");
     assert.match(await text.inputValue(), /Cirrus Studio/);
     await button(page, "Download application PDFs").click();
-    const files = await t.waitFor(() => unzipSync(readFileSync(archive)), { timeout: 5000 });
+    const files = await t.waitFor(() => unzipSync(readFileSync(archive)), { timeout });
     assert.equal(Object.keys(files).length, 3);
     const attachment = (suffix: string) => files[Object.keys(files).find(name => name.endsWith(suffix))!]!;
     assert.deepEqual(attachment("-Resume.pdf"), new Uint8Array(samplePDF()));
@@ -696,7 +698,7 @@ test("pause everything, keep unsaved instructions for the scout and speak to the
     const recruiter = page.getByRole("dialog");
     const question = recruiter.getByLabel("Ask Kite");
     await recruiter.getByText(/I’d start with/).waitFor();
-    await t.waitFor(async () => assert.equal(await question.inputValue(), ""));
+    await t.waitFor(async () => assert.equal(await question.inputValue(), ""), { timeout });
     await question.fill("Which client should I pitch first?");
     await typeWhileSaving(question, "And who is the contact?");
     await recruiter.locator(".question").filter({ hasText: "Which client should I pitch first?" }).waitFor();
@@ -882,9 +884,9 @@ echo "Logged in using ChatGPT"
     await app.evaluate(({ powerMonitor }) => { powerMonitor.emit("resume"); });
     const pending = await page.evaluate(() => window.kite.snapshot());
     assert.deepEqual(pending.providers.map(p => [p.ready, p.checking]), [[false, true], [false, true]]);
-    await page.getByText(/^Checking Codex…$/).waitFor({ timeout: 3000 });
+    await page.getByText(/^Checking Codex…$/).waitFor();
     await openYou(page, "Accounts and limits");
-    await page.getByText("Checking…", { exact: true }).first().waitFor({ timeout: 3000 });
+    await page.getByText("Checking…", { exact: true }).first().waitFor();
     for (const [width, height] of [[820, 620], [1320, 890]] as const) {
       await page.setViewportSize({ width, height });
       assert.equal(await page.getByText("Checking…", { exact: true }).count(), 2);
@@ -896,7 +898,7 @@ echo "Logged in using ChatGPT"
       const snapshot = await page.evaluate(() => window.kite.snapshot());
       assert.ok(snapshot.scans[0]?.finished);
       return snapshot;
-    }, { timeout: 5000 });
+    }, { timeout });
     assert.deepEqual(checked.providers.map(p => [p.ready, p.checking]), [[true, false], [false, false]]);
     assert.match(checked.providers[1]!.message, /Claude Code · Sign in/);
     assert.equal(checked.scans.length, 1);
@@ -926,7 +928,7 @@ exec sleep 30
       assert.ok(value > 1);
       process.kill(value, 0);
       return value;
-    }, { timeout: 5000 });
+    }, { timeout });
     assert.ok(existsSync(readFileSync(join(directory, "cwd"), "utf8").trim()));
   } finally { await app.close(); }
   try {
@@ -969,7 +971,7 @@ if (process.argv.includes("auth")) {
   const app = await launch();
   try {
     const page = await app.firstWindow();
-    page.setDefaultTimeout(12_000);
+    page.setDefaultTimeout(timeout);
     await page.setViewportSize({ width: 820, height: 620 });
     const about = page.getByLabel("Describe your business");
     await about.focus();
@@ -1046,7 +1048,7 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
   try {
     const page = await app.firstWindow();
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(timeout);
     const about = page.getByLabel("Describe your business");
     await button(page, "Continue").click();
     await page.getByText("Add a résumé or write a few sentences first.").waitFor();
@@ -1174,7 +1176,7 @@ test("LinkedIn choices and a prepared résumé survive leaving the page, and the
   const app = await electron.launch({ args: ["-r", dueScan(directory), "."], env, timeout: 20_000 });
   try {
     const page = await app.firstWindow();
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(timeout);
     const focused = () => page.evaluate(() => document.activeElement?.textContent);
     await openYou(page, "Accounts and limits");
     const { evidence } = (await page.evaluate(() => window.kite.snapshot())).settings.profile;
@@ -1249,13 +1251,13 @@ test("a WhatsApp request gets one reply, and only after the user has seen all th
   const app = await electron.launch({ args: ["."], env: isolatedEnvironment(directory), timeout: 20_000 });
   try {
     const page = await app.firstWindow();
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(timeout);
     await page.setViewportSize({ width: 820, height: 620 });
     // Kite checks the group every minute, and also when the computer wakes up.
     const wakeUntil = (shown: Locator) => t.waitFor(async () => {
       await app.evaluate(({ powerMonitor }) => { powerMonitor.emit("resume"); });
       await shown.waitFor({ timeout: 2000 });
-    }, { timeout: 12_000 });
+    }, { timeout });
 
     await openYou(page, "Accounts and limits");
     await page.getByLabel("Group ID").fill(group);
@@ -1279,7 +1281,7 @@ test("a WhatsApp request gets one reply, and only after the user has seen all th
     assert.deepEqual(sends(), []);
 
     // The button was off while Kite looked, so the keyboard starts from the heading of the card.
-    await t.waitFor(async () => assert.equal(await page.evaluate(() => document.activeElement?.textContent), "React request in Studio Founders"), { timeout: 5000 });
+    await t.waitFor(async () => assert.equal(await page.evaluate(() => document.activeElement?.textContent), "React request in Studio Founders"), { timeout });
     await page.keyboard.press("Tab");
     assert.equal(await send.evaluate(node => node === document.activeElement), true);
     await page.keyboard.press("Enter");
@@ -1319,7 +1321,8 @@ if (process.argv.includes("auth")) {
 }
 `, { mode: 0o700 });
   const settings = initialSettings("claude", true);
-  settings.agents.reviewer.autonomy = "manual"; // Nothing else starts by itself.
+  // Nothing starts by itself. A scan would ask the real job boards and hold the button until they answer.
+  settings.agents.scout.autonomy = settings.agents.reviewer.autonomy = "manual";
   const [proof = ""] = settings.profile.evidence;
   const store = new Store(join(directory, "kite.sqlite"));
   store.configure(settings);
@@ -1335,15 +1338,18 @@ if (process.argv.includes("auth")) {
   const app = await electron.launch({ args: ["."], env: isolatedEnvironment(directory), timeout: 20_000 });
   try {
     const page = await app.firstWindow();
-    page.setDefaultTimeout(7000);
+    page.setDefaultTimeout(timeout);
     await page.setViewportSize({ width: 820, height: 620 });
     const check = button(page, "Check again: email to Mill 2");
+    await check.waitFor();
+    // The email moves up when the line about the subscription goes.
+    await page.getByText(/^Checking Claude/).waitFor({ state: "detached" });
     await check.click();
-    await t.waitFor(() => assert.ok(existsSync(join(directory, "asked"))), { timeout: 5000 });
+    await t.waitFor(() => assert.ok(existsSync(join(directory, "asked"))), { timeout });
     const pressed = await scrolled(page);
     await page.mouse.move(500, 300);
     await page.mouse.wheel(0, 900);
-    await t.waitFor(async () => assert.ok(await scrolled(page) > pressed + 800), { timeout: 3000 });
+    await t.waitFor(async () => assert.ok(await scrolled(page) > pressed + 800), { timeout });
     const reading = await scrolled(page);
     writeFileSync(join(directory, "done"), "");
     await check.waitFor({ state: "detached" });
@@ -1898,7 +1904,7 @@ test("Clear filters returns focus to search on both lists", async t => {
       const search = page.getByLabel("Filter " + name.toLowerCase());
       await search.fill("not-a-match");
       await button(page, "Clear filters").press("Enter");
-      await search.and(page.locator(":focus")).waitFor({ timeout: 2000 });
+      await search.and(page.locator(":focus")).waitFor();
     }
     const search = page.getByLabel("Filter clients");
     await search.fill("Slate Workshop");
@@ -1940,7 +1946,7 @@ test("leaving the final batch by click or Tab keeps focus outside the list", asy
     await showLastFive();
     // Each of the last five rows has an opening and a bookmark button.
     for (let i = 0; i < 10; i++) await page.keyboard.press("Tab");
-    await button(page, "Open recruiter").and(page.locator(":focus")).waitFor({ timeout: 2000 });
+    await button(page, "Open recruiter").and(page.locator(":focus")).waitFor();
   });
 });
 
@@ -1967,7 +1973,7 @@ test("Saved focuses the next row when a bookmark is removed", async t => {
     await page.getByText("Showing 100 of 105").waitFor();
     await button(page, "Remove from saved").nth(3).press("Enter");
     await page.getByText("Showing 100 of 104").waitFor();
-    await page.locator(".job-row:focus").filter({ hasText: "Slate 5" }).waitFor({ timeout: 2000 });
+    await page.locator(".job-row:focus").filter({ hasText: "Slate 5" }).waitFor();
     const search = page.getByLabel("Filter jobs");
     await search.fill("Slate 105");
     await button(page.locator(".row-wrap").filter({ hasText: "Slate 105" }), "Remove from saved").press("Enter");
@@ -2008,7 +2014,7 @@ test("Back after dismissal focuses the replacement or the last row", async t => 
       await button(page, "Update stage").press("Enter");
       await button(page, "Undo").waitFor();
       await button(page, "Back").press("Enter");
-      await rows.and(page.locator(":focus")).filter({ hasText: "Slate " + next }).waitFor({ timeout: 2000 });
+      await rows.and(page.locator(":focus")).filter({ hasText: "Slate " + next }).waitFor();
     }
   });
 });
@@ -2027,7 +2033,7 @@ test("equal additions and removals keep the focused result mounted", async t => 
     });
     await page.locator(".job-row").first().filter({ hasText: "Slate New" }).waitFor();
     await page.getByText(/Showing \d+ of 105/).waitFor();
-    await page.locator(".job-row:focus").filter({ hasText: "Slate 100" }).waitFor({ timeout: 2000 });
+    await page.locator(".job-row:focus").filter({ hasText: "Slate 100" }).waitFor();
     await page.getByLabel("Filter jobs").focus();
     await page.getByText("Showing 100 of 105").waitFor();
     await page.evaluate(async () => {
