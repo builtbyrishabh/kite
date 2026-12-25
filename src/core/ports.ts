@@ -147,7 +147,15 @@ export interface Mail {
   to: string;
   subject: string;
   body: string;
-  attachments?: [MailPdf, MailPdf];
+}
+
+// The résumé and the cover letter
+export type MailPdfs = [MailPdf, MailPdf];
+
+// A file that the provider already holds, under its own ID
+export interface MailFile {
+  name: string;
+  id: string;
 }
 
 export interface MailReceipt {
@@ -169,11 +177,13 @@ export interface MailAdapter {
   // The address of the connected account, as the provider reports it.
   account(signal: AbortSignal): Promise<string>;
   readThread(thread: string, signal: AbortSignal): Promise<ThreadState>;
-  reply(thread: string, message: Mail, signal: AbortSignal): Promise<MailReceipt>;
+  // Uploading takes long and can be cancelled. Sending is a single request that can’t.
+  upload(files: MailPdfs, signal: AbortSignal): Promise<MailFile[]>;
+  sendOutreach(message: Mail, files?: MailFile[]): Promise<MailReceipt>;
+  reply(thread: string, message: Mail): Promise<MailReceipt>;
   deliveryFailures(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
-  sendOutreach(message: Mail, uploadSignal: AbortSignal): Promise<MailReceipt>;
   sendDigest(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
-  createDraft(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
+  createDraft(message: Mail, signal: AbortSignal, files?: MailPdfs): Promise<MailReceipt>;
 }
 
 export interface GroupMessage {

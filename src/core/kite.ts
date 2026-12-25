@@ -16,7 +16,7 @@ import { existingOpening, mentionsCompany, namesPrivateOpening, publicOpeningUrl
 import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requireReviewedMaterials, reviewMaterials } from "./materials.ts";
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
 import { dailySends, initialSettings, roles, type Conversation, type Opportunity, type Profile, type Role, type Settings, type Snapshot } from "./model.ts";
-import type { AgentProvider, CvDocument, JobSource, LeadSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher, SiteReader } from "./ports.ts";
+import type { AgentProvider, CvDocument, JobSource, LeadSource, Letter, Listing, Mail, MailAdapter, MailPdfs, MailReceipt, GroupChat, Publisher, SiteReader } from "./ports.ts";
 import { applicationFilesRule, automatic, listing, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
 import { fingerprint } from "./review.ts";
@@ -843,15 +843,14 @@ export class Kite {
           throw new Error("This opening or draft needs a current review.");
         }
         if (cmd.type === "applicationFiles") {
-          const message = await this.#application(job, settings, "", cmd.resumeId, signal);
-          return { documents: message.attachments };
+          return { documents: (await this.#application(job, settings, "", cmd.resumeId, signal)).files };
         }
         const plan = approach(job);
         if (plan.limit === "personal") throw new Error(plan.instruction);
         if (!plan.directAllowed) throw new Error("This listing restricts direct contact. Use the employer’s application route.");
-        const message = await this.#application(job, settings, cmd.to, cmd.resumeId, signal);
+        const { message, files } = await this.#application(job, settings, cmd.to, cmd.resumeId, signal);
         return this.#deliver("draft", fingerprint([job.id, cmd.to.toLowerCase(), message.subject, message.body, cmd.resumeId]),
-          `Gmail draft for ${job.company}`, message, signal);
+          `Gmail draft for ${job.company}`, mail => mail.createDraft(message, signal, files), signal);
       }
     }
     this.#saveJob(job);
@@ -1189,14 +1188,15 @@ export class Kite {
     return { documents: resume ? [resume, letter] : [letter] };
   }
 
-  async #application(job: Opportunity, settings: Settings, to: string, resumeId: string | undefined, signal: AbortSignal): Promise<Mail> {
+  async #application(job: Opportunity, settings: Settings, to: string, resumeId: string | undefined,
+    signal: AbortSignal): Promise<{ message: Mail; files?: MailPdfs }> {
     if (!job.draft || !hasCurrentPass(job, settings)) throw new Error("Review the application again.");
     const { draft } = job;
     const { name } = settings.profile;
     const { mail } = this.#deps;
     const message = { to, subject: draft.subject, body: draft.body + "\n\n" + name };
-    if (!resumeId && mail?.mode === "emulator" && !this.#db.applicationResume()) return message;
-    return { ...message, attachments: await this.#attachments(job, settings, message.body, resumeId, signal) };
+    if (!resumeId && mail?.mode === "emulator" && !this.#db.applicationResume()) return { message };
+    return { message, files: await this.#attachments(job, settings, message.body, resumeId, signal) };
   }
 
   async #applicationFiles(item: Outgoing, signal: AbortSignal) {
@@ -1218,7 +1218,7 @@ export class Kite {
   }
 
   async #attachments(job: Opportunity, settings: Settings, body: string, resumeId: string | undefined,
-    signal: AbortSignal): Promise<NonNullable<Mail["attachments"]>> {
+    signal: AbortSignal): Promise<MailPdfs> {
     const { name } = settings.profile;
     const resume = pdfBytes.safeParse(resumeId && this.#db.resumeBytes(resumeId));
     if (!resume.success) throw new Error("Check the application résumé under Accounts and limits.");
@@ -1273,10 +1273,12 @@ export class Kite {
     const { mail, recipient } = this.#deps;
     const to = mail?.mode === "live" ? recipient : "reader@example.test";
     if (!to) throw new Error("Set your digest address before enabling email.");
-    return this.#deliver("digest", fingerprint(jobs.map(j => j.id).sort()), "Job digest", composeDigest(to, current), signal);
+    return this.#deliver("digest", fingerprint(jobs.map(j => j.id).sort()), "Job digest",
+      mail => mail.sendDigest(composeDigest(to, current), signal), signal);
   }
 
-  async #deliver(kind: "draft" | "digest", key: string, label: string, message: Parameters<MailAdapter["sendDigest"]>[0], signal: AbortSignal) {
+  async #deliver(kind: "draft" | "digest", key: string, label: string,
+    send: (mail: MailAdapter) => Promise<MailReceipt>, signal: AbortSignal) {
     const { mail, now } = this.#deps;
     if (!mail) throw new Error("Check your Composio configuration.");
     signal.throwIfAborted();
@@ -1284,7 +1286,7 @@ export class Kite {
     if (!this.#db.claim(claim, label, now())) throw new Error("Already attempted. Check the delivery history under Accounts and limits.");
     this.#progress(mail.mode === "live" ? "Contacting Gmail" : "Simulating Composio");
     try {
-      const result = kind === "draft" ? await mail.createDraft(message, signal) : await mail.sendDigest(message, signal);
+      const result = await send(mail);
       const status = mail.mode === "emulator" ? "simulated" : "confirmed";
       this.#db.recordDelivery(claim, status, result.id);
       this.#activity(label, status);

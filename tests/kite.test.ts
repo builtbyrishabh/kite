@@ -543,10 +543,14 @@ test("only authorized, verified invitations send once and a thread response surv
   let replied = false;
   let unavailable = true;
   const mail: MailAdapter = { ...createComposio(), mode: "live",
-    async sendOutreach(message) {
+    async upload([resume, letter]) {
+      assert.deepEqual(resume.bytes, new Uint8Array(samplePDF()));
+      assert.match(letter.name, /-Cover-Letter.pdf$/);
+      return [{ name: resume.name, id: "one" }, { name: letter.name, id: "two" }];
+    },
+    async sendOutreach(message, files) {
       assert.equal(message.to, "jobs@example.test");
-      assert.deepEqual(message.attachments?.[0]?.bytes, new Uint8Array(samplePDF()));
-      assert.match(message.attachments?.[1]?.name ?? "", /-Cover-Letter.pdf$/);
+      assert.deepEqual(files?.map(({ id }) => id), ["one", "two"]);
       sent++;
       return { id: "d1", threadId: "d2" };
     },
@@ -616,7 +620,7 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
   let renders = 0;
   const f = setup(t, { sources: () => [source], mailboxId: "account", recipient: "me@example.test",
     mail: { ...createComposio(), mode: "live",
-      async sendOutreach(message) { assert.equal(message.attachments?.length, 2); sends++; return { id: "abc", threadId: "def" }; },
+      async sendOutreach(_, files) { assert.equal(files?.length, 2); sends++; return { id: "abc", threadId: "def" }; },
       async readThread() { return { status: "optout" }; },
       async deliveryFailures() { return new Set(); },
     },

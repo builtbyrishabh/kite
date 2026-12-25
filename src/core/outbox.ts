@@ -1,9 +1,10 @@
-import { checks, elsewhere, joinDomains, readConversation, recipientKeys } from "./mail-threads.ts";
+import { isDeepStrictEqual } from "node:util";
+import { checks, elsewhere, joinDomains, readConversation, recipientKeys, watched } from "./mail-threads.ts";
 import { textProblem } from "./outgoing-text.ts";
 import type { Store } from "../storage/store.ts";
 import { companyKey } from "./opening-key.ts";
 import { dailySends, type Settings } from "./model.ts";
-import { MailNotSent, type ThreadState, type AgentProvider, type Mail, type MailAdapter, type MailReceipt } from "./ports.ts";
+import { MailNotSent, type ThreadState, type AgentProvider, type MailAdapter, type MailFile, type MailPdfs, type MailReceipt } from "./ports.ts";
 import { required, withoutPrivate } from "./specialists.ts";
 import { fingerprint, reviewWork, type Review } from "./review.ts";
 
@@ -85,7 +86,7 @@ type Options = {
   agents: AgentProvider[];
   mailbox: () => { mail?: MailAdapter; binding?: string };
   valid: (item: Outgoing) => boolean;
-  attachments: (item: Outgoing, signal: AbortSignal) => Promise<Mail["attachments"]>;
+  attachments: (item: Outgoing, signal: AbortSignal) => Promise<MailPdfs | undefined>;
   reviewContext: (item: Outgoing) => { task: string; evidence: string[] };
   event: (event: OutboxEvent) => void;
   changed: () => void;
@@ -101,16 +102,21 @@ function nextSlot(sends: number[]) {
   return oldest === undefined ? 0 : oldest + day;
 }
 
-// The next message leaves after the time for Undo, some days after the last one, or after a delay.
-function planned({ approval, messages, retryAt = 0, sent, state }: Outgoing) {
+// Some days after the last message, or never if there is none left to send.
+function follows({ messages, sent }: Outgoing) {
   const last = sent.at(-1);
   const next = messages[sent.length];
-  const at = state === "approved" ? approval?.sendAt : state === "active" && last && next ? last.at + next.after * day : undefined;
-  return Math.max(retryAt, at ?? Infinity);
+  return !next ? Infinity : last ? last.at + next.after * day : 0;
+}
+
+// The next message also waits for the time to undo and for any delay.
+function planned(item: Outgoing) {
+  const { approval, retryAt = 0, state } = item;
+  return approval && (state === "approved" || state === "active") ? Math.max(retryAt, approval.sendAt, follows(item)) : Infinity;
 }
 
 export function due(item: Outgoing, now: number) {
-  return !item.pending && !!item.approval && now >= planned(item);
+  return !item.pending && now >= planned(item);
 }
 
 // Conversations go first, then the message that waits longest. Items: oldest first.
@@ -221,9 +227,8 @@ export class Outbox {
       const problem = textProblem(item, settings);
       if (problem) return problem;
     }
-    if (item.review?.verdict !== "pass" || item.review.fingerprint !== outgoingFingerprint(item, binding)) {
-      return "Check it again before you approve it.";
-    }
+    if (item.review?.fingerprint !== outgoingFingerprint(item, binding)) return "Check it again before you approve it.";
+    if (item.review.verdict !== "pass") return "The text needs an edit before you can approve it.";
   }
 
   // When each approved or due message leaves if nobody answers. Follow-ups take their place in the daily limit too.
@@ -231,7 +236,7 @@ export class Outbox {
     const now = this.#options.now();
     const sends = this.#db.latestOutreach(dailySends);
     const slots = new Map<string, number>();
-    let queue = items.filter(item => !item.pending && !!item.approval && planned(item) < Infinity).reverse();
+    let queue = items.filter(item => !item.pending && planned(item) < Infinity).reverse();
     const open = new Set(queue.filter(item => item.state === "approved" || due(item, now)).map(item => item.id));
     while (open.size) {
       const at = Math.max(now, this.#resumeAt, nextSlot(sends), Math.min(...queue.map(planned)));
@@ -282,7 +287,8 @@ export class Outbox {
           throw new Error("Check the latest message and mailbox before approving.");
         }
         if (!this.account) throw new Error("Kite is still asking Gmail which address this goes out from. Try again in a moment.");
-        this.#save({ ...item, state: "approved", mailbox: binding, sender, problem: undefined, approval: { fingerprint, at, sendAt: at + this.#options.hold } });
+        this.#save({ ...item, state: "approved", mailbox: binding, sender, problem: undefined,
+          approval: { fingerprint, at, sendAt: Math.max(at + this.#options.hold, follows(item)) } });
       }
     });
   }
@@ -298,8 +304,9 @@ export class Outbox {
   invalidate(matches: (item: Outgoing) => boolean, reason: string) {
     for (const item of this.#db.list("outbox")) {
       if (!matches(item) || item.state === "stopped" || item.state === "done") continue;
-      if (item.pending) { this.#save({ ...item, invalidated: reason }); this.cancel(); }
+      if (item.pending) this.#save({ ...item, invalidated: reason });
       else this.#stop(item, reason, "outdated");
+      this.#controller?.abort(); // Its files may be on their way.
     }
   }
 
@@ -316,6 +323,9 @@ export class Outbox {
       const item = this.#get(id);
       if (item.version !== version || item.pending || !["waiting", "approved"].includes(item.state) ||
           (item.kind !== "pitch" && messages.length !== 1)) throw new Error("Reopen the latest message.");
+      const gone = item.sent.length;
+      if (!isDeepStrictEqual(messages.slice(0, gone), item.messages.slice(0, gone))) throw new Error("What is already sent can’t change.");
+      if (messages.length === gone) throw new Error("Keep one message to send, or skip this email.");
       this.#withdraw({ ...item, messages, version: crypto.randomUUID(), review: undefined }, item.problem);
     });
   }
@@ -335,7 +345,8 @@ export class Outbox {
     const context = this.#options.reviewContext(item);
     const [first, ...followUps] = item.messages.map(message => ({ ...message, body: withoutPrivate(message.body, settings.clients.address) }));
     const review = await reviewWork({
-      task: "Check the " + item.kind + " for unsupported claims, invented promises and inappropriate contact details. " + context.task,
+      task: "Check the " + item.kind + " for unsupported claims, invented promises and inappropriate contact details. " +
+        (item.sent.length ? `The first ${item.sent.length} of its messages are sent and can’t change, so judge only the others. ` : "") + context.task,
       work: JSON.stringify({ ...first, followUps }),
       evidence: [item.label, item.proof, ...context.evidence],
     }, provider, signal, agent);
@@ -357,8 +368,8 @@ export class Outbox {
     const stopped = () => signal.aborted || this.#db.outreach().paused;
     try {
       // Gmail may answer again, or name the account of a blocked conversation.
-      if (now() >= this.#askAt && (!this.account || this.#db.list("outbox").some(item =>
-        item.state !== "stopped" && item.state !== "done" && elsewhere(item, this.account)))) await this.findAccount();
+      if (now() >= this.#askAt && (!this.account || this.#db.list("outbox").some(item => elsewhere(item, this.account) &&
+        (["waiting", "approved", "active"].includes(item.state) || watched(item, now(), binding))))) await this.findAccount();
       const items = this.#db.list("outbox").reverse();
       const ready = inOrder(items.filter(item => due(item, now())));
       const checked = new Set<string>();
@@ -382,8 +393,9 @@ export class Outbox {
         changed();
         if (!proceed) return;
       }
-      for (const item of checks(items.filter(i => !checked.has(i.id)), now(), binding, this.account)) {
-        if (stopped()) return;
+      const { account } = this;
+      for (const item of checks(items.filter(i => !checked.has(i.id)), now(), binding, account)) {
+        if (stopped() || this.account !== account) return;
         checked.add(item.id);
         await readConversation(this.#db, item, mail, signal, now, event);
       }
@@ -437,9 +449,7 @@ export class Outbox {
     } else if (current.version !== item.version || !due(current, this.#options.now())) return;
     const released = { ...current, pending: undefined };
     if (current.invalidated) return this.#stop(released, current.invalidated, "outdated");
-    if (error instanceof MailNotSent && error.retryAfter === 0) {
-      this.#save({ ...released, problem: error.message });
-    } else if (error instanceof MailNotSent && error.retryAfter) {
+    if (error instanceof MailNotSent && error.retryAfter) {
       this.#save({ ...released, retryAt: this.#options.now() + error.retryAfter, problem: error.message });
       if (item.problem !== error.message) this.#log(item, "Email delayed", error.message);
     } else {
@@ -464,16 +474,16 @@ export class Outbox {
   }
 
   async #send(item: Outgoing, clear: boolean, mail: MailAdapter, binding: string, signal: AbortSignal) {
-    let attachments: Mail["attachments"];
+    let files: MailFile[] | undefined;
     if (item.attachments) {
       try {
-        attachments = await this.#options.attachments(item, signal);
-        if (attachments && attachments.length !== 2) throw new Error();
+        const pdfs = await this.#options.attachments(item, signal);
+        files = pdfs && await mail.upload(pdfs, signal);
       } catch (error) {
         if (!signal.aborted) this.#db.atomic(() => this.#failed(item, error));
         return false;
       }
-      if (!attachments) {
+      if (!files) {
         if (!signal.aborted) this.#db.atomic(() => {
           const current = this.#get(item.id);
           if (current.version === item.version && due(current, this.#options.now())) this.#stop(current, "The opening changed or closed, so check the listing.");
@@ -487,12 +497,10 @@ export class Outbox {
     if (!current) return true;
     this.#options.changed(); // From here on, Undo is too late.
     const { subject, body } = current.messages[current.sent.length]!;
-    const message = { subject, body, to: current.to, attachments };
+    const message = { subject, body, to: current.to };
     let receipt: MailReceipt;
     try {
-      // Only the upload can be cancelled. Once dispatched, wait for the provider’s receipt.
-      const uploadSignal = attachments ? signal : new AbortController().signal;
-      receipt = current.thread ? await mail.reply(current.thread, message, uploadSignal) : await mail.sendOutreach(message, uploadSignal);
+      receipt = await (current.thread ? mail.reply(current.thread, message) : mail.sendOutreach(message, files));
     } catch (error) {
       this.#db.atomic(() => this.#failed(item, error));
       return false;

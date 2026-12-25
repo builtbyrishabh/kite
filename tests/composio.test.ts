@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { samplePDF } from "./pdf.ts";
-import { MailNotSent, type Mail } from "../src/core/ports.ts";
+import { MailNotSent, type MailPdfs } from "../src/core/ports.ts";
 
 const options = {
   apiKey: "test-key",
@@ -13,10 +13,10 @@ const options = {
 const digest = { to: options.digestRecipient, subject: "Two matches", body: "Engineer\nDesigner" };
 const application = { to: "team@example.org", subject: "Hello", body: "Hi team,\nMy work…" };
 const { signal } = new AbortController();
-const packet: Mail = { ...application, attachments: [
+const pdfs: MailPdfs = [
   { name: "Applicant-Resume.pdf", bytes: samplePDF() },
   { name: "Applicant-Cover-Letter.pdf", bytes: samplePDF() },
-] };
+];
 
 test("the emulator sends, drafts and reads a deterministic reply without network access", async t => {
   const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Offline"); });
@@ -28,7 +28,7 @@ test("the emulator sends, drafts and reads a deterministic reply without network
   assert.match(draft.id, /^demo-draft-/);
   assert.match(draft.threadId ?? "", /^demo-thread-/);
   const before = Date.now();
-  const { threadId } = await adapter.sendOutreach!(application, signal);
+  const { threadId } = await adapter.sendOutreach(application);
   assert.ok(threadId);
   const state = await adapter.readThread!(threadId, signal);
   assert.equal(state.status, "reply");
@@ -36,7 +36,7 @@ test("the emulator sends, drafts and reads a deterministic reply without network
   assert.ok(state.latest.text);
   assert.ok(state.latest.at > before);
   assert.deepEqual(await adapter.readThread!(threadId, signal), state);
-  assert.equal((await adapter.reply!(threadId, application, signal)).threadId, threadId);
+  assert.equal((await adapter.reply(threadId, application)).threadId, threadId);
   assert.equal(network.mock.callCount(), 0);
 });
 
@@ -118,13 +118,12 @@ test("invalid settings, header injection, unauthorized recipients and cancellati
   await assert.rejects(adapter.createDraft({ ...application, subject: "Hi\r\nBcc: other@example.com" }, signal), /subject/);
   await assert.rejects(adapter.createDraft({ ...application, to: "a@example.com,b@example.com" }, signal), /address/);
   await assert.rejects(adapter.sendDigest(digest, AbortSignal.abort()), /Cancelled/);
-  await assert.rejects(adapter.reply!("abc", application, AbortSignal.abort()), /Cancelled/);
-  await assert.rejects(adapter.reply!("demo-thread-1", application, signal));
-  const partial = structuredClone(packet);
-  partial.attachments!.pop();
-  await assert.rejects(adapter.sendOutreach!(partial, signal));
-  await assert.rejects(adapter.createDraft(partial, signal));
-  await assert.rejects(adapter.reply!("abc", packet, signal));
+  await assert.rejects(adapter.reply("demo-thread-1", application));
+  const partial = structuredClone(pdfs);
+  partial.pop();
+  await assert.rejects(adapter.upload(partial, signal), /No request was sent/);
+  await assert.rejects(adapter.upload(pdfs, AbortSignal.abort()), /No request was sent/);
+  await assert.rejects(adapter.createDraft(application, signal, partial), /No request was sent/);
   await assert.rejects(adapter.readThread!("abc", AbortSignal.abort()));
   assert.equal(network.mock.callCount(), 0);
 });
@@ -145,8 +144,8 @@ test("unconfirmed actions never claim success, leak provider errors, or retry", 
     const network = t.mock.method(globalThis, "fetch", async () => failure());
     const unconfirmed = { message: "Mail action unconfirmed. Check Gmail before trying again." };
     await assert.rejects(adapter.createDraft(application, signal), unconfirmed);
-    await assert.rejects(adapter.reply!("abc", application, signal), unconfirmed);
-    await assert.rejects(adapter.sendOutreach!(application, signal), unconfirmed);
+    await assert.rejects(adapter.reply("abc", application), unconfirmed);
+    await assert.rejects(adapter.sendOutreach(application), unconfirmed);
     await assert.rejects(adapter.readThread!("abc", signal), { message: "Thread unavailable." });
     assert.equal(network.mock.callCount(), 4);
     network.mock.restore();
@@ -171,7 +170,7 @@ test("outreach uses a separate send operation and can check the resulting thread
     const args = (await request.json()).arguments;
     if (request.url.endsWith("GMAIL_SEND_EMAIL")) {
       assert.equal(args.recipient_email, application.to);
-      assert.deepEqual(args.attachment, packet.attachments?.map(f => ({
+      assert.deepEqual(args.attachment, pdfs.map(f => ({
         name: f.name, mimetype: "application/pdf", s3key: "uploads/" + f.name,
       })));
       return Response.json({ successful: true, data: { id: "01", threadId: "abc" } });
@@ -179,7 +178,7 @@ test("outreach uses a separate send operation and can check the resulting thread
     assert.ok(request.url.endsWith("GMAIL_FETCH_MESSAGE_BY_THREAD_ID"));
     return Response.json({ successful: true, data: { messages: [{ messageText: "Hello", labelIds: args.thread_id === "abc" ? ["INBOX"] : ["SENT"] }] } });
   });
-  assert.equal((await adapter.sendOutreach!(packet, signal)).threadId, "abc");
+  assert.equal((await adapter.sendOutreach(application, await adapter.upload(pdfs, signal))).threadId, "abc");
   assert.equal((await adapter.readThread!("abc", signal)).status, "reply");
   assert.equal((await adapter.readThread!("def", signal)).status, "none");
   await assert.rejects(adapter.readThread!("invalid", signal));
@@ -249,11 +248,10 @@ test("a failed second upload or unsafe storage address never creates a partial G
     return Response.json({ key: "test", new_presigned_url: requests > 2
       ? "https://example.test/fake.s3.amazonaws.com" : "https://bucket.s3.amazonaws.com/object" });
   });
-  await assert.rejects(adapter.createDraft(packet, signal), /No request was sent/);
+  await assert.rejects(adapter.createDraft(application, signal, pdfs), /No request was sent/);
   assert.equal(uploads, 2);
-  await assert.rejects(adapter.createDraft(packet, signal), /No request was sent/);
+  await assert.rejects(adapter.createDraft(application, signal, pdfs), /No request was sent/);
   assert.equal(uploads, 2);
-  await assert.rejects(adapter.sendDigest({ ...packet, to: digest.to }, signal), /cannot include files/);
   assert.equal(network.mock.callCount(), 5);
 });
 
@@ -267,8 +265,8 @@ test("plain outreach and replies use one addressed write each and confirm the co
     }) });
   });
   const adapter = createComposio(options);
-  await adapter.sendOutreach!(application, signal);
-  assert.deepEqual(await adapter.reply!(thread, application, signal), { id: "abc", threadId: thread });
+  await adapter.sendOutreach(application);
+  assert.deepEqual(await adapter.reply(thread, application), { id: "abc", threadId: thread });
   assert.equal(requests.length, 2);
   for (const [index, request] of requests.entries()) {
     assert.equal(request.method, "POST");
@@ -281,7 +279,7 @@ test("plain outreach and replies use one addressed write each and confirm the co
         ...(index ? { thread_id: thread, message_body: application.body } : { subject: application.subject, body: application.body }) },
     });
   }
-  await assert.rejects(adapter.reply!(thread, application, signal), /unconfirmed/);
+  await assert.rejects(adapter.reply(thread, application), /unconfirmed/);
   assert.equal(requests.length, 3);
 });
 
@@ -588,7 +586,7 @@ test("only a clear request in the first line is an opt-out, and Writer gets ever
 
 test("the emulator rejects extra fields on serialized reads and replies", async t => {
   const adapter = createComposio();
-  const thread = (await adapter.sendOutreach!(application, signal)).threadId!;
+  const thread = (await adapter.sendOutreach(application)).threadId!;
   const parse = Request.prototype.json;
   t.mock.method(Request.prototype, "json", async function(this: Request) {
     const body = await parse.call(this);
@@ -596,7 +594,7 @@ test("the emulator rejects extra fields on serialized reads and replies", async 
     return body;
   });
   await assert.rejects(adapter.readThread!(thread, signal), /unavailable/);
-  await assert.rejects(adapter.reply!(thread, application, signal), /unconfirmed/);
+  await assert.rejects(adapter.reply(thread, application), /unconfirmed/);
 });
 
 test("read and write deadlines remain active while the response body stalls", async t => {
@@ -619,7 +617,7 @@ test("read and write deadlines remain active while the response body stalls", as
   }), { headers: { "content-type": "application/json" } }));
   await assert.rejects(adapter.readThread!("abc", signal), /unavailable/);
   deadline = new AbortController();
-  await assert.rejects(adapter.reply!("abc", application, signal), /unconfirmed/);
+  await assert.rejects(adapter.reply("abc", application), /unconfirmed/);
   assert.deepEqual(deadlines, [15_000, 20_000]);
 });
 
@@ -692,7 +690,7 @@ test("a response that can't be cancelled changes nothing that is already known",
   for (const body of broken) {
     for (const [status, retryAfter] of Object.entries(known)) {
       const network = t.mock.method(globalThis, "fetch", async () => new Response(body(), { status: Number(status) }));
-      for (const act of [adapter.sendOutreach(application, signal), adapter.reply("abc", application, signal), adapter.createDraft(packet, signal)]) {
+      for (const act of [adapter.sendOutreach(application), adapter.reply("abc", application), adapter.createDraft(application, signal, pdfs)]) {
         await assert.rejects(act, error => error instanceof MailNotSent && error.retryAfter === retryAfter);
       }
       network.mock.restore();
@@ -700,7 +698,7 @@ test("a response that can't be cancelled changes nothing that is already known",
     const network = t.mock.method(globalThis, "fetch", async (request: Request) => request.method === "PUT" ? new Response(body())
       : Response.json(request.url.endsWith("/files/upload/request") ? { key: "key", new_presigned_url: "https://files.s3.us-east-1.amazonaws.com/pdf" }
         : { successful: true, data: { id: "01", threadId: "abc" } }));
-    assert.equal((await adapter.sendOutreach(packet, signal)).id, "01");
+    assert.equal((await adapter.sendOutreach(application, await adapter.upload(pdfs, signal))).id, "01");
     network.mock.restore();
   }
   // Over the limit: the reader stops, even if the connection doesn't.
@@ -736,9 +734,9 @@ test("a response over 8 MiB, of another type or with an error is not read to its
     [() => adapter.readThread("abc", signal), "Thread unavailable."],
     [() => adapter.deliveryFailures([{ to: application.to, since: 1 }], signal), "Thread unavailable."],
     [() => adapter.account(signal), "Account unavailable."],
-    [() => adapter.sendOutreach(application, signal), "Mail action unconfirmed. Check Gmail before trying again."],
-    [() => adapter.reply("abc", application, signal), "Mail action unconfirmed. Check Gmail before trying again."],
-    [() => adapter.sendOutreach(packet, signal), "Document upload failed. No request was sent to Gmail."],
+    [() => adapter.sendOutreach(application), "Mail action unconfirmed. Check Gmail before trying again."],
+    [() => adapter.reply("abc", application), "Mail action unconfirmed. Check Gmail before trying again."],
+    [() => adapter.upload(pdfs, signal), "Document upload failed. No request was sent to Gmail."],
   ];
   let current = oversized({});
   t.mock.method(globalThis, "fetch", async () => current.response);
@@ -830,27 +828,10 @@ test("only a connection setup failure proves that Gmail never received a request
   t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed", { cause: { code } }); });
   const adapter = createComposio(options);
   for (code of ["ENOTFOUND", "ECONNREFUSED", "ENETUNREACH", "EAI_AGAIN"]) {
-    await assert.rejects(adapter.sendOutreach(application, signal), error => error instanceof MailNotSent && error.retryAfter === 900_000);
+    await assert.rejects(adapter.sendOutreach(application), error => error instanceof MailNotSent && error.retryAfter === 900_000);
   }
   for (code of ["ECONNRESET", "ETIMEDOUT", "UND_ERR_SOCKET"]) {
-    await assert.rejects(adapter.reply("abc", application, signal), error => error instanceof Error && !(error instanceof MailNotSent));
-  }
-});
-
-test("cancelling the pass cannot abort an in-flight Gmail send or reply", async t => {
-  const adapter = createComposio(options);
-  for (const reply of [false, true]) {
-    const controller = new AbortController();
-    let aborted = true;
-    const mock = t.mock.method(globalThis, "fetch", async (request: Request) => {
-      controller.abort();
-      aborted = request.signal.aborted;
-      return Response.json({ successful: true, data: { id: "message", threadId: "abc" } });
-    });
-    const receipt = await (reply ? adapter.reply("abc", application, controller.signal) : adapter.sendOutreach(application, controller.signal));
-    assert.equal(receipt.id, "message");
-    assert.equal(aborted, false);
-    mock.mock.restore();
+    await assert.rejects(adapter.reply("abc", application), error => error instanceof Error && !(error instanceof MailNotSent));
   }
 });
 
@@ -860,13 +841,13 @@ test("Composio HTTP authorization and rate limits are explicit pre-dispatch refu
   const adapter = createComposio(options);
   for (status of [401, 403, 429]) {
     const refused = (e: unknown) => e instanceof MailNotSent && e.retryAfter === (status === 429 ? 1200000 : 3600000);
-    await assert.rejects(adapter.sendOutreach(application, signal), refused);
-    await assert.rejects(adapter.reply("abc", application, signal), refused);
+    await assert.rejects(adapter.sendOutreach(application), refused);
+    await assert.rejects(adapter.reply("abc", application), refused);
   }
 });
 
 test("Composio retry delays are bounded to one day", async t => {
   t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 429, headers: { "Retry-After": "999999999" } }));
-  await assert.rejects(createComposio(options).sendOutreach(application, signal),
+  await assert.rejects(createComposio(options).sendOutreach(application),
     error => error instanceof MailNotSent && error.retryAfter === 86_400_000);
 });

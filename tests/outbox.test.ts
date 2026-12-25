@@ -181,7 +181,7 @@ test("Gmail names the sender right before each send, however shortly it changed"
   await f.app.checkProviders();
   const first = f.add("hi@first.test", "First"), second = f.add("hi@second.test", "Second");
   assert.deepEqual(await f.approve(first, second), {});
-  f.mail.sendOutreach = async (message, signal) => { change(); return sendOutreach(message, signal); };
+  f.mail.sendOutreach = async message => { change(); return sendOutreach(message); };
   f.minutes(11);
   await f.app.tick();
   assert.deepEqual([f.sent, f.item(second).state, f.item(second).problem], [["hi@first.test"], "waiting", withdrawn]);
@@ -275,6 +275,98 @@ test("a blocked answer asks every 15 minutes whether its account is back", async
   f.minutes(11);
   await f.app.tick();
   assert.deepEqual([f.item(id).state, f.item(id).sent.length], ["done", 1]);
+});
+
+test("only the messages that haven't left can change, and one of them has to stay", async t => {
+  const f = live(t);
+  await f.app.checkProviders();
+  const id = f.add("hi@example.test", "Example");
+  assert.deepEqual(await f.approve(id), {});
+  f.minutes(11);
+  await f.app.tick();
+  f.gmail.account = "two@example.test";
+  f.advance(4);
+  await f.app.tick();
+  assert.deepEqual([f.item(id).state, f.item(id).sent.length], ["waiting", 1]);
+  f.gmail.account = "one@example.test";
+  await f.app.checkProviders();
+
+  // What is sent can hold an earlier postal address. That is no reason to stop the rest.
+  f.store.update("outbox", id, row => ({ ...row, messages: row.messages.map((message, i) => i ? message : { ...message, body: "Hello" }) }));
+  const { version, messages: [first, second, third] } = f.item(id);
+  const edit = (...messages: unknown[]) => f.app.act({ type: "editOutgoing", id, version, messages });
+  assert.deepEqual(await edit({ ...first!, body: "Hi" + footer }, second), { error: "What is already sent can’t change." });
+  assert.deepEqual(await edit({ ...first!, subject: "Hi" }, second), { error: "What is already sent can’t change." });
+  assert.deepEqual(await edit(first), { error: "Keep one message to send, or skip this email." });
+  assert.equal(f.item(id).version, version);
+
+  // Nine days after the first email instead of four. The approval doesn't make it leave sooner.
+  assert.deepEqual(await edit(first, third), {});
+  assert.equal(f.item(id).problem, "Check it again before you approve it.");
+  f.store.update("outbox", id, row => ({ ...row, review: { ...row.review, verdict: "revise", summary: "", findings: [], reviewer: "Demo",
+    fingerprint: outgoingFingerprint(row, fingerprint(["account", "user@example.test"])) } }));
+  assert.equal(f.item(id).problem, "The text needs an edit before you can approve it.");
+  f.store.update("outbox", id, row => ({ ...row, review: { ...row.review!, verdict: "pass" } }));
+  assert.deepEqual(await f.approve(id), {});
+  assert.equal(f.item(id).approval?.sendAt, f.item(id).sent[0]!.at + 9 * day);
+  f.advance(4.9);
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+  f.advance(.1);
+  await f.app.tick();
+  assert.deepEqual([f.sent.length, f.item(id).state], [2, "done"]);
+});
+
+test("an answer in a finished conversation is found after the account was away, and no unnamed mailbox is read", async t => {
+  const f = live(t);
+  await f.app.checkProviders();
+  const id = f.add("hi@example.test", "Example");
+  f.store.update("outbox", id, row => ({ ...row, messages: row.messages.slice(0, 1) }));
+  f.store.update("outbox", id, row => ({ ...row, review: { ...row.review!, fingerprint: outgoingFingerprint(row, fingerprint(["account", "user@example.test"])) } }));
+  assert.deepEqual(await f.approve(id), {});
+  f.minutes(11);
+  await f.app.tick();
+  assert.equal(f.item(id).state, "done");
+  let reads = 0;
+  f.mail.readThread = async () => { reads++; return { status: "reply", latest: { id: "inbound", at: f.now(), from: "hi@example.test", text: "Yes" } }; };
+  for (const account of ["two@example.test", undefined]) {
+    f.gmail.account = account;
+    await f.app.checkProviders();
+    f.minutes(120);
+    await f.app.tick();
+    assert.deepEqual([reads, f.item(id).state], [0, "done"], account);
+  }
+  f.gmail.account = "two@example.test";
+  await f.app.checkProviders();
+  f.gmail.account = "one@example.test";
+  f.minutes(15);
+  await f.app.tick();
+  assert.deepEqual([reads, f.item(id).state], [1, "stopped"]);
+  assert.match(f.item(id).stopped ?? "", /They replied/);
+
+  // It goes away again between two reads.
+  f.gmail.account = "one@example.test";
+  await f.app.checkProviders();
+  const other = f.store.get("outbox", id)!;
+  f.store.put("outbox", { ...other, id: crypto.randomUUID() });
+  f.minutes(240);
+  reads = 0;
+  f.mail.readThread = async () => {
+    reads++;
+    f.gmail.account = "two@example.test";
+    await f.app.checkProviders();
+    return { status: "none" };
+  };
+  await f.app.tick();
+  assert.equal(reads, 1);
+
+  // Nobody asks for a conversation that is over.
+  f.gmail.account = "two@example.test";
+  await f.app.checkProviders();
+  f.advance(31);
+  f.gmail.asked = 0;
+  await f.app.tick();
+  assert.equal(f.gmail.asked, 0);
 });
 
 test("what the user took back stays unticked after a restart, also once it is edited and checked", async t => {
@@ -784,8 +876,7 @@ test("stop and edit lose after claim, a changed signature lets the receipt finis
   await f.approve(item);
   const started = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
-  let dispatch: AbortSignal | undefined;
-  f.mail.sendOutreach = async (_, signal) => { dispatch = signal; started.resolve(); await finish.promise; return { id: "sent", threadId: "t" }; };
+  f.mail.sendOutreach = async () => { started.resolve(); await finish.promise; return { id: "sent", threadId: "t" }; };
   const pass = f.app.tick();
   await started.promise;
   const { version, messages, id } = f.app.snapshot().outbox[0]!;
@@ -793,7 +884,6 @@ test("stop and edit lose after claim, a changed signature lets the receipt finis
   assert.ok((await f.app.act({ type: "editOutgoing", id, version, messages })).error);
   const settings = f.app.snapshot().settings;
   await f.app.act({ type: "configure", settings: { ...settings, profile: { ...settings.profile, name: "Someone else" } } });
-  assert.equal(dispatch?.aborted, false);
   finish.resolve();
   await pass;
   const current = f.app.snapshot().outbox[0]!;

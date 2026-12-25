@@ -42,12 +42,18 @@ export function elsewhere({ sender, thread }: Outgoing, account?: string | null)
   return !!thread && !!sender && !!account && sender !== account;
 }
 
+// Kite looks for answers until 30 days after the last email, also once everything is sent or stopped.
+export function watched({ mailbox, sent, thread }: Outgoing, now: number, binding: string) {
+  const last = sent.at(-1);
+  return !!last && !!thread && (!mailbox || mailbox === binding) && now >= last.at && now - last.at <= 720 * hour;
+}
+
+// An account that Gmail didn’t name is no match.
 export function checks(items: Outgoing[], now: number, binding: string, account?: string | null) {
   return items.filter(item => {
-    const last = item.sent.at(-1);
-    if (!last || !item.thread || (item.mailbox && item.mailbox !== binding) || elsewhere(item, account) || now < last.at || now - last.at > 720 * hour) return false;
+    if (!account || elsewhere(item, account) || !watched(item, now, binding)) return false;
     return item.checkedAt === undefined ||
-      now - item.checkedAt >= (item.unreadableSince === undefined ? Math.max(hour, (item.checkedAt - last.at) / 12) : hour);
+      now - item.checkedAt >= (item.unreadableSince === undefined ? Math.max(hour, (item.checkedAt - item.sent.at(-1)!.at) / 12) : hour);
   }).sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0)).slice(0, 10);
 }
 

@@ -83,7 +83,7 @@ function goesOut({ approval, createdAt, messages, problem, retryAt, sent }: Outb
   if (problem && retryAt === undefined) return;
   const last = sent.at(-1);
   const next = messages[sent.length];
-  return Math.max(retryAt ?? 0, last && next ? last.at + next.after * day : approval?.sendAt ?? createdAt);
+  return Math.max(retryAt ?? 0, approval?.sendAt ?? createdAt, last && next ? last.at + next.after * day : 0);
 }
 
 // Why an email waits, in the words of the outbox.
@@ -126,7 +126,10 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: Edit }) {
   const busy = useData(data => data.busy);
   const { id } = item;
   const { messages } = edit;
-  const [first, ...followUps] = messages;
+  const gone = item.sent.length; // The editor leaves out what is already sent.
+  const [first] = messages;
+  // A removed follow-up hands the keyboard to the text above it.
+  const focus = useFocusAfter<HTMLFormElement>(form => [...form.querySelectorAll("textarea")].at(-1));
   const valid = messages.every((message, i) => message.subject.trim() && message.body.trim() &&
     (!i || Number.isInteger(message.after) && message.after >= 1 && message.after <= 365));
   const current = JSON.stringify(item.messages);
@@ -145,21 +148,22 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: Edit }) {
     if (!dirty || await run({ type: "editOutgoing", id, version: item.version, messages }, "Saved. Check it again before you approve it.")) edits.clear(id, sent);
   }
   if (!first) return null;
-  return <form className="stack mail-edit" onSubmit={event => void save(event)}>
+  return <form className="stack mail-edit" onSubmit={event => void save(event)} {...focus}>
     {outdated && <p className="warning" role="status">This email changed while you were editing.
       Save to use your text, or discard it to see the new version.</p>}
     {/* One conversation has one subject. */}
-    <MessageEditor label="First email" limit={3000} value={first} change={next => hold(messages.map((message, i) =>
-      ({ ...message, subject: next.subject, body: i ? message.body : next.body })))}/>
-    {followUps.map((message, i) => <fieldset className="stack" key={i}>
-      <legend>Follow-up {i + 1}</legend>
-      <BodyField label="Message" limit={3000} value={message.body} change={body => change(i + 1, { body })}/>
+    {!gone && <MessageEditor label="First email" limit={3000} value={first} change={next => hold(messages.map((message, i) =>
+      ({ ...message, subject: next.subject, body: i ? message.body : next.body })))}/>}
+    {messages.map((message, i) => i > 0 && i >= gone && <fieldset className="stack" key={i}>
+      <legend>Follow-up {i}</legend>
+      <BodyField label="Message" limit={3000} value={message.body} change={body => change(i, { body })}/>
       <div className="inline wrap">
         <label className="days">Days after the email before it<input type="number" min={1} max={365} required value={message.after || ""}
-          onChange={event => change(i + 1, { after: event.target.valueAsNumber || 0 })}/></label>
+          onChange={event => change(i, { after: event.target.valueAsNumber || 0 })}/></label>
         <span className="spacer"/>
-        <button type="button" className="link danger-text" onClick={() => hold(messages.filter((_, n) => n !== i + 1))}>
-          <Trash2 size={14} aria-hidden/>Remove follow-up {i + 1}</button>
+        {/* "Skip" is there for sending nothing at all. */}
+        {messages.length > gone + 1 && <button type="button" className="link danger-text" onClick={() => hold(messages.filter((_, n) => n !== i))}>
+          <Trash2 size={14} aria-hidden/>Remove follow-up {i}</button>}
       </div>
     </fieldset>)}
     <div className="inline wrap">

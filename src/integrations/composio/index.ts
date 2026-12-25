@@ -5,7 +5,7 @@ import { z } from "zod";
 import { createHash } from "node:crypto";
 import { pdfBytes } from "../../core/commands.ts";
 import { MailNotSent } from "../../core/ports.ts";
-import type { Mail, MailAdapter, MailPdf, MailReceipt, ThreadState, ThreadStatus } from "../../core/ports.ts";
+import type { Mail, MailAdapter, MailFile, MailPdf, MailPdfs, MailReceipt, ThreadState, ThreadStatus } from "../../core/ports.ts";
 
 const endpoint = "https://backend.composio.dev/api/v3/tools/execute/";
 const send = "GMAIL_SEND_EMAIL";
@@ -31,12 +31,12 @@ type Options = z.infer<typeof optionsSchema>;
 const content = z.string().refine(value => value.trim().length > 0);
 const filename = z.string().max(100).regex(/^[\p{L}\p{N}-]+\.pdf$/u);
 const pdf = z.strictObject({ name: filename, bytes: pdfBytes });
-const uploaded = z.strictObject({ name: filename, mimetype: z.literal("application/pdf"), s3key: content });
+const mimetype = "application/pdf";
+const uploaded = z.strictObject({ name: filename, mimetype: z.literal(mimetype), s3key: content });
 const mailSchema = z.strictObject({
   to: z.email(),
   subject: content.refine(value => !/[\p{Cc}\u2028\u2029]/u.test(value)),
   body: content,
-  attachments: z.tuple([pdf, pdf]).optional(),
 });
 
 // Validate the serialized request at the same boundary where live mode calls fetch.
@@ -261,9 +261,8 @@ export function createComposio(options?: Options): MailAdapter {
     });
   }
 
-  async function upload(file: MailPdf, tool: string, signal: AbortSignal) {
-    const mimetype = "application/pdf";
-    if (!live) return { name: file.name, mimetype, s3key: "demo-" + crypto.randomUUID() };
+  async function store(file: MailPdf, tool: string, signal: AbortSignal) {
+    if (!live) return "demo-" + crypto.randomUUID();
     const data = await requestData(post("https://backend.composio.dev/api/v3/files/upload/request", {
       toolkit_slug: "gmail", tool_slug: tool, filename: file.name, mimetype,
       md5: createHash("md5").update(file.bytes).digest("hex"),
@@ -276,57 +275,44 @@ export function createComposio(options?: Options): MailAdapter {
     await requestData(new Request(target, {
       method: "PUT", body: new Uint8Array(file.bytes), headers: { "content-type": mimetype }, redirect: "error", signal,
     }));
-    return { name: file.name, mimetype, s3key: slot.key };
+    return slot.key;
+  }
+
+  async function upload(files: MailPdfs, tool: string, signal: AbortSignal) {
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
+    try {
+      const stored: MailFile[] = [];
+      for (const file of z.tuple([pdf, pdf]).parse(files)) stored.push({ name: file.name, id: await store(file, tool, stop) });
+      return stored;
+    } catch (error) {
+      if (error instanceof MailNotSent) throw error;
+      throw new MailNotSent("Document upload failed. No request was sent to Gmail.");
+    }
   }
 
   function checkThread(thread: string) {
     if (live ? !/^[a-f0-9]+$/i.test(thread) : !demoThread.safeParse(thread).success) throw new MailNotSent("Invalid thread.");
   }
 
-  async function execute(action: "digest" | "outreach" | "draft" | { thread: string }, message: Mail, signal: AbortSignal) {
-    const replying = typeof action === "object";
-    const tool = action === "draft" ? draft : replying ? reply : send;
+  // Without a signal, nobody can cancel the request.
+  async function execute(tool: string, message: Mail, { files, thread, signal }: { files?: MailFile[]; thread?: string; signal?: AbortSignal }) {
     const mail = mailSchema.safeParse(message);
     if (!mail.success) throw new MailNotSent("Enter one email address, a single-line subject and a message.");
-    if (action === "digest" && live && mail.data.to !== live.digestRecipient) {
-      throw new MailNotSent("Digests can only go to the configured recipient.");
-    }
-    if (signal.aborted) throw new MailNotSent("Cancelled before contacting Gmail.");
-    if (action === "digest" && mail.data.attachments) throw new MailNotSent("Digests cannot include files.");
-    if (replying) {
-      checkThread(action.thread);
-      if (mail.data.attachments) throw new MailNotSent("Replies cannot include files.");
-    }
-    const attachment = [];
-    if (mail.data.attachments) {
-      const stop = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
-      try {
-        for (const file of mail.data.attachments) {
-          stop.throwIfAborted();
-          attachment.push(await upload(file, tool, stop));
-        }
-        stop.throwIfAborted();
-      } catch (error) {
-        if (error instanceof MailNotSent) throw error;
-        if (signal.aborted) throw new MailNotSent("The upload was interrupted, so Kite will try again when it resumes.", 0);
-        throw new MailNotSent("Document upload failed. No request was sent to Gmail.");
-      }
-    }
-
+    if (signal?.aborted) throw new MailNotSent("Cancelled before contacting Gmail.");
+    if (thread) checkThread(thread);
     const timeout = AbortSignal.timeout(20_000);
     const request = toolRequest(tool, {
       recipient_email: mail.data.to,
-      ...(replying ? { thread_id: action.thread, message_body: mail.data.body }
-        : { subject: mail.data.subject, body: mail.data.body }),
-      ...(attachment.length ? { attachment } : {}),
+      ...(thread ? { thread_id: thread, message_body: mail.data.body } : { subject: mail.data.subject, body: mail.data.body }),
+      ...(files && { attachment: files.map(({ name, id }) => ({ name, mimetype, s3key: id })) }),
       is_html: false,
       include_signature: false,
-    }, action === "outreach" || replying ? timeout : AbortSignal.any([signal, timeout]));
+    }, signal ? AbortSignal.any([signal, timeout]) : timeout);
 
     // Never retry a write. An interrupted request may already have reached Gmail.
     try {
       const result = parseReceipt(await requestData(request));
-      if (replying && result.threadId !== action.thread) throw new Error();
+      if (thread && result.threadId !== thread) throw new Error();
       return result;
     } catch (error) {
       if (error instanceof MailNotSent) throw error;
@@ -360,7 +346,9 @@ export function createComposio(options?: Options): MailAdapter {
         throw new Error("Account unavailable.");
       }
     },
-    reply: (thread, message, signal) => execute({ thread }, message, signal),
+    upload: (files, signal) => upload(files, send, signal),
+    sendOutreach: (message, files) => execute(send, message, { files }),
+    reply: (thread, message) => execute(reply, message, { thread }),
     async readThread(thread, signal) {
       checkThread(thread);
       const scan: ThreadScan = { state: { status: "none" }, complete: true, tied: false, remaining: 512_000 };
@@ -419,8 +407,10 @@ export function createComposio(options?: Options): MailAdapter {
       }
       return failed;
     },
-    sendDigest: (message, signal) => execute("digest", message, signal),
-    sendOutreach: (message, signal) => execute("outreach", message, signal),
-    createDraft: (message, signal) => execute("draft", message, signal),
+    async sendDigest(message, signal) {
+      if (live && message.to !== live.digestRecipient) throw new MailNotSent("Digests can only go to the configured recipient.");
+      return execute(send, message, { signal });
+    },
+    createDraft: async (message, signal, files) => execute(draft, message, { files: files && await upload(files, draft, signal), signal }),
   };
 }
