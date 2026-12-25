@@ -12,7 +12,7 @@ import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requi
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
 import { initialSettings, roles, type Opportunity, type Settings, type Snapshot } from "./model.ts";
 import type { AgentProvider, CvDocument, JobSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher } from "./ports.ts";
-import { socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
+import { automatic, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
 import { fingerprint } from "./review.ts";
 import { SourceSession, type SourceConnections } from "./source-session.ts";
@@ -58,7 +58,7 @@ function needsVerification(job: Opportunity, now: number) {
 
 function hasManualWork(job: Opportunity) {
   return job.source.id === "manual-opening" || Boolean(job.draft && !job.automaticDraft || job.materials ||
-    job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact);
+    job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact || job.unconfirmedMail);
 }
 
 export class Kite {
@@ -430,13 +430,15 @@ export class Kite {
     }
     const documents = cmd.type === "prepareMaterials" || cmd.type === "editMaterials" ||
       cmd.type === "reviewMaterials" || cmd.type === "downloadMaterials";
-    const useSource = documents || cmd.type === "write" || cmd.type === "mailDraft" || cmd.type === "review" || cmd.type === "applicationFiles";
+    const note = cmd.type === "write" || cmd.type === "review" || cmd.type === "mailDraft" || cmd.type === "applicationFiles";
+    const useSource = documents || note;
     if (useSource && (job.stage === "closed" || job.withdrawn)) throw new Error("This opening is closed.");
     if ((useSource || cmd.type === "edit") && job.stage !== "new") {
       throw new Error("This application is already tracked. Move it back to New to prepare another application.");
     }
     // Protect a manual takeover and its reposts even if verification or writing is cancelled.
-    if (cmd.type === "write" || cmd.type === "review") {
+    // Saving a Gmail draft or the PDFs means the applicant is about to apply themselves.
+    if (note) {
       delete job.automaticDraft;
       job.manualOutreach = true;
       this.#db.put("opportunities", job);
@@ -509,6 +511,7 @@ export class Kite {
         if (cmd.stage === "new" && job.source.id === "application-record") throw new Error("This entry has no job listing to review.");
         job.stage = cmd.stage;
         job.stageAt = now();
+        delete job.unconfirmedMail;
         this.#activity(job.company, `Stage updated to ${cmd.stage}.`);
         break;
       case "edit":
@@ -710,6 +713,11 @@ export class Kite {
     const proof = settings.profile.evidence.find(fact => consent.proofs.includes(fingerprint(fact)) &&
       this.#db.canReserveDraft("social-" + fingerprint(fact), now(), settings.dailyDrafts));
     if (!proof) return;
+    // An example gets one attempt. Never spend it while a specialist is paused.
+    if (!automatic(settings, "evidence")) {
+      this.#activity("LinkedIn posts paused", "Writer and Reviewer both need automatic mode and confirmed examples.");
+      return;
+    }
     const key = "social-" + fingerprint(proof);
     if (!this.#db.reserveDraft(key, now(), settings.dailyDrafts)) return;
     let text;
@@ -732,13 +740,12 @@ export class Kite {
 
   async #prepareDrafts(jobs: Opportunity[], sources: JobSource[], settings: Settings, signal: AbortSignal) {
     const { now } = this.#deps;
-    const { agents: { writer, reviewer }, dailyDrafts } = settings;
+    const { dailyDrafts } = settings;
     // An alert happens once. An undrafted match can qualify again if it appears in a later scan.
     const pending = jobs.filter(job => job.stage === "new" && job.announcedAt !== undefined &&
       job.matches[0]?.bucket === "strong" && !job.draft && !hasManualWork(job));
     if (!pending.length) return;
-    if (![writer, reviewer].every(a => a.autonomy === "automatic" &&
-      a.access.includes("listing") && a.access.includes("evidence"))) {
+    if (!automatic(settings, "listing", "evidence")) {
       this.#activity("Automatic drafts paused", "Writer and Reviewer both need automatic mode, listings and confirmed examples.");
       return;
     }
@@ -757,8 +764,10 @@ export class Kite {
       const prior = existingOpening(job, this.#db.list("opportunities").filter(previous => previous.id !== job.id &&
         (previous.stage !== "new" || hasManualWork(previous))));
       if (prior) {
-        const reason = prior.stage === "closed" ? "You dismissed a matching role." : prior.stage === "new"
-          ? "A matching opening is being prepared manually." : "A matching application is already in your pipeline.";
+        const reason = prior.stage === "closed" ? "You dismissed a matching role."
+          : prior.stage !== "new" ? "A matching application is already in your pipeline."
+          : prior.unconfirmedMail ? "An email for a matching opening is unconfirmed. Check Gmail, then update its stage."
+          : "A matching opening is being prepared manually.";
         this.#activity("Held for review", job.company + " · " + reason);
         continue;
       }
@@ -843,7 +852,13 @@ export class Kite {
     const message = await this.#application(job, settings, to, resumeId, signal);
     signal.throwIfAborted();
     const attemptedAt = now();
-    if (!this.#db.claimOutreach(key, "Application · " + job.company, attemptedAt, 5)) {
+    const claimed = this.#db.atomic(() => {
+      if (!this.#db.claimOutreach(key, "Application · " + job.company, attemptedAt, 5)) return false;
+      // Hold the opening and its reposts before the call. A crash can lose the receipt.
+      this.#db.put("opportunities", { ...job, unconfirmedMail: true });
+      return true;
+    });
+    if (!claimed) {
       this.#activity("Held for review", job.company + " · Address already attempted or daily limit reached.");
       return;
     }
@@ -858,11 +873,14 @@ export class Kite {
       });
     } catch (error) {
       if (error instanceof AttachmentError) {
-        this.#db.recordDelivery("outreach-" + key, "failed");
+        this.#db.atomic(() => {
+          this.#db.recordDelivery("outreach-" + key, "failed");
+          this.#db.put("opportunities", job);
+        });
         throw error;
       }
       this.#db.recordDelivery("outreach-" + key, "unknown");
-      throw new DeliveryUnknown("Delivery unconfirmed. Check Gmail before taking further action.");
+      throw new DeliveryUnknown("Delivery unconfirmed. Check Gmail, then update the stage of this opening.");
     }
   }
 

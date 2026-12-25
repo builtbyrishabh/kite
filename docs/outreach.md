@@ -7,7 +7,7 @@ Keep the desktop app running. Closing the window on macOS keeps the scheduler al
 1. Confirm your profile, evidence, locations and pay filters. Mark previous submissions on existing openings. Under **Opportunities → Pipeline → Track an application**, log any applications found elsewhere. Enter a public listing URL. Keep private invitation links out of this field. Kite holds automatic emails when the same company and title are already in the pipeline. Treat different titles and different employer names as separate leads when checking for duplicates.
 2. Under Specialists, enable automatic Scout, Writer and Reviewer. Give Writer and Reviewer listing and evidence access. Set a daily writing budget above zero. Public posts share that budget with applications. A failed attempt still uses a slot.
 3. Under Connections, enable the channels you want. Email and group outreach share a save button. LinkedIn has its own permission. Saving a permission authorizes future messages without a per-message prompt.
-4. Check Activity for source results and agent decisions. Connections shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Reconcile them at the provider.
+4. Check Activity for source results and agent decisions. Connections shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Check them at the provider. An unconfirmed email holds its opening and recognized reposts until you update the stage. Moving a role back to **New** releases them.
 
 ## Client work and follow-ups
 

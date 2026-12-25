@@ -17,8 +17,12 @@ export async function qualifyGroup(chat: GroupChat, group: NonNullable<Outreach[
   const threads = db.list("conversations").filter(c => c.group === group.id);
   const fresh = messages.filter(m => m.at > Math.max(group.since, now - 3_600_000) && m.at <= now)
     .sort((a, b) => a.at - b.at);
-  // Respect a separate stop or “DM me” message on either side of a request.
-  const blocked = new Set(fresh.filter(m => stop.test(m.text)).map(m => m.author));
+  // A stop outlives the hour a request stays open. Record it before any reply.
+  const stopKey = (author: string) => fingerprint([group.id, group.account, author]);
+  for (const m of messages) {
+    if (m.at > group.since && stop.test(m.text)) db.stopReplies(stopKey(m.author));
+  }
+  // Respect a separate “DM me” message on either side of a request.
   const privateOnly = new Set(fresh.filter(m => privateRequest.test(m.text)).map(m => m.author));
   for (const m of fresh) {
     signal.throwIfAborted();
@@ -27,7 +31,7 @@ export async function qualifyGroup(chat: GroupChat, group: NonNullable<Outreach[
     const id = fingerprint([group.id, m.id]);
     if (threads.some(c => c.id === id)) continue;
     if (previous && (previous.status === "stopped" || previous.status === "unknown")) continue;
-    if (blocked.has(m.author)) {
+    if (db.repliesStopped(stopKey(m.author))) {
       if (previous) {
         previous.status = "stopped";
         db.put("conversations", previous);

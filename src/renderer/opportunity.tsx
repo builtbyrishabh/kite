@@ -195,6 +195,7 @@ export function Detail({ job, back, initialTab, brief }: { job: Opportunity; bac
       {tab !== "Application" && canApply && <button className="primary" disabled={disabled || (!hasWork && !canPrepare(job, Date.now()))} onClick={() => void select("Application")}>{hasWork ? "View application" : "Prepare application"}</button>}
     </div>
     {((pending && (expired || !job.matches.length && !manual)) || job.stage === "closed") && <p className="warning">{job.withdrawn ? "The source closed this opening." : expired ? "This listing is stale or expired." : job.stage === "closed" ? "This opening is dismissed." : "This opening no longer matches your filters."} Your notes and drafts are kept for reference.</p>}
+    {job.unconfirmedMail && <p className="warning">An automatic email for this opening is unconfirmed. Check Gmail, then update the stage. Matching openings stay on hold until you do.</p>}
     {manual && pending && <p className="muted">You added this listing. Check that it’s still open and that you’re eligible before applying.</p>}
     {job.notes && tab !== "Notes" && <button className="job-note" onClick={() => setTab("Notes")}><FileText size={15}/>{job.notes.split("\n")[0]}</button>}
     <div className="tabs">{tabs.map(t => <button key={t} aria-pressed={tab === t} onClick={() => void select(t)}>{t}</button>)}</div>

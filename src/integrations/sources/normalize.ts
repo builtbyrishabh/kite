@@ -68,9 +68,22 @@ export function salary(
   }
 }
 
+// Automatic mail always carries two PDFs. Leave a post that refuses files or wants text to the applicant.
+const refusesFiles = [
+  // "No links or PDFs." A singular "no PDF" or "no file" must end the thought, unlike "no file-size limits".
+  /\bno (?:need (?:for|to \w+) )?(?:[\w.]+(?: [\w.]+)?(?:\/|, (?:or )?| or | and )){0,3}(?:(?:pdf|word) )?(?:pdfs|files|documents)\b/i,
+  /\bno (?:need (?:for|to \w+) an? )?\.?(?:pdf|file|document)(?= ?(?:$|[^\w\s-]|- )| (?:please|needed|required|necessary|uploads?|or|and)\b)/im,
+  /\b(?:cannot|can['’]t|won['’]t|not|never|avoid|skip|ignore|delete|reject|without|instead of) (?:(?:open(?:ing)?|accept|read|review|consider|download|send(?:ing)?|want|be|as|an?|any|the) ){0,3}(?:pdfs?|files)\b/i,
+  /\b(?:pdfs?|files|documents) (?:(?:(?:(?:are|will) )?(?:not|never)|aren['’]t|won['’]t|cannot|can['’]t) (?:be )?(?:accepted|opened|read|reviewed|considered|allowed)|(?:are|get|will be) (?:ignored|rejected|deleted|discarded|blocked))\b/i,
+  // Work on plain text itself is a job, not an instruction.
+  /(?<!\b(?:to|into|from|extract|parse) )\bplain[- ]?text\b(?![- ](?:editor|parser|protocol|search))/i,
+  /\b(?:text|txt|word|docx?)(?: \w+)? only\b/i,
+  /\bin(?:to)? (?:the |your |an? )?(?:e-?mail body|body of (?:the|your|an?) e-?mail)\b/i,
+];
+
 // Only the standard document pair can be supplied without more instructions.
 export function applicationAddress(text: string) {
-  if (applicationLimit(text)) return;
+  if (applicationLimit(text) || refusesFiles.some(rule => rule.test(text))) return;
   const extra = /\b(?:include|provide|submit|send|share)\b[^.!?\n]{0,80}\b(?:portfolio|links?|samples?|examples?|references?|github|videos?|rates?)\b/i;
   if (/\b(?:no (?:emails?|agencies|bots|automated|attachments?|cover letters?|cvs?)|do not|don['’]t|unsubscribe|attach\w*|subject|referral|only via|apply (?:here|online)|form|without (?:a |your )?(?:cv|cover letter|resume))\b/i.test(text)) return;
   if (/\b(?:no-reply|noreply|abuse|privacy|support)@/i.test(text)) return;

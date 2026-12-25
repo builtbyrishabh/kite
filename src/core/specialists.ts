@@ -16,6 +16,11 @@ export function required(settings: Settings, role: Role, providers: AgentProvide
   return { agent: { ...agent, instructions }, provider };
 }
 
+// Unattended work needs both specialists in automatic mode with the access it relies on.
+export function automatic({ agents: { writer, reviewer } }: Settings, ...access: Agent["access"]) {
+  return [writer, reviewer].every(agent => agent.autonomy === "automatic" && access.every(item => agent.access.includes(item)));
+}
+
 export function reader(agent: Agent, profile: Profile) {
   if (!agent.access.includes("listing")) throw new Error("Allow access to listings in Specialists.");
   return agent.access.includes("profile") ? {
@@ -272,11 +277,6 @@ export async function ask(question: string, context: Opportunity[], chat: Chat[]
 export async function socialPost(proof: string, settings: Settings, providers: AgentProvider[], signal: AbortSignal) {
   const writer = required(settings, "writer", providers);
   const reviewer = required(settings, "reviewer", providers);
-  for (const { agent } of [writer, reviewer]) {
-    if (agent.autonomy !== "automatic" || !evidence(agent, settings.profile).includes(proof)) {
-      throw new Error("Automatic writing and review with confirmed evidence required.");
-    }
-  }
   const brief = "Write a public LinkedIn post under 110 words in the first person. Explain one engineering problem and how this project solves it. Include its link if supplied. End with one question for teams with paid work. No invented outcomes, commitments, client names, mentions or hashtags.";
   const { body } = await task(z.strictObject({ body: z.string().trim().min(1).max(1500) }), writer,
     brief, { role: "social", evidence: [proof] }, signal);

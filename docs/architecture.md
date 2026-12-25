@@ -66,7 +66,7 @@ The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commit
 | Table | Purpose |
 | --- | --- |
 | `settings` | Confirmed profile, optional CV contact line, work history and education, searches, followed boards, optional Jobicy keyword and community names, specialist settings and alert preferences |
-| `opportunities` | Listing or outside application, source, dates, fit, stage, bookmarks, notes, analysis, email draft and verdict. Also a pending brief or clarification, job-specific evidence, latest document text, selected facts, version and review. Can include the public form checklist, invited application address, manually verified contact and source, introduction, follow-up, review state, timestamps and manual outreach hold. No generated PDF bytes. |
+| `opportunities` | Listing or outside application, source, dates, fit, stage, bookmarks, notes, analysis, email draft and verdict. Also a pending brief or clarification, job-specific evidence, latest document text, selected facts, version and review. Can include the public form checklist, invited application address, manually verified contact and source, introduction, follow-up, review state, timestamps, manual outreach hold and unconfirmed email hold. No generated PDF bytes. |
 | `scans` | Per-feed status, listing counts, exclusion counts, start and finish times |
 | `notices` | Shortlists with the matching opportunity IDs and read state |
 | `activity` | Task summaries and short errors |
@@ -76,6 +76,7 @@ The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commit
 | `application_resume` | One optional PDF selected for employers, filename and version ID. Only the name and ID enter workspace snapshots. |
 | `outreach` | Channel permissions and account bindings |
 | `conversations` | Group qualification state and hashed author identities |
+| `group_stops` | Hashed group, account and author of everyone who asked for no replies |
 | `deliveries` | Idempotency key, timestamp, action label, state and provider receipt |
 
 The app uses separate records for alerts and writing attempts. A scan announces an opening once. It can later prepare a draft for a previously announced opening if that job still appears in the scan, remains a strong match in the new stage, and has no manual preparation, draft or automatic attempt. The app checks budget availability before refreshing a deferred listing and reserves the slot atomically just before writing.

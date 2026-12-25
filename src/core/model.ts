@@ -190,6 +190,7 @@ export interface Opportunity extends Listing {
   notes: string;
   contact?: { name: string; role: string; url: string; confirmedAt: number };
   manualOutreach?: boolean;
+  unconfirmedMail?: boolean; // An automatic email may have been sent. Only the applicant can settle it.
   introPending?: boolean;
   introduction?: Introduction;
   followUp?: Introduction;

@@ -19,6 +19,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS outreach (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS application_resume (id TEXT PRIMARY KEY, name TEXT NOT NULL, pdf BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS group_stops (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS opportunities (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS scans (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -99,6 +100,14 @@ export class Store {
 
   allow(value: Outreach) {
     this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
+  }
+
+  stopReplies(id: string) {
+    this.#db.prepare("INSERT OR IGNORE INTO group_stops VALUES(?)").run(id);
+  }
+
+  repliesStopped(id: string) {
+    return Boolean(this.#db.prepare("SELECT 1 FROM group_stops WHERE id=?").get(id));
   }
 
   lastAttempt(prefix: string) {
