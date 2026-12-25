@@ -62,7 +62,7 @@ export function StatusLine() {
         <p className="muted">
           {next && <span>Next: {next.text} {soon(next.at)}</span>}
           <span>{used} of {dailySends} sends used in the last 24 hours</span>
-          {free !== undefined && <span>The next one can go {moment(free)}</span>}
+          {!paused && free !== undefined && <span>The next one can go {moment(free)}</span>}
         </p>
       </div>
       <button className="button" onClick={() => void run({ type: "pause", paused: !paused }, paused ? "Kite is working again" : "Everything is paused")}>
