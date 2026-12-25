@@ -10,6 +10,8 @@ The sample workspace is the easiest place to start. Run `pnpm demo`. All names, 
 - **Team** shows what each of the six specialists does now, did last and does next. Here you change their subscription, model, instructions and permissions. **Activity** lists every scan, why openings were left out and which sources failed.
 - **You**, at the bottom left, has three tabs: **Business** for your details, **Searches and sources**, and **Accounts and limits**.
 
+![Clients in the sample workspace, with fictional companies that are ready, held or have replied](clients.png)
+
 Press **⌘J** to talk to the Recruiter and **⌘K** to find a job or client. On Linux, use Ctrl.
 
 ## A tour of the sample
@@ -38,6 +40,8 @@ Then choose who reads it:
 - **Kite on this device.** This uses your original text and sends nothing. It goes by the layout and finds less.
 
 Check the summary. Complete an example that a line break cut short, tick the examples Kite may quote, choose clients, jobs or both, and start.
+
+![The summary after the first start, filled in for a fictional designer](first-run.png)
 
 **You → Business** holds the same details later, also companies per day and companies to skip. **Update from a résumé** lists what is new and keeps what you confirmed. New examples wait until you tick them. New skills, words, education and lines of work wait at their place until you add them. Only empty fields are filled in. When you untick or correct an example, the same line in your work history follows.
 

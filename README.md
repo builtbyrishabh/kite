@@ -4,7 +4,7 @@
 
 Kite is a desktop app that helps you find paid work. Give it a résumé or a few sentences about your business. It looks for companies that may need you and for open jobs. Then it prepares emails and applications, and you decide what goes out.
 
-![Kite Today with fictional engineering roles and a seniority warning](docs/desktop.png)
+![Today in the sample workspace, with an email to a fictional company waiting for approval](docs/desktop.png)
 
 ## How it works
 
