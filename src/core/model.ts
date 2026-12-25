@@ -263,7 +263,7 @@ export type Snapshot = {
   paused: boolean;
   sentToday: number;
   clientRun?: ClientRun;
-  team: Record<Role, { now?: string; last?: { text: string; at: number }; next?: string }>;
+  team: Record<Role, { now?: string; last?: { text: string; at: number }; next?: { text: string; at: number } }>;
   discovery: {
     reddit: "off" | "configured" | "locked";
     web: "public" | "configured" | "locked";
@@ -283,7 +283,7 @@ export type Snapshot = {
   activity: Activity[];
   chat: Chat[];
   providers: Provider[];
-  mail: { mode: "emulator" | "live" | "unavailable"; managed: boolean; recipient?: string; message: string };
+  mail: { mode: "emulator" | "live" | "unavailable"; managed: boolean; account?: string; recipient?: string; message: string };
   busy: string;
   nextScan: number | null;
   deliveries: { key: string; at: number; status: string; label: string }[];

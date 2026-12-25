@@ -83,15 +83,14 @@ function teamActivity(activity: Snapshot["activity"], busy: string, active: Role
     const last = activity.find(row => row.role === role);
     return {
       now: active === role ? busy : undefined,
-      last: last && { text: last.title + " · " + last.detail, at: last.at },
+      last: last && { text: last.title === roles[role].name ? last.detail : last.title + " · " + last.detail, at: last.at },
     };
   }
   const team: Snapshot["team"] = {
     recruiter: status("recruiter"), scout: status("scout"), researcher: status("researcher"),
     writer: status("writer"), cv: status("cv"), reviewer: status("reviewer"),
   };
-  const [next] = Object.entries(plans).flatMap(([task, at]) => at === null ? [] : [{ task, at }]).sort((a, b) => a.at - b.at);
-  if (next) team.scout.next = next.task + " at " + new Date(next.at).toLocaleTimeString([], { timeStyle: "short" });
+  team.scout.next = Object.entries(plans).flatMap(([text, at]) => at === null ? [] : [{ text, at }]).sort((a, b) => a.at - b.at)[0];
   return team;
 }
 
@@ -102,6 +101,9 @@ export class Kite {
   #busy = "";
   #outbox: Outbox;
   #closing = false;
+  #account?: string;
+  #lookup?: AbortController;
+  #nextLookup = 0;
   #active?: Role;
   #providers: Snapshot["providers"];
   #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
@@ -173,7 +175,8 @@ export class Kite {
   }
 
   async #openPage(url: string | undefined) {
-    if (this.#deps.demo || !url || !safeLink(url)) throw new Error("This link is unavailable.");
+    if (this.#deps.demo) throw new Error("Sample links stay offline.");
+    if (!url || !safeLink(url)) throw new Error("This link is unavailable.");
     try { await this.#deps.open(url); }
     catch { throw new Error("Could not open the page in your browser."); }
   }
@@ -243,7 +246,7 @@ export class Kite {
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
         conversations: this.#db.list("conversations").filter(c => c.group === permission.group?.id) },
       mail: {
-        mode: mail?.mode ?? "unavailable", recipient, managed: Boolean(this.#deps.managedMail),
+        mode: mail?.mode ?? "unavailable", account: this.#account, recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
           : mail.mode === "live" ? "Gmail through Composio" : "Offline simulator. No email leaves this device.",
       },
@@ -267,10 +270,27 @@ export class Kite {
     this.#deps.mailboxId = mailboxId;
     this.#deps.mail = mail;
     this.#deps.recipient = recipient;
+    this.#lookup?.abort();
+    this.#account = undefined;
+    this.#nextLookup = 0;
     this.#deps.changed();
+    void this.#findAccount();
+  }
+
+  // Only the mailbox knows whose it is. The user sees the address before approving an email.
+  async #findAccount() {
+    const { mail, now, changed } = this.#deps;
+    if (this.#account || !mail || !this.#sender() || now() < this.#nextLookup) return;
+    this.#nextLookup = now() + 900_000;
+    const { signal } = this.#lookup = new AbortController();
+    const account = await mail.account(signal).catch(() => undefined);
+    if (signal.aborted) return;
+    this.#account = account;
+    changed();
   }
 
   async checkProviders() {
+    void this.#findAccount();
     for (const check of this.#checks.keys()) check.abort();
     const check = new AbortController();
     const results = Promise.all(this.#deps.agents.map(async provider =>
@@ -294,12 +314,14 @@ export class Kite {
   async close() {
     this.#closing = true;
     this.cancel();
+    this.#lookup?.abort();
     for (const check of this.#checks.keys()) check.abort();
     await Promise.allSettled([this.#outbox.idle, ...this.#checks.values()]);
   }
 
   async tick() {
     if (this.#closing || this.#outbox.busy) return;
+    void this.#findAccount();
     await this.#outbox.sendDue();
     if (this.#closing) return;
     if (this.#session.expire(this.#deps.now())) this.#deps.changed();
@@ -699,8 +721,9 @@ export class Kite {
         this.#db.update("opportunities", job.id, current => ({ ...current, notes: cmd.notes.trim() }));
         return;
       case "stage":
+        if (cmd.at !== undefined && (cmd.at < job.firstSeen || cmd.at > now())) throw new Error("Choose a date between the first listing and now.");
         if (cmd.stage === "new" && job.source.id === "application-record") throw new Error("This entry has no job listing to review.");
-        this.#db.update("opportunities", job.id, current => ({ ...current, stage: cmd.stage, stageAt: now() }));
+        this.#db.update("opportunities", job.id, current => ({ ...current, stage: cmd.stage, stageAt: cmd.at ?? now() }));
         if (cmd.stage !== "new") {
           for (const item of this.#db.list("outbox")) {
             if (item.kind === "application" && item.owner.id === job.id && !item.pending && ["waiting", "approved"].includes(item.state)) {

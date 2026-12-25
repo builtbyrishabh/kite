@@ -45,6 +45,35 @@ function setup(t: TestContext) {
     async approve(...items: ReturnType<typeof add>[]) { assert.deepEqual(await app.act({ type: "approve", items }), {}); } };
 }
 
+test("the address of the mailbox follows the connection and a failed question waits 15 minutes", async t => {
+  const f = setup(t);
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  let asked = 0;
+  let known = false;
+  const other: MailAdapter = { ...f.mail, mode: "live", async account() {
+    asked++;
+    if (!known) throw new Error("Account unavailable.");
+    return "other@example.test";
+  } };
+  await f.app.checkProviders();
+  await settle();
+  assert.equal(f.app.snapshot().mail.account, "alex@example.test");
+  f.app.changeMail(other, "me@example.test", "other");
+  assert.equal(f.app.snapshot().mail.account, undefined);
+  await settle();
+  known = true;
+  await f.app.tick();
+  await settle();
+  assert.equal(asked, 1);
+  assert.equal(f.app.snapshot().mail.account, undefined);
+  f.advance(1 / 96);
+  await f.app.tick();
+  await settle();
+  assert.equal(f.app.snapshot().mail.account, "other@example.test");
+  await f.app.tick();
+  assert.equal(asked, 2);
+});
+
 test("one example wins by overlap and ties keep profile order, contact details must match exactly", () => {
   assert.equal(selectExample(["Built search", "Built billing", "Billing app"], "Billing"), "Built billing");
   const proof = "See https://example.test/page and team@example.test";
@@ -211,7 +240,8 @@ test("a full cross-channel budget explains the next slot once and waits for it",
   assert.equal(notices.length, 1);
   assert.equal(f.app.snapshot().outbox[0]?.retryAt, 101 * day - 1000);
   assert.match(f.app.snapshot().outbox[0]?.problem ?? "", /daily outreach limit/);
-  assert.ok(notices[0]!.detail.includes(new Date(101 * day - 1000).toLocaleString()));
+  assert.ok(notices[0]!.detail.includes(new Date(101 * day - 1000).toLocaleString("en-US",
+    { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })));
   f.advance(1 - 1000 / day);
   await f.app.tick();
   assert.equal(f.sent.length, 1);

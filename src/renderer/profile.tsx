@@ -286,7 +286,7 @@ export function Profile({ first = false }: { first?: boolean }) {
       <div className="inline wrap">
         <button className="primary" disabled={reading || !!data.busy}><Check size={16}/>{first ? "Confirm and search" : "Save profile"}</button>
         {suggest && data.settings.searches.length < 20 && <button type="button" className="link"
-          onClick={() => go("Searches", "suggest")}>Review suggested searches</button>}
+          onClick={() => go("You", "suggest")}>Review suggested searches</button>}
         {!first && fileName && <button type="button" className="link" onClick={() => { setFileName(""); setText(""); }}>Remove filename</button>}
       </div>
     </form>
@@ -395,19 +395,19 @@ export function Searches({ initial }: { initial?: string }) {
           <label>While Kite is running<select value={settings.intervalHours} onChange={e => void run({ type: "configure", settings: { ...settings, intervalHours: Number(e.target.value) } }, "Schedule updated")}>
             {[1, 3, 6, 12, 24, 48].map(h => <option key={h} value={h}>Every {h} {h === 1 ? "hour" : "hours"}</option>)}
           </select></label>
-          <button className="button" onClick={() => go("Specialists")}>Manage autonomy</button>
+          <button className="button" onClick={() => go("Team", "scout")}>Manage autonomy</button>
         </div>
         <div className="panel stack"><h3>How fit works</h3>
           <p>40 points for the role and focus. Up to 30 for overlapping skills, 15 for location and 5 each for remote work, recency and project work.</p>
           <p>Unclear eligibility, a seniority gap or a pay concern puts a role in Worth checking.</p>
-          {!create && <button className="button" onClick={() => go("Opportunities", search.id)}>See matches</button>}
+          {!create && <button className="button" onClick={() => go("Jobs", search.id)}>See matches</button>}
         </div>
       </aside>
     </div>
     <Section title="Sources"><p className="muted">Searches filter a shared pool of listings. Recent scans reuse cached board data to respect rate limits.</p>
       <div className="inline wrap">
-        <button className="link" onClick={() => go("Discover", "sources")}>Manage sources</button>
-        <button className="link" onClick={() => go("Activity")}>View source activity</button>
+        <button className="link" onClick={() => go("You", "sources")}>Manage sources</button>
+        <button className="link" onClick={() => go("Team", "log")}>View source activity</button>
       </div>
     </Section>
   </>;

@@ -1,0 +1,16 @@
+.specialists { margin-top: 16px; }
+.specialist { display: flex; gap: 16px; padding: 18px 20px; }
+.specialist + .specialist { border-top: 1px solid var(--rule); }
+.specialist > svg { color: #405968; margin-top: 2px; }
+.specialist h2 { font-size: 16px; display: flex; align-items: center; gap: 10px; }
+.specialist dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 14px; margin-block: 10px; font-size: 13px; }
+.specialist dt { color: var(--muted); }
+.specialist dd { margin: 0; }
+.specialist summary { font-size: 13px; color: #465d6d; width: fit-content; }
+.specialist summary .state { margin-left: 9px; }
+.specialist form { max-width: 640px; margin-top: 16px; }
+.log-list > * { content-visibility: auto; contain-intrinsic-size: auto 62px; }
+.shortlist { padding: 16px 20px; }
+.shortlist + .shortlist { border-top: 1px solid var(--rule); }
+.shortlist .job-row { padding-inline: 0; }
+.shortlist h3 { margin: 0; }

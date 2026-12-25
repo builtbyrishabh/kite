@@ -2,6 +2,8 @@
 
 Digests go to one configured address. A requested draft stays unsent. A separate [outreach permission](outreach.md) enables sending new reviewed applications with GMAIL_SEND_EMAIL and checking their threads with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. Kite also uses GMAIL_FETCH_EMAILS to look for separate Google failure notifications for those recipients. These checks need Gmail read access in addition to compose access. Kite uses labels, timestamps, headers and message text locally. It saves status, recipient and thread ID without copying inbound messages to its database.
 
+Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes, and 15 minutes after a failed attempt. The address stays in memory.
+
 ## Client conversations
 
 Client outreach can go without files. Core still requires both PDFs before sending a job application. For a plain-text reply, Kite sends the thread ID, one recipient and the message text to `GMAIL_REPLY_TO_THREAD`. Composio supplies the reply subject and quotes the latest delivered message. Kite disables automatic signatures. A reply gets one request, a 20-second timeout and no redirects or retries.

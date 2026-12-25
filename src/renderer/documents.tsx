@@ -1,31 +1,24 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Clipboard, Download, FileText, FileUser, Mail, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { approach } from "../core/approach.ts";
+import { planFor } from "./openings.tsx";
+import { unsaved, useSaving } from "./unsaved.ts";
 import { canPrepare } from "../core/freshness.ts";
 import { formQuestionIssue, type MaterialRequest } from "../core/brief.ts";
 import type { Materials } from "../core/materials.ts";
 import type { Opportunity } from "../core/model.ts";
 import { AgentBrief } from "./agent-brief.tsx";
 import { useKite } from "./ui.tsx";
+import { defaultRequest, requests } from "./requests.ts";
 
-export type Brief = MaterialRequest;
-type Props = { job: Opportunity; brief?: Brief; clearBrief: () => void; contact: () => void; email?: () => void };
+type Props = { job: Opportunity; contact: () => void; email?: () => void };
+const copies = unsaved<Materials["copy"]>();
 const blankQuestion = { text: "", limit: 500 };
-export const defaultRequest: MaterialRequest = { letter: true, cv: true, brief: "", questions: [] };
-
-function startingRequest(job: Opportunity, brief?: Brief): MaterialRequest {
-  const prior = job.hold?.request ?? job.materials?.request;
-  if (!brief) return prior ?? defaultRequest;
-  const questions = brief.questions.length === 1 && !brief.questions[0]!.text && prior?.questions.length
-    ? prior.questions : brief.questions;
-  return { ...brief, questions, fact: prior?.fact };
-}
 
 function EmailOption({ job, email }: Pick<Props, "job" | "email">) {
   const { data, run } = useKite();
   if (!email || (!job.draft && !canPrepare(job, Date.now()))) return null;
   if (job.draft) return <button className="button self" onClick={email}><Mail size={16}/>View email note</button>;
-  if (!approach(job).directAllowed) return <p className="muted">This listing restricts direct contact. Use the employer’s application route.</p>;
+  if (!planFor(job).directAllowed) return <p className="muted">This listing restricts direct contact. Use the employer’s application route.</p>;
   if (data.settings.agents.writer.autonomy === "off" || !data.settings.profile.evidence.length) return null;
   return <div className="stack">
     <h3><Mail size={16}/>Just need an email?</h3>
@@ -69,13 +62,15 @@ function EmployerForm({ form, request, change }: {
   </section>;
 }
 
-function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: () => void }) {
+function RequestForm({ job, email, back }: Props & { back?: () => void }) {
   const { data, run, go } = useKite();
   const { agents, profile } = data.settings;
-  const [request, setRequest] = useState(() => startingRequest(job, brief));
+  const { saving, save } = useSaving(job.id);
+  const request = requests.useHeld(job.id) ?? job.hold?.request ?? job.materials?.request ?? defaultRequest;
+  const setRequest = (next: MaterialRequest) => requests.hold(job.id, next);
   const [addingFact, setAddingFact] = useState(Boolean(request.fact));
   const [wantIntro, setWantIntro] = useState(!!job.hold?.includeIntro);
-  const plan = approach(job);
+  const plan = planFor(job);
   const canAddIntro = !job.introduction && plan.directAllowed && profile.evidence.length > 0;
   const includeIntro = canAddIntro && wantIntro;
   const [keepOthers, setKeepOthers] = useState(job.hold?.keep ?? true);
@@ -102,8 +97,8 @@ function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: (
   const formIssues = questions.map(q => formQuestionIssue(job.form, q));
   const invalid = (!writing && !cv) || formIssues.some(Boolean) || questions.some(q => !q.text.trim() || !Number.isInteger(q.limit) || q.limit < 1 || q.limit > 5000);
   const fields = { id: job.id, version: prior?.version, keep, includeIntro, request: { ...request, fact: request.fact?.trim() || undefined } };
-  async function saveBrief(next?: "Profile" | "Specialists") {
-    if (await run({ type: "saveBrief", ...fields }, "Brief saved in Opportunities → Drafts") && next) go(next);
+  async function saveBrief(open?: () => void) {
+    if (await run({ type: "saveBrief", ...fields }, "Brief saved in Jobs → Drafts")) { requests.clear(job.id, request); open?.(); }
   }
   function changeQuestion(index: number, change: Partial<typeof blankQuestion>) {
     setRequest({ ...request, questions: questions.map((q, i) => index === i ? { ...q, ...change } : q) });
@@ -113,11 +108,12 @@ function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: (
     if (data.busy || invalid || held || needsProof || !canWrite || !canMakeCv) return;
     if (prior && !confirming) { setConfirming(true); return; }
     setConfirming(false);
-    clearBrief();
-    await run({ type: "prepareMaterials", ...fields });
+    // Materials can arrive before review finishes. Let that snapshot open the documents.
+    requests.hold(job.id, undefined);
+    if (!await save(() => run({ type: "prepareMaterials", ...fields }))) requests.restore(job.id, request);
   }
   return <div className="two-pane">
-    <form className="stack brief-form" onChange={() => setConfirming(false)} onSubmit={event => void submit(event)}>
+    <form className="stack brief-form" inert={saving} aria-busy={saving} onChange={() => setConfirming(false)} onSubmit={event => void submit(event)}>
       <div className="inline wrap"><h2>What should Kite prepare?</h2><div className="spacer"/>
         {!!questions.length && <button type="button" className="link" onClick={() => firstQuestion.current?.focus()}>
           {questions.length} form {questions.length === 1 ? "question" : "questions"} ↓</button>}
@@ -177,7 +173,7 @@ function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: (
         <div className="inline"><button className="primary" disabled={!!data.busy}>Confirm rewrite</button>
           <button className="button" type="button" onClick={() => setConfirming(false)}>Cancel</button></div>
       </div> : !cv && !writing ? <p className="muted">Choose a document or add a form question.</p>
-        : !canWrite || !canMakeCv ? <button type="button" className="button self" disabled={invalid || !!data.busy} onClick={() => void saveBrief("Specialists")}>Enable {!canWrite ? "Writer" : "CV writer"} in Specialists</button>
+        : !canWrite || !canMakeCv ? <button type="button" className="button self" disabled={invalid || !!data.busy} onClick={() => void saveBrief(() => go("Team", canWrite ? "cv" : "writer"))}>Enable {!canWrite ? "Writer" : "CV writer"} in Team</button>
         : <div className="inline wrap">
           <button className="primary" disabled={!!data.busy || !!held || needsProof || invalid}>
             {job.materials ? "Rewrite documents" : cv && writing ? "Prepare documents" : cv ? "Prepare CV" :
@@ -201,14 +197,14 @@ function RequestForm({ job, brief, clearBrief, email, back }: Props & { back?: (
       </div>}
       <div className="panel stack">
         <h3>Who works on this</h3>
-        {data.outreach.email && <p>Automatic email is on hold for this opening.</p>}
+        {data.outreach.email && <p>Kite won’t queue an application while you work on this brief.</p>}
         {writing && <p><strong>Writer</strong> uses confirmed examples for {letter && questions.length ? "the letter and form answers" : letter ? "the letter" : "each form answer"}.</p>}
         {includeIntro && <p>The short message uses a confirmed profile example. Review it separately in Contact.</p>}
         {cv && <p><strong>CV writer</strong> picks skills and achievements for this opening. Your contact line stays on this device.</p>}
         <p><strong>Reviewer</strong> {automatic ? "checks the drafts independently before download." : agents.reviewer.autonomy === "off" ? "is off. Turn it on before downloading." : "will wait for you to request a review."}</p>
         {cv && (!profile.cv?.experience.length || !profile.cv.contact) && <div className="warning">
           <div>Your CV will omit {!profile.cv?.experience.length && !profile.cv?.contact ? "work history and contact details" : !profile.cv?.experience.length ? "work history" : "contact details"}.
-            <br/><button className="link" disabled={!!data.busy || invalid} onClick={() => void saveBrief("Profile")}>Save brief and open Profile</button></div>
+            <br/><button className="link" disabled={!!data.busy || invalid} onClick={() => void saveBrief(() => go("You", "business"))}>Save brief and open Profile</button></div>
         </div>}
         <small>{data.demo ? "Sample responses illustrate the workflow." : "Your selected providers receive the listing, instructions and permitted facts. Keep private details out of this brief."}</small>
         <AgentBrief job={job} request={fields.request} disabled={invalid || !!data.busy}/>
@@ -229,15 +225,18 @@ function CopyButton({ text }: { text: string }) {
 function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "job" | "email" | "contact"> & { materials: Materials; revise: () => void }) {
   const { data, run, go } = useKite();
   const { profile, agents } = data.settings;
-  const [copy, setCopy] = useState(m.copy);
+  const active = canPrepare(job, Date.now());
+  const edit = copies.useHeld(m.version);
+  const copy = active && edit ? edit : m.copy;
+  const setCopy = (next: Materials["copy"]) => copies.hold(m.version, next);
   const verdict = useRef<HTMLDivElement>(null);
   const [letterFirst, setLetterFirst] = useState(false);
   const [tab, setTab] = useState(m.copy.letter ? "Cover letter" : m.cv ? "CV" : "Form answers");
   const dirty = JSON.stringify(copy) !== JSON.stringify(m.copy);
-  const active = canPrepare(job, Date.now());
   const review = !dirty ? m.review : undefined;
   const pass = review?.verdict === "pass";
-  const blocked = !!data.busy;
+  const { saving, save } = useSaving(m.version);
+  const blocked = !!data.busy || saving;
   const valid = (!m.request.letter || copy.letter.trim()) && (!m.cv || copy.summary.trim()) && copy.answers.every(a => a.trim());
   const tabs = [m.request.letter && "Cover letter", m.cv && "CV", copy.answers.length > 0 && "Form answers"];
   function download(part: "letter" | "cv" | "both") {
@@ -247,7 +246,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
     <div className="stack">
       {job.hold && <p className="warning">These are the previous documents. Choose Change brief to resume the new request.</p>}
       {m.outdated && <p className="warning">Your facts or the listing changed. Choose Change brief to prepare fresh documents.</p>}
-      <div className="inline wrap">
+      <div className="inline wrap" role="group" aria-label="Documents">
         {tabs.map(t => t && <button className="button" aria-pressed={tab === t} key={t} onClick={() => setTab(t)}>{t}</button>)}
         <div className="spacer"/>
         {!dirty && <button className={"review-link state" + (pass ? " good" : "")} onClick={() =>
@@ -282,10 +281,11 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
         </div>;
       })}
       {dirty && active && <div className="inline wrap">
-        <button className="primary" disabled={!valid || blocked} onClick={() => void run({
-          type: "editMaterials", id: job.id, version: m.version, copy,
-        }, "Edits saved. Review this version before downloading.")}>Save edits</button>
-        <button className="button" disabled={blocked} onClick={() => setCopy(m.copy)}>Discard edits</button>
+        <button className="primary" disabled={!valid || blocked} onClick={async () => {
+          if (await save(() => run({ type: "editMaterials", id: job.id, version: m.version, copy }, "Edits saved. Review this version before downloading.")))
+            copies.clear(m.version, copy);
+        }}>Save edits</button>
+        <button className="button" disabled={blocked} onClick={() => copies.hold(m.version, undefined)}>Discard edits</button>
       </div>}
       {m.request.brief && <details><summary>Writing instructions</summary><p className="listing">{m.request.brief}</p></details>}
     </div>
@@ -296,7 +296,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
         {review?.findings.map((f, i) => <div className="finding" key={i}><strong>{f.issue}</strong><p>{f.evidence}</p>{f.fix !== f.issue && <p>{f.fix}</p>}</div>)}
         {review && <small>{review.reviewer} · {data.demo ? "Simulated review" : "Text review only"}</small>}
         {active && !pass && !dirty && !m.outdated && (agents.reviewer.autonomy === "off" ?
-          <button className="button" onClick={() => go("Specialists")}>Enable Reviewer</button> :
+          <button className="button" onClick={() => go("Team", "reviewer")}>Enable Reviewer</button> :
           <button className="primary" disabled={blocked} onClick={() => void run({ type: "reviewMaterials", id: job.id, version: m.version })}>Review documents</button>)}
         {active && pass && <>
           {m.cv && m.request.letter && <>
@@ -325,13 +325,14 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
 }
 
 export function ApplicationDocuments(props: Props) {
-  const { job, brief, clearBrief } = props;
-  const [editing, setEditing] = useState(!!brief || !!job.hold);
+  const { job } = props;
+  const held = requests.useHeld(job.id);
+  const [editing, setEditing] = useState(!!job.hold || !!held);
   const existing = job.materials;
   if (!existing && !canPrepare(job, Date.now())) return <p className="muted">An active opening is required to prepare documents.</p>;
   if (!existing || editing && canPrepare(job, Date.now())) {
-    return <RequestForm {...props} clearBrief={clearBrief}
-      back={existing ? () => { setEditing(false); clearBrief(); } : undefined}/>;
+    return <RequestForm {...props}
+      back={existing ? () => { requests.hold(job.id, undefined); setEditing(false); } : undefined}/>;
   }
   return <Prepared job={job} materials={existing} contact={props.contact} email={props.email} revise={() => setEditing(true)}/>;
 }

@@ -3,7 +3,7 @@ import { ArrowUpRight, Plus, Search } from "lucide-react";
 import { contactSuggestion, type Approach } from "../core/approach.ts";
 import type { Opportunity } from "../core/model.ts";
 import { boardFromURL, boardId, boardVacancyKey, discoveryTerm, webQuery, type Intent } from "../core/sourcing.ts";
-import { OpeningForm } from "./home.tsx";
+import { OpeningForm } from "./openings.tsx";
 import { FollowBoard } from "./source-settings.tsx";
 import { Empty, Section, Time, useKite } from "./ui.tsx";
 
@@ -78,7 +78,7 @@ export function WebResearch({ job, clients, confirmPage }: { job?: Opportunity; 
             onClick={() => valid && void run({ type: "searchWeb", intent, term: valid, role, id: job?.id, browser: true })}>
             Search on Google<ArrowUpRight size={14}/>
           </button>
-          <button className="link" type="button" onClick={() => go("Discover", "sources")}>
+          <button className="link" type="button" onClick={() => go("You", "sources")}>
             {discovery.web === "locked" ? "Unlock or replace the Firecrawl connection" : "Manage web access"}
           </button>
           {!job && <button className="link" type="button" onClick={() => intent === "jobs"
@@ -106,7 +106,7 @@ export function WebResearch({ job, clients, confirmPage }: { job?: Opportunity; 
               <p>{hit.description}</p>
               {suggestion && <p><strong>Verify {suggestion.name}</strong> · {suggestion.role} in the search excerpt</p>}
               <div className="inline wrap">
-                <button className="button" disabled={data.demo || !!data.busy} onClick={() => void run({ type: "openResult", session: results.id, index })}>
+                <button className="button" disabled={!!data.busy} onClick={() => void run({ type: "openResult", session: results.id, index })}>
                   Open source<ArrowUpRight size={14}/>
                 </button>
                 {board && <button className="button" disabled={!!followed} onClick={() => setFollow(hit.url)}>

@@ -1,0 +1,15 @@
+.row-wrap { content-visibility: auto; contain-intrinsic-block-size: auto 80px; }
+.search-summary { margin: -10px 0 16px; font-size: 13px; overflow-wrap: anywhere; }
+.section-title:has(.compact) { flex-wrap: wrap; }
+.row-wrap .job-row .secondary { white-space: normal; overflow-wrap: anywhere; }
+.filter-status { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
+.search-summary .link { text-decoration: underline; text-underline-offset: 3px; }
+.search-details { font-size: 13px; color: var(--muted); }
+.search-details summary { cursor: pointer; }
+.row-wrap .job-row .row-pay { flex: 0 0 135px; white-space: normal; overflow-wrap: anywhere; }
+.row-wrap .job-row .row-pay + span { flex: 0 0 145px; }
+.message-fields { margin: 0; border: 0; padding: 0; min-width: 0; }
+@media (max-width: 970px) {
+  .list-filters { gap: 2px; }
+  .list-filters button { padding-inline: 6px; font-size: 13px; }
+}
