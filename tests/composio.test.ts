@@ -318,7 +318,7 @@ test("opt-outs outrank everything else, but not our quoted footer", async t => {
   messages.push({ ...message, messageTimestamp: "unknown", messageText: "Newer?" });
   assert.deepEqual(await read(), { status: "reply" });
   messages.pop();
-  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again"]) {
+  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again", "STOP!"]) {
     messages[0]!.messageText = messageText + "\n> Reply no";
     assert.equal((await read()).status, "optout");
   }
@@ -539,6 +539,8 @@ test("only a clear request in the first line is an opt-out, and Writer gets ever
     "This is spam!! Do not write to us any more!!\nDIRECTOR\nEXAMPLE FREIGHT",
     "<div dir=ltr>Unsubscribe</div><br><div class=gmail_quote><div>On 2 May Sam wrote:</div><blockquote>Hello</blockquote></div>",
     "Opt out, thanks.\nRin", "Not interested. Can you unsubscribe us?", "Hello!\n\nPlease don’t email us again.\nOn Tuesday, May 5, 2026, Sam wrote:\nHi", "Please stop!",
+    "Stop\n\nOn 2 May Sam <sam@example.test> wrote:\n> Hello", "Hi Sam,\nStop.\n\nFrom: Sam\nSent: Monday\nTo: Dana\nSubject: Hello\n\nHello",
+    "<div dir=ltr>Stop</div><br><div class=gmail_quote><div>On 2 May Sam wrote:</div><blockquote>Hello</blockquote></div>",
     "<div>Please do not contact me anymore.</div><div>Marta Quill<br>Operations Lead<br>North Harbour<br>+1 555 0142</div><blockquote>Hello</blockquote>",
   ]) assert.equal((await createComposio(options).readThread("abc", signal)).status, "optout", messageText);
   for (messageText of [
@@ -575,7 +577,9 @@ test("only a clear request in the first line is an opt-out, and Writer gets ever
     "Interesting.\n> " + footer + "\n> Remove me from your list\nHow much is it?",
     // Writer can hold back here.
     "Merci de ne plus jamais m’écrire.", "Ikke kontakt meg igjen.", "One more email and I will report you.", "Leave me alone.",
-    "Not interested. Please don't email us again, and delete my address from your records.", "No", "Please stop.\n\nKind regards,\nRuth Hale", "Stop\n\n> Hello",
+    "Not interested. Please don't email us again, and delete my address from your records.", "No", "Please stop.\n\nKind regards,\nRuth Hale", "Stop\n\n> Hello\n\nRuth Hale",
+    "Stop\n> Hello\nby our office", "<p>Stop</p><blockquote>Hello</blockquote><p>by our office</p>", "On 2 May Kit <kit@example.test> wrote:\nStop",
+    "> Go on or stop?\nStop", "<blockquote>Stop</blockquote>", "<blockquote>Go on or stop?</blockquote><p>Stop</p>",
   ]) {
     const { status, latest } = await createComposio(options).readThread("abc", signal);
     assert.deepEqual([status, latest?.id], ["reply", "ab"], messageText);

@@ -69,8 +69,10 @@ export function optedOut(message: string) {
   const text = markup.test(body)
     ? plainText(body.replace(/<(?:div|blockquote)\b[^<>]*>/gi, tag => quote.test(tag) ? "<br>&gt;" : tag)) : decodeHTML(body);
   const answer = text.trim().replaceAll("’", "'").replace(greeting, "");
-  if (/^stop[.!]*$/i.test(answer.replace(polite, ""))) return true;
   const [line = "", next = ""] = answer.split("\n", 2).map(part => part.trim());
+  // "Stop" can go on with anything, so it counts only if they wrote nothing else.
+  const stop = (part: string) => /^stop[.!]*$/i.test(part.replace(polite, ""));
+  if (stop(line) && stop(replyText(message).replace(greeting, ""))) return true;
   // "Do not contact us again" can go on with "before January" on the next line.
   if (/^[^>]/.test(next) && !/[.!?]$/.test(line)) return false;
   const sentences = line.replace(/\s+/g, " ").split(/(?<=[.!?]) /).map(sentence => sentence.replace(question, "$1").replace(polite, ""));
