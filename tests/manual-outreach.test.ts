@@ -1,3 +1,4 @@
+import { createComposio } from "../src/integrations/composio/index.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -5,6 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
+import { fingerprint } from "../src/core/review.ts";
 import { initialSettings } from "../src/core/model.ts";
 import { AttachmentError, type JobSource, type Listing, type MailAdapter } from "../src/core/ports.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
@@ -61,6 +63,19 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
     assert.equal(job().updatedAt, listing.updatedAt);
     return job();
   }
+  async function approve() {
+    const item = app.snapshot().outbox.find(i => i.owner.id === job().id);
+    assert.ok(item?.canApprove);
+    const { id, fingerprint } = item;
+    assert.deepEqual(await app.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+    now += 600_000;
+  }
+  async function sendDue() {
+    await refresh();
+    await approve();
+    await app.tick();
+    return job();
+  }
   async function expectNoOutreach() {
     const current = await refresh();
     assert.deepEqual(sent, []);
@@ -81,13 +96,13 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
     store = new Store(file);
     app = start();
   }
-  return { get app() { return app; }, agent, source, mail, listing, job, sent, refresh, expectNoOutreach, repost, restart,
+  return { get app() { return app; }, get store() { return store; }, agent, source, mail, listing, job, sent, refresh, approve, sendDue, expectNoOutreach, repost, restart,
     advance(hours: number) { now += hours * 3_600_000; } };
 }
 
 test("an untouched strong match gets an application when the next writing slot opens", async t => {
   const f = await setup(t);
-  assert.equal((await f.refresh()).stage, "applied");
+  assert.equal((await f.sendDue()).stage, "applied");
   assert.deepEqual(f.sent, ["jobs@example.org"]);
 });
 
@@ -192,139 +207,80 @@ for (const outcome of ["failed", "cancelled"]) {
   });
 }
 
-async function loseReceipt(f: Awaited<ReturnType<typeof setup>>) {
-  const id = f.job().id;
-  const send = f.mail.sendOutreach;
-  let sending: string[] | undefined;
-  f.mail.sendOutreach = async message => {
-    f.sent.push(message.to);
-    sending = f.app.snapshot().mailHolds;
-    throw new Error("Lost receipt");
-  };
-  await f.refresh();
-  assert.deepEqual(sending, [], "Kite warned before Gmail answered.");
-  f.mail.sendOutreach = send;
-  assert.equal(f.app.snapshot().deliveries[0]?.status, "unknown");
-  assert.deepEqual(f.app.snapshot().mailHolds, [id]);
-  return id;
-}
-
-test("only the applicant's own check releases an unconfirmed email", async t => {
+test("an unknown delivery stops the item and warns on a renamed repost without retrying", async t => {
   const f = await setup(t);
-  const id = await loseReceipt(f);
+  f.mail.sendOutreach = async message => { f.sent.push(message.to); throw new Error("Lost receipt"); };
+  await f.sendDue();
+  assert.equal(f.app.snapshot().deliveries[0]?.status, "unknown");
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+  f.restart();
   f.repost();
-  const repost = await f.refresh();
-  assert.equal(repost.matches[0]?.bucket, "strong");
-  assert.equal(repost.draft, undefined);
-  assert.ok(f.app.snapshot().activity.some(a => a.title === "Held for review" && a.detail.includes("unconfirmed")));
-
-  for (const stages of [["new"], ["closed", "new"], ["applied", "new"]]) {
-    for (const stage of stages) assert.deepEqual(await f.app.act({ type: "stage", id, stage }), {});
-    assert.equal((await f.refresh()).draft, undefined);
-    assert.deepEqual(f.app.snapshot().mailHolds, [id]);
-  }
+  f.listing.title = "AI Product Engineer";
+  await f.refresh();
+  const repost = f.app.snapshot().outbox[0]!;
+  assert.equal(repost.to, "team@example.org");
+  assert.match(repost.warning ?? "", /may already have emailed this company/);
+  assert.equal(repost.canApprove, false);
+  await f.app.tick();
   assert.deepEqual(f.sent, ["jobs@example.org"]);
-
-  assert.deepEqual(await f.app.act({ type: "mailNotSent", id }), {});
-  assert.deepEqual(f.app.snapshot().mailHolds, []);
-  assert.match(f.app.snapshot().activity[0]?.detail ?? "", /not sent/);
-  assert.match((await f.app.act({ type: "mailNotSent", id })).error ?? "", /no unconfirmed email/);
-  assert.equal((await f.refresh()).stage, "applied");
-  assert.deepEqual(f.sent, ["jobs@example.org", "team@example.org"]);
 });
 
-test("a crash during the send holds the opening and its reposts", async t => {
+test("a crash between the claim and the receipt never replays the application", async t => {
   const f = await setup(t);
-  const id = f.job().id;
   const attempted = Promise.withResolvers<void>();
-  const send = f.mail.sendOutreach;
-  f.mail.sendOutreach = () => { attempted.resolve(); return new Promise(() => {}); };
-  void f.refresh();
+  f.mail.sendOutreach = message => {
+    f.sent.push(message.to);
+    attempted.resolve();
+    return new Promise(() => {});
+  };
+  void f.sendDue();
   await attempted.promise;
   f.restart();
-  f.mail.sendOutreach = send;
-  assert.deepEqual(f.app.snapshot().mailHolds, [id]);
-  f.repost();
-  await f.expectNoOutreach();
-});
-
-for (const title of ["Full-stack AI Engineer", "AI Product Engineer"]) {
-  test(`an unconfirmed email holds a repost titled ${title} after the listing is renamed`, async t => {
-    const f = await setup(t);
-    await loseReceipt(f);
-    f.listing.title = "AI Product Engineer";
-    assert.equal((await f.refresh()).title, "AI Product Engineer");
-    f.repost();
-    Object.assign(f.listing, { title, applyUrl: "https://apply.example.org/2" });
-    const repost = await f.refresh();
-    assert.equal(repost.matches[0]?.bucket, "strong");
-    assert.equal(repost.draft, undefined);
-    assert.deepEqual(f.sent, ["jobs@example.org"]);
-  });
-}
-
-// dffbe75 stored delivery attempts before Kite tracked holds.
-const earlierVersion = `
-  DROP TABLE mail_holds; DROP TABLE group_stops;
-  DROP TABLE prospects; DROP TABLE outbox; DROP TABLE client_runs; DROP TABLE suppressions;
-  PRAGMA user_version = 0;
-`;
-
-for (const invitation of [undefined, "careers@example.org"]) {
-  test(`an unknown delivery from an earlier release is held after its address ${invitation ? "changed" : "disappeared"}`, async t => {
-    const f = await setup(t);
-    const id = await loseReceipt(f);
-    f.listing.invitation = invitation;
-    assert.equal((await f.refresh()).invitation, invitation);
-    const other = { ...f.job(), title: "Platform Engineer", url: "https://jobs.example.org/post-3", applyUrl: undefined };
-    f.restart((store, db) => {
-      store.put("opportunities", { ...other, id: "tracked", stage: "applied" });
-      store.put("opportunities", { ...other, id: "elsewhere", company: "Pine Studio" });
-      db.exec(earlierVersion);
-    });
-    assert.deepEqual(f.app.snapshot().mailHolds, [id]);
-    f.repost();
-    assert.equal((await f.refresh()).draft, undefined);
-    assert.deepEqual(f.sent, ["jobs@example.org"]);
-  });
-}
-
-test("an unknown delivery from an earlier version is held once", async t => {
-  const f = await setup(t);
-  const id = await loseReceipt(f);
-  // Two more openings share the address. Kite wrote a note for one, so either could have been emailed.
-  const sibling = { ...f.job(), id: "sibling", title: "Platform Engineer", url: "https://jobs.example.org/post-3", applyUrl: undefined };
-  f.restart((store, db) => {
-    store.put("opportunities", sibling);
-    store.put("opportunities", { ...sibling, id: "unwritten", draft: undefined });
-    store.claimOutreach("group-example", "WhatsApp", 1, 5);
-    db.exec(earlierVersion);
-  });
-  assert.deepEqual(f.app.snapshot().mailHolds.sort(), [id, "sibling"].sort());
-  f.repost();
-  assert.equal((await f.refresh()).draft, undefined);
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+  assert.equal(f.app.snapshot().outbox[0]?.stopped, "Gmail didn't confirm this one. Check your Sent folder.");
+  assert.equal(f.app.snapshot().deliveries[0]?.status, "unknown");
+  assert.equal(f.app.snapshot().outreach.email, true);
+  await f.app.tick();
   assert.deepEqual(f.sent, ["jobs@example.org"]);
-
-  assert.deepEqual(await f.app.act({ type: "mailNotSent", id }), {});
-  f.restart();
-  assert.deepEqual(f.app.snapshot().mailHolds, ["sibling"]);
-  assert.equal((await f.refresh()).stage, "applied");
 });
 
-test("a confirmed or rejected email leaves no unconfirmed hold", async t => {
+for (const status of ["confirmed", "unknown"] as const) {
+  test(`an earlier ${status} delivery warns on a repost even when the original address was lost`, async t => {
+    const f = await setup(t);
+    const at = Date.UTC(2025, 11, 3, 12);
+    f.restart((store, db) => {
+      const key = "email-" + fingerprint("earlier@example.test");
+      store.claimOutreach(key, "Application · ORBIT Workshop LLC", at, 5);
+      store.recordDelivery("outreach-" + key, status);
+      for (let i = 0; i < 55; i++) store.claim("draft-" + i, "Unrelated", at + i);
+      db.exec("DROP TABLE outbox; DROP TABLE suppressions; CREATE TABLE mail_holds(id TEXT PRIMARY KEY, data TEXT);");
+    });
+    assert.equal(f.app.snapshot().outreach.email, true);
+    f.repost();
+    f.listing.invitation = "new@other.test";
+    await f.refresh();
+    const item = f.app.snapshot().outbox[0]!;
+    assert.match(item.warning ?? "", /this company on 3 December 2025/);
+    assert.equal(item.warning?.includes("may already"), status === "unknown");
+    assert.deepEqual(f.sent, []);
+    await f.approve();
+    await f.app.tick();
+    assert.deepEqual(f.sent, ["new@other.test"]);
+  });
+}
+
+test("a confirmed delivery applies the job and a failed upload allows another address", async t => {
   const confirmed = await setup(t);
-  assert.equal((await confirmed.refresh()).stage, "applied");
-  assert.deepEqual(confirmed.app.snapshot().mailHolds, []);
+  assert.equal((await confirmed.sendDue()).stage, "applied");
 
   const f = await setup(t);
   const send = f.mail.sendOutreach;
   f.mail.sendOutreach = async () => { throw new AttachmentError("Upload failed. No email was sent."); };
-  await f.refresh();
-  assert.deepEqual(f.app.snapshot().mailHolds, []);
+  await f.sendDue();
   assert.equal(f.app.snapshot().deliveries[0]?.status, "failed");
   f.mail.sendOutreach = send;
   f.repost();
-  assert.equal((await f.refresh()).stage, "applied");
+  assert.equal((await f.sendDue()).stage, "applied");
   assert.deepEqual(f.sent, ["team@example.org"]);
 });
 
@@ -351,3 +307,191 @@ for (const type of ["mailDraft", "applicationFiles"]) {
     });
   }
 }
+
+test("a public invitation only prepares one confirmed example, with a ten-minute undo period", async t => {
+  const f = await setup(t);
+  const run = t.mock.method(f.agent, "run");
+  await f.refresh();
+  const item = f.app.snapshot().outbox[0]!;
+  assert.equal(item.state, "waiting");
+  assert.equal(item.source, f.listing.url);
+  assert.equal(item.to, f.listing.invitation);
+  assert.ok(f.app.snapshot().settings.profile.evidence.includes(item.proof));
+  const input = run.mock.calls[0]!.arguments[0].input;
+  assert.ok(input && typeof input === "object" && "evidence" in input);
+  assert.deepEqual(input.evidence, [item.proof]);
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  const { id, fingerprint } = item;
+  assert.deepEqual(await f.app.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+  f.advance(599_999 / 3_600_000);
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  assert.deepEqual(await f.app.act({ type: "undo", id }), {});
+  f.advance(1);
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+});
+
+test("pause or revocation during a real adapter upload prevents Gmail dispatch", async t => {
+  for (const command of [{ type: "pause", paused: true }, { type: "outreach", email: false, group: "" }]) {
+    const f = await setup(t);
+    const mail = createComposio({ apiKey: "fixture", userId: "example", connectedAccountId: "example",
+      digestRecipient: "owner@example.org" });
+    f.mail.sendOutreach = mail.sendOutreach;
+    const requests: string[] = [];
+    const mock = t.mock.method(globalThis, "fetch", async (request: Request) => {
+      requests.push(request.method);
+      if (request.method === "PUT") {
+        await f.app.act(command);
+        return new Response(null);
+      }
+      return Response.json({ key: "fixture", new_presigned_url: "https://s3.amazonaws.com/fixture" });
+    });
+    await f.sendDue();
+    mock.mock.restore();
+    assert.deepEqual(requests, ["POST", "PUT"]);
+    assert.equal(f.app.snapshot().deliveries[0]?.status, "failed");
+    assert.equal(f.job().stage, "new");
+  }
+});
+
+test("a scan in progress cannot undo a successful delivery, and undo loses after the claim", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.source.fetch = async () => { started.resolve(); await release.promise; return [f.listing]; };
+  const scan = f.app.act({ type: "scan" });
+  await started.promise;
+  assert.deepEqual(await f.app.act({ type: "notes", id: f.job().id, notes: "Keep the referral" }), {});
+  let undo: string | undefined;
+  f.mail.sendOutreach = async message => {
+    undo = (await f.app.act({ type: "undo", id: f.app.snapshot().outbox[0]!.id })).error;
+    f.sent.push(message.to);
+    return { id: "receipt", threadId: "abc" };
+  };
+  await f.app.tick();
+  release.resolve();
+  await scan;
+  assert.ok(undo);
+  assert.deepEqual(f.sent, ["jobs@example.org"]);
+  assert.equal(f.job().stage, "applied");
+  assert.equal(f.job().sentThread?.id, "abc");
+  assert.equal(f.job().notes, "Keep the referral");
+});
+
+test("manual preparation, mailbox, résumé, grant and signature changes block approved applications", async t => {
+  for (const change of ["manual", "account", "resume", "grant", "name"]) {
+    const f = await setup(t);
+    await f.refresh();
+    await f.approve();
+    const settings = f.app.snapshot().settings;
+    if (change === "account") f.app.changeMail(f.mail, "owner@example.org", "second");
+    if (change === "resume") await f.app.act({ type: "applicationResume", file: null });
+    if (change === "grant") await f.app.act({ type: "outreach", email: false, group: "" });
+    if (change === "name") await f.app.act({ type: "configure", settings: { ...settings,
+      profile: { ...settings.profile, name: "Avery" } } });
+    if (change === "manual") await f.app.act({ type: "saveBrief", id: f.job().id,
+      request: { letter: true, cv: false, brief: "", questions: [] } });
+    await f.app.tick();
+    assert.deepEqual(f.sent, [], change);
+    assert.equal(f.app.snapshot().deliveries.length, 0);
+  }
+});
+
+test("a changed warning invalidates both a stale approval request and an approved message", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  const { id, fingerprint: original } = f.app.snapshot().outbox[0]!;
+  function previous(label: string, at: number, address: string) {
+    const key = "email-" + fingerprint(address);
+    f.store.claimOutreach(key, label, at, 5);
+    f.store.recordDelivery("outreach-" + key, "unknown");
+  }
+  previous("Orbit Workshop", 1, "archived@other.test");
+  assert.ok((await f.app.act({ type: "approve", items: [{ id, fingerprint: original }] })).error);
+  await f.approve();
+  previous("Other label", 86_400_001, "jobs@example.org");
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  const latest = f.app.snapshot().outbox[0]!;
+  assert.match(latest.warning ?? "", /this address/);
+  assert.notEqual(latest.fingerprint, original);
+  assert.equal(latest.canApprove, false);
+});
+
+test("a delayed send checks the opening again and undo still wins before claim", async t => {
+  for (const change of ["withdraw", "undo"]) {
+    const f = await setup(t);
+    await f.refresh();
+    await f.approve();
+    f.advance(1);
+    const id = f.app.snapshot().outbox[0]!.id;
+    f.source.verify = async () => {
+      if (change === "withdraw") return null;
+      await f.app.act({ type: "undo", id });
+      return f.listing;
+    };
+    await f.app.tick();
+    assert.deepEqual(f.sent, []);
+    assert.equal(f.app.snapshot().outbox[0]?.state, change === "withdraw" ? "stopped" : "waiting");
+    assert.equal(f.app.snapshot().deliveries.length, 0);
+  }
+});
+
+test("a running writer preserves concurrent pipeline changes while the outbox delivers another application", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  const application = f.job();
+  const job = { ...application, id: "other", externalId: "other", company: "Elm Studio",
+    url: "https://example.test/other", applyUrl: undefined, invitation: undefined, draft: undefined, review: undefined };
+  f.store.put("opportunities", job);
+  const run = f.agent.run;
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.agent.run = async (request, signal) => {
+    started.resolve();
+    await release.promise;
+    return run(request, signal);
+  };
+  const draft = f.app.act({ type: "write", id: job.id });
+  await started.promise;
+  f.mail.sendOutreach = async message => { f.sent.push(message.to); return { id: "sent", threadId: "abc" }; };
+  await f.app.tick();
+  const sent = f.job();
+  assert.equal(sent.stage, "applied");
+  assert.equal(sent.sentThread?.id, "abc");
+  const fields = { saved: true, notes: "A new note", stage: sent.stage, stageAt: sent.stageAt, sentThread: sent.sentThread };
+  f.store.update("opportunities", job.id, current => ({ ...current, ...fields }));
+  release.resolve();
+  assert.deepEqual(await draft, {});
+  const saved = f.store.get("opportunities", job.id)!;
+  assert.ok(saved.draft);
+  assert.deepEqual(saved, { ...saved, ...fields });
+  assert.deepEqual(f.sent, ["jobs@example.org"]);
+});
+
+test("the first review and every edited review ask about both PDFs and supply the listing title and text", async t => {
+  const f = await setup(t);
+  const calls = t.mock.method(f.agent, "run");
+  await f.refresh();
+  const item = f.app.snapshot().outbox[0]!;
+  assert.deepEqual(await f.app.act({ type: "editOutgoing", id: item.id, version: item.version,
+    messages: [{ ...item.messages[0], subject: "New subject" }] }), {});
+  const edited = f.app.snapshot().outbox[0]!;
+  assert.deepEqual(await f.app.act({ type: "reviewOutgoing", id: edited.id, version: edited.version }), {});
+  const reviews = calls.mock.calls.flatMap(call => {
+    const input = call.arguments[0].input;
+    return input && typeof input === "object" && "task" in input && "evidence" in input ? [input] : [];
+  });
+  assert.equal(reviews.length, 2);
+  for (const review of reviews) {
+    assert.match(String(review.task), /résumé and a cover letter as PDF files/);
+    assert.match(String(review.task), /revise.*title or description.*refuses files.*plain text/);
+    assert.ok(Array.isArray(review.evidence));
+    assert.ok(review.evidence.some(value => value.includes(f.listing.title) && value.includes(f.listing.description)));
+  }
+});

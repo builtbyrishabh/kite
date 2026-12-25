@@ -1,14 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Prospect } from "../core/clients/model.ts";
 import type { Outgoing } from "../core/outbox.ts";
-import type { ClientRun, Conversation, Outreach, Activity, Chat, MailHold, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
+import type { ClientRun, Conversation, Outreach, Activity, Chat, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
 import { readSettings, settingsSchema } from "../core/model.ts";
-import { companyKey } from "../core/opening-key.ts";
-import { fingerprint } from "../core/review.ts";
-
 type Records = {
   prospects: Prospect; outbox: Outgoing; client_runs: ClientRun;
-  conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat; mail_holds: MailHold;
+  conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat;
 };
 type Table = keyof Records;
 
@@ -35,7 +32,6 @@ export class Store {
       CREATE TABLE IF NOT EXISTS group_stops (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS opportunities (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS mail_holds (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS scans (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS notices (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS activity (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -49,24 +45,6 @@ export class Store {
       UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
       UPDATE scans SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
     `);
-    const version = Number(this.#db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version === 0) this.#holdEarlierMail();
-  }
-
-  // A listing can lose or change its address. Check the company too, once, so a released hold stays released.
-  #holdEarlierMail() {
-    this.atomic(() => {
-      const unknown = this.#db.prepare("SELECT key, label FROM deliveries WHERE key LIKE 'outreach-email-%' AND status='unknown'").all();
-      const keys = new Set(unknown.map(row => row.key));
-      const companies = new Set(unknown.map(row => companyKey(String(row.label).replace("Application · ", ""))));
-      for (const job of unknown.length ? this.list("opportunities") : []) {
-        if (!job.draft) continue;
-        const addressed = job.invitation && keys.has("outreach-email-" + fingerprint(job.invitation.toLowerCase()));
-        const untracked = job.stage === "new" || job.stage === "closed";
-        if (addressed || (untracked && companies.has(companyKey(job.company)))) this.holdMail(job);
-      }
-      this.#db.exec("PRAGMA user_version = 1");
-    });
   }
 
   close() { this.#db.close(); }
@@ -120,6 +98,21 @@ export class Store {
     return keys.some(key => check.get(key));
   }
 
+  mailHistory() {
+    return this.#db.prepare(`SELECT key, label, at, status FROM deliveries
+      WHERE (key LIKE 'outreach-email-%' OR key LIKE 'outreach-reply-%')
+      AND status IN ('unknown','confirmed') ORDER BY at DESC, rowid DESC`).all().map(row =>
+      ({ key: String(row.key), label: String(row.label), at: Number(row.at), status: String(row.status) }));
+  }
+
+  releaseContact(domain: string) {
+    this.#db.prepare("DELETE FROM suppressions WHERE key=?").run("first:" + domain);
+  }
+
+  hasDelivery(key: string) {
+    return !!this.#db.prepare("SELECT 1 FROM deliveries WHERE key=?").get(key);
+  }
+
   sentToday(now: number) {
     return Number(this.#db.prepare(outreachAttempts).get(now)?.count);
   }
@@ -160,15 +153,6 @@ export class Store {
     this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
   }
 
-  // Keep the role as listed when Kite wrote. A later update can rename it.
-  holdMail({ id, company, title, url, applyUrl }: Opportunity) {
-    this.put("mail_holds", { id, company, title, url, applyUrl });
-  }
-
-  releaseMail(id: string) {
-    return this.#db.prepare("DELETE FROM mail_holds WHERE id=?").run(id).changes === 1;
-  }
-
   // Only earlier versions added rows here.
   repliesStopped(id: string) {
     return Boolean(this.#db.prepare("SELECT 1 FROM group_stops WHERE id=?").get(id));
@@ -176,6 +160,12 @@ export class Store {
 
   lastAttempt(prefix: string) {
     return Number(this.#db.prepare("SELECT MAX(at) AS at FROM deliveries WHERE key LIKE ?").get(prefix + "%")?.at ?? 0);
+  }
+
+  nextOutreachSlot(limit: number) {
+    const row = this.#db.prepare(`SELECT at FROM deliveries WHERE key LIKE 'outreach-%'
+      ORDER BY at DESC LIMIT 1 OFFSET ?`).get(limit - 1);
+    return row && Number(row.at) + 86_400_000;
   }
 
   claimOutreach(key: string, label: string, at: number, limit: number) {

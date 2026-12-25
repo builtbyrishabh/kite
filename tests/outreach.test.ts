@@ -78,6 +78,7 @@ function groupDesk(t: TestContext, reply = async (id: string, _signal: AbortSign
     get status() { return db.list("conversations").map(c => c.status); },
     restart() { db.close(); db = new Store(file); },
     poll(messages: GroupMessage[], now = Math.max(...messages.map(m => m.at)), target = group, account = "linked") {
+      db.allow({ group: target });
       return qualifyGroup({
         async account() { return account; }, async read() { return messages; },
         reply(to, id, _text, signal) { replies.push(to === group.id ? id : to + "/" + id); return reply(id, signal); },

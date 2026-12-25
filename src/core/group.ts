@@ -32,6 +32,8 @@ export async function qualifyGroup(chat: GroupChat, group: NonNullable<Outreach[
   };
   for (const [person, said] of Map.groupBy(messages, m => m.author)) {
     signal.throwIfAborted();
+    // The user can turn replies off while one is on its way.
+    if (db.outreach().group?.since !== group.since) return;
     const author = fingerprint([group.id, person]);
     // The same message can come back under a new sender ID.
     const ids = said.map(m => fingerprint([group.id, m.id]));

@@ -32,6 +32,10 @@ export function readJobs<T>(
   return [...jobs.values()];
 }
 
+export function tidy(text: string) {
+  return text.replace(/[^\S\n]+/g, " ").replace(/ *\n\s*/g, "\n").trim();
+}
+
 // Render only the returned text as text. Never evaluate a feed's markup or embedded links.
 export function plainText(html: string) {
   let skip = false;
@@ -41,7 +45,7 @@ export function plainText(html: string) {
     if (/^<\/(script|style)>/i.test(part)) skip = false;
     return /^<\/?(p|li|br|h[1-6]|div|tr)\b/i.test(part) ? "\n" : "";
   }).join("");
-  return decodeHTML(text).replace(/[^\S\n]+/g, " ").replace(/ *\n\s*/g, "\n").trim();
+  return tidy(decodeHTML(text));
 }
 
 export function isoDate(value?: string | number | null): string | undefined {

@@ -37,8 +37,17 @@ function origin(value: string) {
   return site;
 }
 
+// Preserve obfuscation markers that would otherwise disappear as HTML tags.
+export function postText(html: string) {
+  return plainText(html.replace(/<\s*(at|dot|@|\.)\s*>/gi, "[$1]"));
+}
+
+const at = String.raw`[@＠]|(?<=\w)\(a\)(?=\w)|[\p{Ps}<\p{Pd}]\s*(?:at|[@＠])\s*[\p{Pe}>\p{Pd}]`;
+const dot = String.raw`\s*(?:[\p{Ps}<\p{Pd}]\s*(?:dot|\.)\s*[\p{Pe}>\p{Pd}]|\bdot\b)\s*|\.`;
+const ending = String.raw`(?:${dot})[\w-]+`;
+const email = new RegExp(String.raw`\b[\w.+-]{1,64}\s*(?:(?:${at})\s*[\w-]+(?:${ending})*|(?:\bat\b|\(a\))\s*[\w-]+(?:${ending})+)`, "giu");
+
 export function redactEmails(text: string) {
-  const email = /\b[\w.+-]{1,64}\s*(?:\[at\]|\(at\)|\bat\b|@)\s*[\w-]+(?:\s*(?:\[dot\]|\(dot\)|\bdot\b|\.)\s*[\w-]+)+/gi;
   return text.replace(email, "[contact omitted]");
 }
 
@@ -46,34 +55,48 @@ export function siteKey(site: string) {
   return new URL(site).hostname.replace(/^www\./, "");
 }
 
-export function domainLabel(site: string) {
-  const host = new URL(site).hostname;
-  const labels = host.split(".");
+function domain(host: string) {
   const compound = /\.(?:(?:co|com|org|net)\.[a-z]{2}|example\.test)$/.test(host);
-  return labels.at(compound ? -3 : -2) ?? "";
+  return host.split(".").slice(compound ? -3 : -2).join(".");
 }
 
 function compact(name: string) {
   return name.toLowerCase().replace(/[^\p{L}\d]/gu, "");
 }
 
+function variant(brand: string, host: string, label: string) {
+  const expanded = brand.replaceAll("&", "and");
+  const name = compact(expanded);
+  const root = compact(expanded.replace(/\s+(?:labs|technologies|software)$/i, ""));
+  if (compact(host) === name || label === name || label.replace(/(?:labs|technologies|software)$/, "") === root) return true;
+  return name.replace(/\d/g, "").length >= 3
+    && (label.replace(/^(?:get|go|try|join|use)/, "") === name || label.replace(/(?:hq|app)$/, "") === name);
+}
+
 export function companySite(company: string, html: string, primary?: string | null) {
   const site = primary && origin(primary);
   if (site) return site;
-  const brand = company.replace(/,?\s+(?:inc|llc|ltd|gmbh|corp)\.?$/i, "");
+  const brand = company.replace(/,?\s+(?:inc|llc|ltd|gmbh|corp|b\.v)\.?$/i, "");
   const name = compact(brand);
   if (!name) return;
-  // HN truncates visible link labels. Prefer the actual target, even when the label looks like a URL.
+  // HN truncates visible link labels. Prefer the actual target.
   const targets = html.replace(/<a\b[^<>]*?\bhref=["']([^"']+)["'][^<>]*>[^<>]*<\/a>/gi, " $1 ");
-  let match: string | undefined;
-  for (const token of redactEmails(plainText(targets)).split(/[\s<>"'|]+/)) {
-    const value = token.replace(/^[([]/, "").replace(/[),.;\]]+$/, "");
-    if (!value.includes(".")) continue;
-    const candidate = origin(/^https?:\/\//i.test(value) ? value : "https://" + value);
+  const sites = new Map<string, string>();
+  for (const token of redactEmails(postText(targets)).split(/[\s<>"'|]+/)) {
+    const value = token.replace(/^[([]/, "").replace(/[),.;:!?\]]+$/, "");
+    const candidate = origin(value);
     if (!candidate) continue;
-    const host = siteKey(candidate);
-    if (brand.includes(".") ? host !== brand.toLowerCase() : compact(domainLabel(candidate)) !== name) continue;
-    if (match && siteKey(match) !== host) return;
+    const key = domain(siteKey(candidate));
+    const previous = sites.get(key);
+    if (!previous || candidate.length < previous.length) sites.set(key, candidate);
+  }
+  const namedDomain = /^[\w-]+(?:\.[\w-]+)+$/.test(brand);
+  let match: string | undefined;
+  for (const [host, candidate] of sites) {
+    const label = compact(host.split(".")[0] ?? "");
+    const exact = namedDomain ? host === brand.toLowerCase() : label === name;
+    if (!exact && (namedDomain || sites.size !== 1 || !variant(brand, host, label))) continue;
+    if (match) return;
     match = candidate;
   }
   return match;
