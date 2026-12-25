@@ -1,3 +1,4 @@
+import { approach } from "../core/approach.ts";
 import type { Role, Snapshot } from "../core/model.ts";
 import type { Target } from "./queue.ts";
 import { counted } from "./words.ts";
@@ -6,7 +7,7 @@ export type Event = {
   key: string; at: number; title: string; copy?: string; target: Target;
   problem?: true; notice?: string; // Notice: the shortlist to mark as read
 };
-export type Records = Pick<Snapshot, "activity" | "clientRun" | "deliveries" | "inbox" | "jobs" | "prospects" | "scans" | "settings">;
+export type Records = Pick<Snapshot, "activity" | "clientRun" | "deliveries" | "inbox" | "jobs" | "outbox" | "prospects" | "scans" | "settings">;
 
 const day = 86_400_000;
 const log: Target = { page: "Team", view: "log" };
@@ -40,6 +41,16 @@ function answers({ jobs, prospects }: Records) {
   return events;
 }
 
+// The outbox keeps why an email stopped, and the log keeps when.
+function returned({ activity, outbox }: Records) {
+  return outbox.flatMap((item): Event[] => {
+    if (item.owner.type !== "prospect" || !item.inbound?.startsWith("bounced:")) return [];
+    const row = activity.find(({ detail }) => detail === `${item.label} · ${item.stopped}`);
+    return row ? [{ key: "returned-" + item.id, at: row.at, title: `The email to ${item.label} came back`,
+      copy: "Look for another way to reach them.", target: { client: item.owner.id }, problem: true }] : [];
+  });
+}
+
 function runs({ clientRun, scans, settings }: Records) {
   const events: Event[] = [];
   const every = settings.intervalHours * 3_600_000;
@@ -66,16 +77,27 @@ function runs({ clientRun, scans, settings }: Records) {
   return events;
 }
 
+// Log rows about something that has an event of its own, or that the user did.
+const told = new Set(["Stopped", "Delivery failed", "Delivery unconfirmed"]);
+
+// The page that lists what a notice is about.
+function subject(ids: string[], projects: Set<string>): Target {
+  if (!ids.length) return { page: "Clients", view: "ready" };
+  return ids.every(id => projects.has(id)) ? { page: "Clients" } : { page: "Jobs", view: "strong" };
+}
+
 // The newest first. What the user did themselves is left to the full log.
 export function happened(records: Records) {
-  const events = [...answers(records), ...sends(records.deliveries), ...runs(records)];
+  const events = [...answers(records), ...returned(records), ...sends(records.deliveries), ...runs(records)];
+  const noticed = new Set(records.inbox.flatMap(notice => notice.opportunityIds));
+  const projects = new Set(records.jobs.filter(job => noticed.has(job.id) && approach(job).project).map(job => job.id));
   for (const { id, at, title, body, read, opportunityIds } of records.inbox) events.push({
     key: "notice-" + id, at, title, copy: body.split("\n").join(", "), notice: read ? undefined : id,
-    target: opportunityIds.length ? { page: "Jobs", view: "strong" } : { page: "Clients", view: "ready" },
+    target: subject(opportunityIds, projects),
   });
   records.activity.forEach(({ at, title, detail, error, role }) => {
     // A scan with silent boards is told above, with the reason.
-    if (error && title !== "Stopped" && role !== "scout") {
+    if (error && !told.has(title) && role !== "scout") {
       events.push({ key: `problem-${at}-${detail}`, at, title, copy: detail, target: log, problem: true });
     }
   });

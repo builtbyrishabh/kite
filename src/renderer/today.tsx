@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CloudMoon, CloudSun, Sun } from "lucide-react";
+import { approach } from "../core/approach.ts";
 import type { Role } from "../core/model.ts";
 import { AnswerCard, Approvals, Batches, BeforeSending, EmailCard } from "./approvals.tsx";
 import { happened, progress, type Event } from "./history.ts";
 import { needsYou, type Target, type Task } from "./queue.ts";
-import { StatusLine } from "./status.tsx";
+import { StatusLine, useNotReady } from "./status.tsx";
 import { Avatar, current, moment, More, Section, since, Time, useActions } from "./ui.tsx";
 import { counted } from "./words.ts";
 import { useData } from "./workspace.ts";
@@ -34,21 +35,29 @@ function useOpen() {
   };
 }
 
+// Counted by the page that lists them: a project that a client posted is under Clients.
 function useStrongMatches() {
   const jobs = useData(data => data.jobs);
-  return useMemo(() => jobs.filter(job => current(job) && job.matches[0]?.bucket === "strong").length, [jobs]);
+  return useMemo(() => {
+    const strong = jobs.filter(job => current(job) && job.matches[0]?.bucket === "strong");
+    const projects = strong.filter(job => approach(job).project).length;
+    return { jobs: strong.length - projects, projects };
+  }, [jobs]);
 }
 
 function Greeting({ count }: { count: number }) {
   const name = useData(data => data.settings.profile.name);
   const strong = useStrongMatches();
+  const matches = [strong.jobs && counted(strong.jobs, "strong job match", "strong job matches"),
+    strong.projects && counted(strong.projects, "client project")].filter(Boolean).join(" and ");
+  const blocked = useNotReady().length > 0;
   const hour = new Date().getHours();
   const Weather = hour < 6 || hour >= 18 ? CloudMoon : hour < 12 ? Sun : CloudSun;
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   return <div className="hero today-hero">
     <div className="dateline"><Weather size={16} aria-hidden/>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</div>
     <h1>{greeting}, {name.split(" ")[0]}.</h1>
-    <p>{count ? `${counted(count, "thing needs", "things need")} you.` : "Nothing needs you right now."}{strong > 0 && ` ${counted(strong, "strong job match", "strong job matches")} to look at.`}</p>
+    <p>{count ? `${counted(count, "thing needs", "things need")} you.` : blocked ? "Your team can’t work yet. See what to do below." : "Nothing needs you right now."}{matches && ` ${matches} to look at.`}</p>
   </div>;
 }
 
@@ -72,8 +81,9 @@ function NothingWaits({ children }: { children?: ReactNode }) {
   const paused = useData(data => data.paused);
   const nextScan = useData(data => data.nextScan);
   const clients = useData(data => data.settings.clients.enabled);
+  const blocked = useNotReady().length > 0;
   return <div className="empty calm">
-    <h3>Nothing needs you right now.</h3>
+    <h3>Nothing {blocked && "else "}needs you right now.</h3>
     <p>{paused ? "Kite is paused. Resume to look for new work."
       : nextScan === null ? "Scheduled scans are off, so Kite looks for work only when you ask."
       : `Kite looks for new work ${nextScan <= Date.now() ? "in a moment" : "again " + moment(nextScan)}. Replies and emails to approve appear here.`}</p>
@@ -118,7 +128,8 @@ function NeedsYou({ queue: { answers, replies, emails, tasks, setup, count } }: 
       <Approvals items={emails} noun="email">{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={tasks}/>
     {!count && <NothingWaits>
-      {strong > 0 && <button className="button" onClick={() => go("Jobs", "strong")}>See {counted(strong, "strong match", "strong matches")}</button>}
+      {strong.jobs > 0 && <button className="button" onClick={() => go("Jobs", "strong")}>See {counted(strong.jobs, "strong job match", "strong job matches")}</button>}
+      {strong.projects > 0 && <button className="button" onClick={() => go("Clients")}>See {counted(strong.projects, "client project")}</button>}
     </NothingWaits>}
     {held > 0 && <More label={`${counted(held, "company", "companies")} Kite won’t email. You can write to them yourself.`} onClick={() => go("Clients", "held")}/>}
   </section>;
@@ -173,11 +184,12 @@ function SinceAway() {
   const deliveries = useData(data => data.deliveries);
   const inbox = useData(data => data.inbox);
   const jobs = useData(data => data.jobs);
+  const outbox = useData(data => data.outbox);
   const prospects = useData(data => data.prospects);
   const scans = useData(data => data.scans);
   const settings = useData(data => data.settings);
-  const events = useMemo(() => happened({ activity, clientRun, deliveries, inbox, jobs, prospects, scans, settings }).slice(0, 5),
-    [activity, clientRun, deliveries, inbox, jobs, prospects, scans, settings]);
+  const events = useMemo(() => happened({ activity, clientRun, deliveries, inbox, jobs, outbox, prospects, scans, settings }).slice(0, 5),
+    [activity, clientRun, deliveries, inbox, jobs, outbox, prospects, scans, settings]);
   return <Section title="Since you were away" action={<More label="Full log" onClick={() => go("Team", "log")}/>}>
     {events.length ? <ul className="list tasks">{events.map(event => <EventRow key={event.key} event={event}/>)}</ul>
       : <p className="muted">Nothing yet. Replies, sends, new matches and problems will show up here.</p>}

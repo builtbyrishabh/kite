@@ -37,7 +37,7 @@ function workspace(t: TestContext) {
       page.on("request", request => {
         if (/^https?:/.test(request.url())) errors.push("Unexpected network request");
       });
-      await page.getByRole("heading", { name: "Needs you" }).waitFor();
+      await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
       const archive = join(directory, "application.zip");
       await app.evaluate(({ session }, path) => {
         session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path));
@@ -55,6 +55,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 async function openJob(page: Page, company: string) {
   await button(page, "Jobs").click();
   await page.getByRole("button", { name: new RegExp(`^${company} `) }).click();
+  await button(page, "Back").waitFor();
 }
 
 async function openProject(page: Page) {
@@ -68,6 +69,7 @@ async function openYou(page: Page, ...tabs: string[]) {
   await button(page, "Alex").click();
   for (const tab of tabs) await button(page, tab).click();
 }
+
 test("reading a business description returns a preview without changing the sample profile", async t => {
   await workspace(t)(async page => {
     const before = await page.evaluate(() => window.kite.snapshot());
@@ -150,7 +152,7 @@ test("a recruiter search becomes a verified board application with a separate in
     await button(page, "Follow board").click();
     await button(page, "Follow and scan").click();
     await page.getByText("Cedar Works", { exact: true }).waitFor();
-    await button(page, "Web search").click();
+    await openYou(page, "Searches and sources", "Web search");
     await button(page, "Search the web").click();
     await button(page, "Open existing").click();
     await button(page, "Prepare application").click();
@@ -271,7 +273,7 @@ test("resume a paused brief after relaunch and keep the clarification out of Pro
     await page.getByText("Documents reviewed", { exact: true }).waitFor();
     assert.ok((await page.getByLabel("Letter body").inputValue()).includes(fact));
     await page.getByRole("button", { name: /^Today/ }).click();
-    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
     assert.equal(await question.count(), 0);
     await button(page, "Alex").click();
     assert.equal(await page.evaluate(() => [...document.querySelectorAll("textarea")].some(row => row.value.includes("missing exception"))), false);
@@ -455,15 +457,17 @@ test("pause everything, keep unsaved instructions for the scout and speak to the
     await button(page, "Pause everything").waitFor();
     assert.equal((await state()).paused, false);
 
+    const scout = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Scout" }) });
+    const instructions = scout.getByLabel("Custom instructions");
     await page.getByRole("button", { name: /Scout found/ }).click();
-    await page.getByLabel("Custom instructions").fill("Check for timezone overlap.");
-    await page.getByLabel("Autonomy").selectOption("manual");
+    await instructions.fill("Check for timezone overlap.");
+    await scout.getByLabel("Autonomy").selectOption("manual");
     await page.getByRole("button", { name: /^Today/ }).click();
-    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
     assert.notEqual((await state()).nextScan, null);
     await button(page, "Team").click();
-    await page.getByText("Scout settings").click();
-    assert.equal(await page.getByLabel("Custom instructions").inputValue(), "Check for timezone overlap.");
+    await scout.getByText("Scout settings").click();
+    assert.equal(await instructions.inputValue(), "Check for timezone overlap.");
     await button(page, "Save Scout").click();
     await page.getByText("Scout updated").waitFor();
     const saved = await state();
@@ -540,7 +544,7 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     assert.equal(await page.getByLabel("How you describe your work").inputValue(), "User Experience Designer");
     assert.equal(await skills.inputValue(), "Design systems, Figma, UX research");
     await button(page, "Explore with sample data").click();
-    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
     await openProject(page);
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
@@ -574,7 +578,8 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     await page.getByLabel("Country code").fill("UK");
     await button(page, "Clients").click();
     await button(page, "Confirm and search").click();
-    await button(page, "Plan pitch").click();
+    await button(page, "See 1 client project").click();
+    await page.getByRole("button", { name: /Bluebird Studio.*Plan pitch/ }).click();
     await page.getByRole("heading", { name: "Ada Lane" }).waitFor();
     const live = await page.evaluate(() => window.kite.snapshot());
     assert.equal(live.settings.profile.country, "GB");

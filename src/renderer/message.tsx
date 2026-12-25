@@ -3,6 +3,7 @@ import { ArrowUpRight, CircleCheck, Pencil, ShieldAlert, ShieldCheck, Trash2 } f
 import type { Outgoing } from "../core/outbox.ts";
 import type { Snapshot } from "../core/model.ts";
 import type { Review } from "../core/review.ts";
+import { useNextSend } from "./status.tsx";
 import { date, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { useData } from "./workspace.ts";
@@ -43,14 +44,15 @@ export function MessageEditor({ label, value, limit, change, children }: {
 
 const verdicts = { pass: "Checked", revise: "Needs changes", needs_context: "Needs a fact from you" };
 
-export function ReviewResult({ review, children }: { review?: Review; children?: ReactNode }) {
+export function ReviewResult({ review, reason = "The Reviewer compares the text with your facts before you can approve it.", children }: {
+  review?: Review; reason?: string; children?: ReactNode;
+}) {
   const pass = review?.verdict === "pass";
   const Icon = pass ? ShieldCheck : ShieldAlert;
   return <div className={pass ? "check-result passed" : "check-result"}>
     <Icon size={17} aria-hidden/>
     <div className="grow stack">
-      <p><strong>{review ? verdicts[review.verdict] : "Not checked yet"}</strong>
-        {review ? " · " + review.summary : " · The Reviewer compares the text with your facts before you can approve it."}</p>
+      <p><strong>{review ? verdicts[review.verdict] : "Not checked yet"}</strong> · {review ? review.summary : reason}</p>
       {!!review?.findings.length && <ul className="bullets">{review.findings.map((finding, i) =>
         <li key={i}>{finding.issue} {finding.evidence}{finding.fix !== finding.issue && " " + finding.fix}</li>)}</ul>}
       {children}
@@ -65,11 +67,12 @@ function Recipient({ item }: { item: OutboxItem }) {
   const { id, type } = item.owner;
   return <dl className="recipient">
     <dt>To</dt><dd><strong>{item.to}</strong></dd>
-    <dt>{item.kind === "reply" ? "In reply to" : "Published at"}</dt>
-    <dd>{item.source.replace(/^https:\/\//, "")} <button type="button" className="link" disabled={demo}
-      title={demo ? "Sample links stay offline" : undefined}
-      onClick={() => void run(type === "prospect" ? { type: "openProspect", id, target: "contact" } : { type: "open", id, target: "listing" })}>
-      Open page<ArrowUpRight size={13} aria-hidden/></button></dd>
+    {item.kind === "reply" ? <><dt>In reply to</dt>
+      <dd>Their answer to your email{item.originalTo && ` to ${item.originalTo}`}</dd></> : <><dt>Published at</dt>
+      <dd>{item.source.replace(/^https:\/\//, "")} <button type="button" className="link" disabled={demo}
+        title={demo ? "Sample links stay offline" : undefined}
+        onClick={() => void run(type === "prospect" ? { type: "openProspect", id, target: "contact" } : { type: "open", id, target: "listing" })}>
+        Open page<ArrowUpRight size={13} aria-hidden/></button></dd></>}
     {item.attachments && <><dt>Attached</dt>
       <dd>With résumé and cover letter (PDF){resume && resume.id === item.resumeId && ` · ${resume.name}`}</dd></>}
   </dl>;
@@ -77,17 +80,23 @@ function Recipient({ item }: { item: OutboxItem }) {
 
 const day = 86_400_000;
 
-function timing(item: OutboxItem, index: number) {
+// Later than planned when Kite has to try again or the daily limit is reached.
+function goesOut(item: OutboxItem, planned: number, nextSend = 0) {
+  return Math.max(planned, item.retryAt ?? 0, nextSend);
+}
+
+function timing(item: OutboxItem, index: number, nextSend?: number) {
   const sent = item.sent[index];
   if (sent) return "Sent " + date(sent.at);
   if (item.state === "stopped" || item.state === "done") return "Not sent";
   const { after } = item.messages[index]!;
   const last = item.sent[index - 1];
-  if (last) return "Goes out " + date(Math.max(last.at + after * day, item.waitUntil ?? 0)) + " if they haven’t replied";
+  if (last) return "Goes out " + date(goesOut(item, last.at + after * day, nextSend)) + " if they haven’t replied";
   return (after === 1 ? "1 day" : after + " days") + (index === 1 ? " later" : " after that") + " if they haven’t replied";
 }
 
 function SequenceText({ item }: { item: OutboxItem }) {
+  const nextSend = useNextSend();
   const [first, ...followUps] = item.messages;
   if (!first) return null;
   return <div className="mail">
@@ -95,7 +104,7 @@ function SequenceText({ item }: { item: OutboxItem }) {
     <p className="mail-body">{first.body}</p>
     {item.sent[0] && <small>{timing(item, 0)}</small>}
     {followUps.map((message, i) => <details key={i}>
-      <summary>Follow-up {i + 1} <span className="muted">· {timing(item, i + 1)}</span></summary>
+      <summary>Follow-up {i + 1} <span className="muted">· {timing(item, i + 1, nextSend)}</span></summary>
       {message.subject !== first.subject && <p className="mail-subject"><span className="muted">Subject</span> {message.subject}</p>}
       <p className="mail-body">{message.body}</p>
     </details>)}
@@ -150,24 +159,18 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: { version: strin
   </form>;
 }
 
-// The warning is part of what you approve and not of what was checked. Without one, a different fingerprint means a change.
-export function outdated({ canApprove, fingerprint, review, warning }: OutboxItem) {
-  return review?.verdict === "pass" && !canApprove && !warning && review.fingerprint !== fingerprint;
-}
-
 function Waiting({ item }: { item: OutboxItem }) {
   const { run } = useActions();
   const busy = useData(data => data.busy);
-  const { id, version, review } = item;
-  const old = outdated(item);
-  const current = old ? undefined : review;
+  const { id, version, review, problem } = item;
+  const pass = review?.verdict === "pass";
   return <>
-    <ReviewResult review={current}>
-      {old && <p>Something changed after the last check, such as the text or your mailbox.</p>}
+    <ReviewResult review={review} reason={problem}>
       {item.proof && <details><summary>What the text relies on</summary><p>{item.proof}</p></details>}
     </ReviewResult>
+    {pass && problem && <p className="warning">{problem}</p>}
     <div className="inline wrap">
-      {(current?.verdict !== "pass" || item.warning && !item.canApprove) && <button className="button" disabled={!!busy}
+      {!pass && <button className="button" disabled={!!busy}
         onClick={() => void run({ type: "reviewOutgoing", id, version }, "Check finished")}><ShieldCheck size={15} aria-hidden/>Check again</button>}
       <button className="button" onClick={() => edits.hold(id, { version, messages: item.messages })}><Pencil size={14} aria-hidden/>Edit</button>
       <button className="link" onClick={() => {
@@ -179,20 +182,26 @@ function Waiting({ item }: { item: OutboxItem }) {
 
 function Outcome({ item }: { item: OutboxItem }) {
   const { run } = useActions();
-  const { id } = item;
+  const paused = useData(data => data.paused);
+  const nextSend = useNextSend();
+  const { id, approval, createdAt } = item;
+  const problem = item.problem && <p className="warning">{item.problem}</p>;
   switch (item.state) {
     case "waiting": return <Waiting item={item}/>;
-    case "approved": return <div className="inline wrap">
-      <span>Approved. Sending {moment(item.approval?.sendAt ?? item.createdAt)}.</span>
-      <button className="button" onClick={() => void run({ type: "undo", id }, "Not sent. The email is waiting for you again.")}>Undo</button>
-    </div>;
+    case "approved": return <>
+      {problem}
+      <div className="inline wrap">
+        <span>Approved. {paused ? "It waits until you resume Kite." : `Sending ${moment(goesOut(item, approval?.sendAt ?? createdAt, nextSend))}.`}</span>
+        {!item.pending && <button className="button" onClick={() => void run({ type: "undo", id }, "Not sent. The email is waiting for you again.")}>Undo</button>}
+      </div>
+    </>;
     case "active": return <>
-      {item.unreadable && <p className="warning">Kite can’t read this conversation in Gmail, so the follow-ups wait. Check the connection in You.</p>}
+      {problem}
       <button className="button self" onClick={() => {
         if (confirm(`Stop the follow-ups to ${item.label}?`)) void run({ type: "stopOutgoing", id }, "Follow-ups stopped");
       }}>Stop follow-ups</button>
     </>;
-    case "done": return <p className="inline muted"><CircleCheck size={16} aria-hidden/>Everything in this email is sent.</p>;
+    case "done": return <>{problem}<p className="inline muted"><CircleCheck size={16} aria-hidden/>Everything in this email is sent.</p></>;
     case "stopped": return <p className="muted">{item.stopped}</p>;
   }
 }
