@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { ArrowRight, ArrowUpRight, Check, Clipboard, MessageSquare, ShieldCheck } from "lucide-react";
-import { approach } from "../core/approach.ts";
+import { planFor } from "./jobs.tsx";
+import { MessageEditor, ReviewResult } from "./message.tsx";
+import { unsaved } from "./unsaved.ts";
 import { canPrepare, followUpDue, stale } from "../core/freshness.ts";
 import type { Introduction } from "../core/introduction.ts";
-import type { Opportunity } from "../core/model.ts";
+import type { Opportunity, Stage } from "../core/model.ts";
 import { publicOpeningUrl } from "../core/opening-key.ts";
 import { Section, Sheet, date, useKite } from "./ui.tsx";
 import { WebResearch, type ContactSource } from "./web-research.tsx";
@@ -30,17 +32,27 @@ function ContactForm({ job, source, close }: { job: Opportunity; source: Contact
       <label>Public source link<input type="url" required value={url} onChange={e => { setURL(e.target.value); setVerified(false); }} placeholder="https://…" maxLength={2000}/></label>
       {url && !publicOpeningUrl(url) && <small className="danger-text">Use a public HTTPS page without sign-in details.</small>}
       <label className="check"><input required type="checkbox" checked={verified} onChange={e => setVerified(e.target.checked)}/>I verified this person’s role for this opening.</label>
-      <small>Use public professional details only. Saved contacts stay in Kite and are excluded from writer requests. Automatic email stays off for this opening even if you later remove the contact.</small>
+      <small>Use public professional details only. Saved contacts stay in Kite and are excluded from writer requests. Kite won’t queue an application for this opening, even if you remove the contact.</small>
       <button className="primary self" disabled={!verified || !publicOpeningUrl(url) || !!data.busy}>Save contact</button>
     </form>
   </Sheet>;
 }
 
-function Message({ job, note, active }: { job: Opportunity; note: Introduction; active: boolean }) {
+type MessageText = { subject: string; body: string };
+const texts = unsaved<MessageText>();
+export function useMessage(key: string, original?: MessageText) {
+  const edit = texts.useHeld(key);
+  const { subject, body } = edit ?? original ?? { subject: "", body: "" };
+  const dirty = !!edit && (subject !== original?.subject || body !== original?.body);
+  return { subject, body, dirty, change: (next: MessageText) =>
+    texts.hold(key, next.subject === original?.subject && next.body === original.body ? undefined : next),
+    saved: () => texts.clear(key, edit) };
+}
+
+type ChangeStage = (stage: Stage) => void;
+function Message({ job, note, active, changeStage }: { job: Opportunity; note: Introduction; active: boolean; changeStage: ChangeStage }) {
   const { data, run, toast } = useKite();
-  const [body, setBody] = useState(note.draft.body);
-  const [subject, setSubject] = useState(note.draft.subject);
-  const dirty = body !== note.draft.body || subject !== note.draft.subject;
+  const { body, subject, dirty, change, saved } = useMessage(note.version, note.draft);
   const review = !dirty && active ? note.review : undefined;
   const pass = review?.verdict === "pass";
   const { version } = note;
@@ -49,11 +61,11 @@ function Message({ job, note, active }: { job: Opportunity; note: Introduction; 
     <div className="inline wrap"><h2>{labels[note.kind]}</h2>
       {active && <span className={pass ? "state good" : "state"}>{pass ? "Review passed" : dirty ? "Unsaved edits" : review ? "Needs changes" : "Awaiting review"}</span>}
     </div>
-    <label>Message subject<input maxLength={180} readOnly={!active} value={subject} onChange={e => setSubject(e.target.value)}/></label>
-    <label>Message body<textarea rows={7} maxLength={5000} readOnly={!active} value={body} onChange={e => setBody(e.target.value)}/></label>
+    {active ? <MessageEditor label="Message body" value={{ subject, body }} change={change} limit={5000}/> :
+      <div className="mail"><strong>{subject}</strong><p className="mail-body">{body}</p></div>}
     {active && <div className="inline wrap">
       {dirty ? <button className="primary" disabled={!subject.trim() || !body.trim() || !!data.busy}
-        onClick={() => void run({ type: "editIntro", id, version, body, subject }, "Saved. Review the edited message.")}>Save message</button>
+        onClick={async () => { if (await run({ type: "editIntro", id, version, body, subject }, "Saved. Review the edited message.")) saved(); }}>Save message</button>
         : <>
           {pass ? <button className="primary" disabled={!!data.busy} onClick={async () => {
             try { await navigator.clipboard.writeText(body); toast("Message copied. Nothing sent."); }
@@ -66,18 +78,13 @@ function Message({ job, note, active }: { job: Opportunity; note: Introduction; 
           }}>Rewrite</button>
         </>}
     </div>}
-    {review && <div className="panel stack">
-      <p>{review.summary}</p>
-      {review.findings.map((finding, i) => <p key={i}>{finding.fix}</p>)}
-    </div>}
+    {review && <ReviewResult review={review}/>}
     <details><summary>Check the sources</summary>
       <blockquote>{note.draft.quote}</blockquote><p>{note.draft.proof}</p>
     </details>
     {pass && note.kind !== "follow-up" && <div className="hint">
       <div className="grow"><strong>After you send it yourself</strong><p>Record the {note.kind === "pitch" ? "pitch" : "application"} to track replies and a follow-up in six days.</p></div>
-      <button className="button" disabled={!!data.busy} onClick={() => void run({
-        type: "stage", id, stage: note.kind === "pitch" ? "pitch" : "applied",
-      }, "Stage updated")}>{note.kind === "pitch" ? "Mark pitch sent" : "Mark applied"}</button>
+      <button className="button" disabled={!!data.busy} onClick={() => changeStage(note.kind === "pitch" ? "pitch" : "applied")}>{note.kind === "pitch" ? "Mark pitch sent" : "Mark applied"}</button>
     </div>}
     {note.kind === "follow-up" && followUpDue(job, Date.now()) && <RecordFollowUp job={job} dirty={dirty}/>}
   </div>;
@@ -93,10 +100,10 @@ function RecordFollowUp({ job, dirty = false }: { job: Opportunity; dirty?: bool
   </div>;
 }
 
-export function Contact({ job, prepare }: { job: Opportunity; prepare: () => void }) {
+export function Contact({ job, prepare, changeStage }: { job: Opportunity; changeStage: ChangeStage; prepare: () => void }) {
   const { data, run, go } = useKite();
   const [confirmation, setConfirmation] = useState<ContactSource>();
-  const plan = approach(job);
+  const plan = planFor(job);
   const person = job.contact ?? plan.person;
   const now = Date.now();
   const pending = job.stage === "new";
@@ -113,7 +120,7 @@ export function Contact({ job, prepare }: { job: Opportunity; prepare: () => voi
         <strong>{routes[plan.route]}</strong>{person && <span>{person.role} · {person.name}</span>}
       </div>
       {!plan.directAllowed && <p className="warning">This listing restricts direct contact. Follow the original instructions.</p>}
-      {note ? <Message key={note.version} job={job} note={note} active={canWrite}/> :
+      {note ? <Message key={note.version} job={job} note={note} active={canWrite} changeStage={changeStage}/> :
         canWrite && <div className="panel stack">
           <h2>{pending ? plan.project ? "Pitch the first deliverable" : "Introduce yourself" : "Check in once"}</h2>
           <p>{pending ? plan.project ? "Connect the client’s request to work you’ve shipped and ask one question about scope."
@@ -124,7 +131,7 @@ export function Contact({ job, prepare }: { job: Opportunity; prepare: () => voi
               ? <button className="button self" onClick={() => go("Team", "writer")}>Check Writer and Reviewer settings</button>
               : <button className="primary self" disabled={!!data.busy}
                 onClick={() => void run({ type: "writeIntro", id: job.id })}><MessageSquare size={15}/>Draft {subject}</button>}
-          <small>The message stays here. Drafting blocks automatic email for this opening. Use only a channel the recipient invites.</small>
+          <small>The message stays here. Drafting stops Kite from queuing an application for this opening. Use only a channel the recipient invites.</small>
         </div>}
       {pending && !canWrite && plan.limit !== "personal" && canPrepare(job, now) &&
         <button className="primary self" onClick={prepare}>Prepare documents<ArrowRight size={14}/></button>}

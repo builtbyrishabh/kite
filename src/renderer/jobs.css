@@ -1,0 +1,8 @@
+.row-wrap { content-visibility: auto; contain-intrinsic-block-size: auto 80px; }
+.search-summary { margin: -10px 0 16px; font-size: 13px; }
+.search-summary > span { overflow-wrap: anywhere; }
+.section-title:has(.compact) { flex-wrap: wrap; }
+.row-wrap:has(.save) .job-row .secondary { white-space: normal; overflow-wrap: anywhere; }
+@media (max-height: 700px) {
+  .brief-form .brief-actions { position: static; }
+}

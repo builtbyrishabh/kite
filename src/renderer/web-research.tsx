@@ -3,7 +3,7 @@ import { ArrowUpRight, Plus, Search } from "lucide-react";
 import { contactSuggestion, type Approach } from "../core/approach.ts";
 import type { Opportunity } from "../core/model.ts";
 import { boardFromURL, boardId, boardVacancyKey, discoveryTerm, webQuery, type Intent } from "../core/sourcing.ts";
-import { OpeningForm } from "./home.tsx";
+import { OpeningForm } from "./jobs.tsx";
 import { FollowBoard } from "./source-settings.tsx";
 import { Empty, Section, Time, useKite } from "./ui.tsx";
 

@@ -10,6 +10,7 @@ export function unsaved<T>() {
     return () => { listeners.delete(listener); };
   }
   return {
+    clear(key: string, saved: T | undefined) { if (held.get(key) === saved) this.hold(key, undefined); },
     hold(key: string, value: T | undefined) {
       const next = new Map(held);
       if (value === undefined) next.delete(key);

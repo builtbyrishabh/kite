@@ -54,7 +54,7 @@ export function ReviewResult({ review, reason = "The Reviewer compares the text 
     <div className="grow stack">
       <p><strong>{review ? verdicts[review.verdict] : "Not checked yet"}</strong> · {review ? review.summary : reason}</p>
       {!!review?.findings.length && <ul className="bullets">{review.findings.map((finding, i) =>
-        <li key={i}>{finding.issue}{finding.fix !== finding.issue && " " + finding.fix}</li>)}</ul>}
+        <li key={i}>{finding.issue} {finding.evidence}{finding.fix !== finding.issue && " " + finding.fix}</li>)}</ul>}
       {children}
     </div>
   </div>;

@@ -73,6 +73,10 @@ export function Avatar({ company }: { company: string }) {
   const initials = company.split(/[\s-]+/).slice(0, 2).map(x => x[0]).join("").toUpperCase();
   return <span className={`avatar tone-${hue}`} aria-hidden>{initials}</span>;
 }
+export function current(j: Opportunity) {
+  return j.stage === "new" && j.matches.length > 0 && !stale(j, Date.now());
+}
+
 export function FitLabel({ job }: { job: Opportunity }) {
   const fit = job.matches[0];
   if (job.source.id === "manual-opening") return <span className="muted">Added by you</span>;
@@ -81,7 +85,7 @@ export function FitLabel({ job }: { job: Opportunity }) {
   return <span className={`fit ${fit.bucket}`} title={fit.reasons.join(". ")}><ChartNoAxesColumnIncreasing size={16} />{fit.bucket === "check" ? "Worth checking" : "Strong match"}</span>;
 }
 export function Save({ job }: { job: Opportunity }) {
-  const { run } = useKite();
+  const { run } = useActions();
   const label = job.saved ? "Remove from saved" : "Save opportunity";
   return <button type="button" className={`icon save ${job.saved ? "filled" : ""}`} aria-label={label} title={label} aria-pressed={job.saved}
     onClick={() => void run({ type: "saved", id: job.id, saved: !job.saved }, job.saved ? "Removed from Saved" : "Saved for later")}>
@@ -121,11 +125,11 @@ function sourceLabel(job: Opportunity) {
   return ["Ashby", "Greenhouse"].includes(parts.at(-1)!) ? parts.at(-1) : parts[0];
 }
 
-export function Row({ job, subtitle, label, action }: { job: Opportunity; subtitle?: string; label?: string; action?: () => void }) {
-  const { show } = useKite();
+export function Row({ job, subtitle, label, action, detail }: { job: Opportunity; detail?: string; subtitle?: string; label?: string; action?: () => void }) {
+  const { show } = useActions();
   return <button className="job-row" onClick={action ?? (() => show(job))}><Avatar company={job.company}/>
     <span className="grow"><strong>{job.company}</strong> <span className="origin">{sourceLabel(job)}</span>
-      <span className="secondary">{subtitle ?? job.title}</span></span>
+      <span className="secondary">{subtitle ?? job.title}</span>{detail && <small>{detail}</small>}</span>
     {label ? <span className="mini-action">{label}<ChevronRight size={14}/></span> :
       <><span className="row-pay">{pay(job)}</span>
         {job.stage === "new" ? <FitLabel job={job}/> : <span className="state">{stageLabel[job.stage]}</span>}<ChevronRight size={15}/></>}

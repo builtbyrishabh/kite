@@ -60,6 +60,12 @@ async function openJob(page: Page, company: string) {
   await button(page, "Back").waitFor();
 }
 
+async function openProject(page: Page) {
+  await button(page, "Clients").click();
+  await page.getByRole("button", { name: /Cirrus Studio.*Posted project/ }).click();
+  await button(page, "Overview").click();
+}
+
 // Your own pages: Business, Searches and sources, Accounts and limits.
 async function openYou(page: Page, ...tabs: string[]) {
   await button(page, "Alex").click();
@@ -278,8 +284,8 @@ test("resume a paused brief after relaunch and keep the clarification out of Pro
 
 test("a letter-only chat follow-up preserves the current CV, form limits and job-specific confirmation", async t => {
   await workspace(t)(async page => {
-    await openJob(page, "Cirrus Studio");
-    await button(page, "Prepare application").click();
+    await openProject(page);
+    await button(page, "Application").click();
     await button(page, "Add a fact for this job").click();
     const fact = "I tested timeouts before release.";
     await page.getByLabel("Confirmed fact for this opening").fill(fact);
@@ -340,8 +346,8 @@ test("a pasted opening supports a CV on its own and resolves a duplicate to the 
 test("the agent brief shares only selected examples and the exact preview can be used by the CLI", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await openJob(page, "Cirrus Studio");
-    await button(page, "Prepare application").click();
+    await openProject(page);
+    await button(page, "Application").click();
     await button(page, "Preview brief for another agent").click();
     const dialog = page.getByRole("dialog");
     const preview = dialog.getByLabel("Copy preview");
@@ -380,14 +386,14 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     await page.getByText("candidate.pdf", { exact: true }).waitFor();
     await button(page, "Scan now").click();
     await page.getByText("Scan finished", { exact: true }).waitFor();
-    await openJob(page, "Cirrus Studio");
+    await openProject(page);
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
     await button(page, "Research this role").click();
     await page.getByRole("heading", { name: "Research brief" }).waitFor();
-    await button(page, "Prepare application").click();
+    await button(page, "Application").click();
     await button(page, "Prepare draft").click();
-    await page.getByRole("heading", { name: "Review passed" }).waitFor();
+    await page.getByText("Checked", { exact: true }).waitFor();
     const text = page.getByLabel("Your message");
     assert.match(await text.inputValue(), /Cirrus Studio/);
     await button(page, "Download application PDFs").click();
@@ -414,11 +420,12 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     assert.ok(!workspace.deliveries.some(delivery => delivery.key.startsWith("outreach-email-")));
     await text.fill("I built this for 70 clients. Can I send an example?");
     await button(page, "Save changes").click();
-    await page.getByRole("heading", { name: "Review required" }).waitFor();
+    await page.getByText("Not checked yet", { exact: true }).waitFor();
     assert.equal(await button(page, "Simulate draft").isDisabled(), true);
     await button(page, "Run review").click();
-    await page.getByRole("heading", { name: "Needs edits" }).waitFor();
+    await page.getByText("Needs changes", { exact: true }).waitFor();
     await page.getByLabel("Application stage").selectOption("applied");
+    await button(page, "Update stage").click();
     await page.getByText("Stage updated", { exact: true }).waitFor();
   });
   await launch(async page => {
@@ -427,7 +434,7 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     const job = page.getByRole("button", { name: /Cirrus Studio.*Applied/ });
     await job.click();
     await button(page, "Application").click();
-    assert.match(await page.getByLabel("Your message").inputValue(), /70 clients/);
+    await page.getByText(/I built this for 70 clients/).waitFor();
     await openYou(page, "Accounts and limits");
     await page.getByText("simulated", { exact: true }).waitFor();
     await button(page, "Team").click();
@@ -663,7 +670,7 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     assert.equal(await skills.inputValue(), "Design systems, Figma, UX research");
     await button(page, "Explore with sample data").click();
     await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
-    await openJob(page, "Cirrus Studio");
+    await openProject(page);
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
     await button(page, "Sample workspace").click();
@@ -743,6 +750,7 @@ test("outside applications stay in the pipeline without offering to apply again"
     await page.getByText("Waiting for a project").waitFor();
     assert.equal(await button(page, "Prepare application").count(), 0);
     await page.getByLabel("Application stage").selectOption("screening");
+    await button(page, "Update stage").click();
     await page.getByText("Stage updated", { exact: true }).waitFor();
     await page.getByRole("button", { name: /^Today/ }).click();
     await page.getByRole("button", { name: /Sample Agency.*Review screening/ }).waitFor();
@@ -767,7 +775,15 @@ test("a client pitch stays distinct from a payment until manually updated", asyn
     await page.getByText("No matching records").waitFor();
     await stages.selectOption("pitch");
     await page.getByRole("button", { name: /Sample Press.*Pitch sent/ }).click();
-    await page.getByLabel("Application stage").selectOption("paid");
+    const stage = page.getByLabel("Application stage");
+    await stage.press("ArrowDown");
+    assert.equal(await page.evaluate(async () => (await window.kite.snapshot()).jobs.find(j => j.company === "Sample Press")?.stage), "pitch");
+    await stage.selectOption("paid");
+    await button(page, "Update stage").click();
+    await button(page, "Undo").click();
+    await page.waitForFunction(async () => (await window.kite.snapshot()).jobs.find(j => j.company === "Sample Press")?.stage === "pitch");
+    await stage.selectOption("paid");
+    await button(page, "Update stage").click();
     await page.getByText("Stage updated", { exact: true }).waitFor();
     await button(page, "Back").click();
     await button(page, "Pipeline").click();
@@ -791,9 +807,11 @@ test("Today leads to separate Reddit requests and keeps a reviewed client pitch 
       await requests.filter({ hasText: kind }).getByRole("button", { name: "Track my response" }).click();
       const sheet = page.getByRole("dialog");
       assert.equal(await sheet.getByLabel("Applied through").inputValue(), channel);
-      for (const field of ["Company", "Role or project", "Public listing or employer link", "Notes"]) {
+      for (const field of ["Company", "Public listing or employer link"]) {
         assert.equal(await sheet.getByLabel(field, { exact: true }).inputValue(), "");
       }
+      assert.ok(await sheet.getByLabel("Role or project").inputValue());
+      assert.match(await sheet.getByLabel("Notes").inputValue(), /^Found in r\//);
       await sheet.getByRole("button", { name: "Close" }).click();
     }
 
@@ -821,6 +839,12 @@ test("Today leads to separate Reddit requests and keeps a reviewed client pitch 
     const body = page.getByLabel("Message body");
     await body.fill((await body.inputValue()).replace("first demo", "first prototype"));
     assert.equal(await button(page, "Copy message").count(), 0);
+    const edited = await body.inputValue();
+    await button(page, "Save opportunity").click();
+    await button(page, "Remove from saved").waitFor();
+    await button(page, "Back").click();
+    await page.getByRole("button", { name: /Cirrus Studio.*Plan pitch/ }).click();
+    assert.equal(await body.inputValue(), edited);
     await button(page, "Save message").click();
     await button(page, "Review message").waitFor();
     assert.equal(await button(page, "Mark pitch sent").count(), 0);
