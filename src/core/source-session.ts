@@ -1,4 +1,4 @@
-import { screenAgentLeads, type AgentReview } from "./agent-leads.ts";
+import { screenAgentLeads } from "./agent-leads.ts";
 import { qualifyPosts } from "./leads.ts";
 import type { Settings, Snapshot } from "./model.ts";
 import { publicOpeningUrl } from "./opening-key.ts";
@@ -15,10 +15,7 @@ export type SourceConnections = {
 // opportunities, durable scan history, alert digests and all agent requests.
 export class SourceSession {
   #connections: SourceConnections;
-  #community?: CommunityReview;
-  #results?: WebReview;
-  #team?: WebReview;
-  #agent?: AgentReview;
+  #found: Omit<Snapshot["discovery"], "reddit" | "web"> = {};
 
   constructor(connections: SourceConnections = {}) {
     this.#connections = connections;
@@ -26,17 +23,17 @@ export class SourceSession {
 
   get connected() { return typeof this.#connections.community === "object"; }
 
-  clear() {
-    this.#community = this.#results = this.#team = this.#agent = undefined;
-  }
+  clear() { this.#found = {}; }
 
   expire(now: number) {
-    const cutoff = now - 3_600_000;
     let changed = false;
-    if (this.#agent && this.#agent.at <= cutoff) { this.#agent = undefined; changed = true; }
-    if (this.#community && this.#community.at <= cutoff) { this.#community = undefined; changed = true; }
-    if (this.#results && this.#results.at <= cutoff) { this.#results = undefined; changed = true; }
-    if (this.#team && this.#team.at <= cutoff) { this.#team = undefined; changed = true; }
+    for (const key of ["community", "results", "team", "agent"] as const) {
+      const result = this.#found[key];
+      if (result && result.at <= now - 3_600_000) {
+        delete this.#found[key];
+        changed = true;
+      }
+    }
     return changed;
   }
 
@@ -46,17 +43,17 @@ export class SourceSession {
     return {
       reddit: community === "locked" ? "locked" : community ? "configured" : "off",
       web: web === "locked" ? "locked" : keyed ? "configured" : "public",
-      community: this.#community, results: this.#results, team: this.#team, agent: this.#agent,
+      ...this.#found,
     };
   }
 
   screen(json: string | null, settings: Settings, now: number) {
-    this.#agent = undefined;
-    if (json !== null) this.#agent = screenAgentLeads(json, settings, now);
+    delete this.#found.agent;
+    if (json !== null) this.#found.agent = screenAgentLeads(json, settings, now);
   }
 
   async read(settings: Settings, now: number, signal: AbortSignal) {
-    this.#community = undefined;
+    delete this.#found.community;
     const source = this.#connections.community;
     if (!source || source === "locked") throw new Error("Connect an approved Reddit app under Boards and feeds first.");
     if (!settings.communities.length) throw new Error("Choose at least one community to scan.");
@@ -77,21 +74,19 @@ export class SourceSession {
       }
     }
     signal.throwIfAborted();
-    this.#community = { id: crypto.randomUUID(), at: now, channels, leads: qualifyPosts(posts, settings, now) };
+    this.#found.community = { id: crypto.randomUUID(), at: now, channels, leads: qualifyPosts(posts, settings, now) };
   }
 
   async search(query: Pick<WebReview, "intent" | "term" | "role" | "jobId">, now: number, signal: AbortSignal) {
     const { intent, term, role } = query;
     const web = this.#connections.web;
     if (!web || web === "locked") throw new Error("Check the web search connection under Boards and feeds.");
-    if (intent === "team") this.#team = undefined;
-    else this.#results = undefined;
+    const key = intent === "team" ? "team" : "results";
+    delete this.#found[key];
     try {
       const hits = await web.search(webQuery(term, intent, role), signal);
       signal.throwIfAborted();
-      const result = { id: crypto.randomUUID(), at: now, ...query, hits };
-      if (intent === "team") this.#team = result;
-      else this.#results = result;
+      this.#found[key] = { id: crypto.randomUUID(), at: now, ...query, hits };
     } catch (error) {
       signal.throwIfAborted();
       if (error instanceof SourceError) throw error;
@@ -101,8 +96,9 @@ export class SourceSession {
 
   link(id: string, index: number, now: number) {
     this.expire(now);
-    const list = this.#community?.id === id ? this.#community.leads : this.#agent?.id === id ? this.#agent.leads
-      : [this.#team, this.#results].find(result => result?.id === id)?.hits;
+    const { community, agent, team, results } = this.#found;
+    const list = community?.id === id ? community.leads : agent?.id === id ? agent.leads
+      : [team, results].find(result => result?.id === id)?.hits;
     const url = list?.[index]?.url;
     if (!url || !publicOpeningUrl(url) || new URL(url).port) throw new Error("This result is unavailable. Refresh the search.");
     return url;
