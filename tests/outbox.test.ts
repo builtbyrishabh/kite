@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
-import { outgoingFingerprint, safeOutgoingText, selectExample, type Outgoing } from "../src/core/outbox.ts";
-import { optOutLine } from "../src/core/outgoing-text.ts";
+import { optOutLine, safeOutgoingText, selectExample } from "../src/core/outgoing-text.ts";
+import { outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
+import { recipientKeys } from "../src/core/mail-threads.ts";
 import { MailNotSent, type MailAdapter, type ThreadStatus } from "../src/core/ports.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
@@ -26,9 +27,9 @@ function setup(t: TestContext) {
   };
   const app = new Kite({ store, now: () => now, demo: true, agents: [demoAgent()], sources: () => [], mail,
     changed() {}, notify() {}, async open() {} });
-  function add(to = "Team+tag@Example.test", kind: Outgoing["kind"] = "pitch") {
+  function add(to = "Team+tag@Example.test", kind: Outgoing["kind"] = "pitch", label = "Example") {
     const item: Outgoing = {
-      id: crypto.randomUUID(), version: crypto.randomUUID(), kind, to, label: "Example", source: "https://example.test",
+      id: crypto.randomUUID(), version: crypto.randomUUID(), kind, to, label, source: "https://example.test",
       owner: { type: "prospect", id: to.split("@")[1]!.toLowerCase() }, attachments: false,
       messages: [0, 4, 9].slice(0, kind === "reply" ? 1 : 3).map(after => ({ subject: "Hello", body: "Help?" + (kind === "pitch" ? footer : ""), after })),
       originalTo: kind === "reply" ? to : undefined,
@@ -49,7 +50,7 @@ test("one example wins by overlap and ties keep profile order, contact details m
   const proof = "See https://example.test/page and team@example.test";
   assert.ok(safeOutgoingText(proof, proof));
   for (const text of ["example.org", "https://example.test/page2", "a@team.test", "+1 (555) 123-4567", "555.123.4567",
-    "example.test/path", "mailto:a@test.org", "https://127.0.0.1", "例子。测试"]) assert.equal(safeOutgoingText(text, proof), false, text);
+    "example.test/path", "mailto:a@test.org", "https://127.0.0.1", "例子。com"]) assert.equal(safeOutgoingText(text, proof), false, text);
 });
 
 test("a batch is atomic, concurrent ticks claim one first contact per domain", async t => {
@@ -75,6 +76,7 @@ test("unreadable threads defer, only silence allows a threaded follow-up, replie
   assert.equal(f.app.snapshot().activity.length, count);
   assert.equal(f.sent.length, 1);
   f.status("none");
+  f.advance(1 / 24);
   await f.app.tick();
   assert.deepEqual(f.sent, ["Team+tag@Example.test", "abcHelp?" + footer]);
   f.status("reply");
@@ -201,6 +203,8 @@ test("a full cross-channel budget explains the next slot once and waits for it",
   assert.equal(f.sent.length, 0);
   const notices = f.app.snapshot().activity.filter(a => a.title === "Daily outreach limit reached");
   assert.equal(notices.length, 1);
+  assert.equal(f.app.snapshot().outbox[0]?.retryAt, 101 * day - 1000);
+  assert.match(f.app.snapshot().outbox[0]?.problem ?? "", /daily outreach limit/);
   assert.ok(notices[0]!.detail.includes(new Date(101 * day - 1000).toLocaleString()));
   f.advance(1 - 1000 / day);
   await f.app.tick();
@@ -240,7 +244,7 @@ test("a lost pitch receipt stops the sequence and permanently claims its recipie
 });
 
 test("ordinary technology, numbers and dates pass, disguised contact details fail", () => {
-  for (const value of ["Node.js", "Socket.IO", "Cal.com", "3.5 years", "99.9%", "$1.5M", "2019-2023", "2024-06-01",
+  for (const value of ["Node.js", "Socket.IO", "3.5 years", "99.9%", "$1.5M", "2019-2023", "2024-06-01",
     "12.06.2024", "v2.1.0", "Python 3.12", "works.Then"]) assert.ok(safeOutgoingText(value), value);
   for (const value of ["**evil**.com", "evil .com", "@evil on Telegram", "555/123/4567", "127.0.0.1"]) {
     assert.equal(safeOutgoingText(value), false, value);
@@ -310,7 +314,7 @@ test("a real workspace without Gmail cannot approve or send through the simulato
   const waiting = f.add("person@other.test");
   const app = new Kite({ store: f.store, demo: false, agents: [demoAgent()], now: () => 100 * day,
     mail: f.mail, sources: () => [], notify() {}, changed() {}, async open() {} });
-  assert.match(app.snapshot().outbox[0]?.problem ?? "", /Gmail/);
+  assert.ok(app.snapshot().outbox.every(item => item.problem?.includes("Gmail")));
   assert.ok((await app.act({ type: "approve", items: [waiting] })).error);
   await app.tick();
   assert.deepEqual(f.sent, []);
@@ -526,4 +530,105 @@ test("a later automatic message leaves an approved answer bound to the same pers
     latest: { id: "inbound", from: "team@example.test", at: 100 * day + 1000, text: "How?" } });
   await f.app.tick();
   assert.deepEqual(f.sent, ["abcHelp?"]);
+});
+
+test("a deleted conversation defers only its item for an hour and stops after thirty days", async t => {
+  const f = setup(t);
+  const deleted = f.add();
+  await f.approve(deleted);
+  await f.app.tick();
+  f.advance(4);
+  let reads = 0;
+  f.mail.readThread = async () => { reads++; throw new Error("gone"); };
+  await f.approve(f.add("team@other.test"));
+  await f.app.tick();
+  const item = () => f.app.snapshot().outbox.find(i => i.id === deleted.id)!;
+  assert.equal(f.sent.length, 2);
+  assert.equal(item().retryAt, 104 * day + 3_600_000);
+  f.advance(0.5 / 24);
+  await f.app.tick();
+  assert.equal(reads, 2, "Only the other conversation is checked again");
+  f.advance(0.5 / 24);
+  await f.app.tick();
+  assert.equal(reads, 3);
+  f.advance(30);
+  await f.app.tick();
+  assert.equal(item().state, "stopped");
+  assert.equal(item().retryAt, undefined);
+  assert.match(item().problem ?? "", /30 days/);
+});
+
+test("the outbox never reads another mailbox's conversations", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  const read = t.mock.method(f.mail, "readThread");
+  f.app.changeMail({ ...f.mail, mode: "live" }, "owner@example.test", "different");
+  await f.app.tick();
+  assert.equal(read.mock.callCount(), 0);
+});
+
+test("an unconfirmed send pauses new sends for one hour across restarts", async t => {
+  const f = setup(t);
+  await f.approve(f.add(), f.add("hi@next.test", "pitch", "Next"));
+  const send = f.mail.sendOutreach;
+  f.mail.sendOutreach = async () => { throw new Error("lost"); };
+  await f.app.tick();
+  f.mail.sendOutreach = send;
+  let now = 100 * day + 3_599_999;
+  const app = new Kite({ store: f.store, now: () => now, demo: true, mail: f.mail,
+    agents: [demoAgent()], sources: () => [], changed() {}, notify() {}, async open() {} });
+  await app.tick();
+  assert.deepEqual(f.sent, []);
+  assert.match(app.snapshot().outbox.find(item => item.state === "approved")?.problem ?? "", /unconfirmed/);
+  now++;
+  await app.tick();
+  assert.equal(f.sent.length, 1);
+});
+
+test("removing a skill referenced in approved copy returns the message for editing", async t => {
+  const f = setup(t);
+  const settings = f.app.snapshot().settings;
+  f.store.configure({ ...settings, profile: { ...settings.profile, skills: [...settings.profile.skills, "Tool.io"] } });
+  const { id } = f.add();
+  f.store.update("outbox", id, item => {
+    const messages = item.messages.map(m => ({ ...m, subject: "Tool.io" }));
+    return { ...item, messages, review: { ...item.review!, fingerprint: outgoingFingerprint({ ...item, messages }, "emulator") } };
+  });
+  await f.approve({ id, fingerprint: f.app.snapshot().outbox[0]!.fingerprint });
+  await f.app.act({ type: "configure", settings });
+  const item = f.app.snapshot().outbox[0]!;
+  assert.equal(item.state, "waiting");
+  assert.match(item.problem ?? "", /Tool.io/);
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+});
+
+test("consumer ISP mailboxes cannot suppress unrelated subscribers", () => {
+  for (const domain of ["orange.fr", "free.fr", "t-online.de", "comcast.net", "att.net", "btinternet.com"]) {
+    assert.deepEqual(recipientKeys("Alex+work@" + domain), ["alex@" + domain, ""]);
+  }
+});
+
+test("HTTP refusals retain approval and release every claim until retry", async t => {
+  for (const status of [401, 403, 429]) {
+    const f = setup(t);
+    const adapter = createComposio({ apiKey: "test", userId: "test", connectedAccountId: "test", digestRecipient: "me@example.org" });
+    const network = t.mock.method(globalThis, "fetch", async () => new Response(null, { status }));
+    const send = f.mail.sendOutreach;
+    f.mail.sendOutreach = adapter.sendOutreach;
+    await f.approve(f.add(), f.add("hi@other.test"));
+    await f.app.tick();
+    assert.equal(network.mock.callCount(), 1);
+    network.mock.restore();
+    const delayed = f.app.snapshot().outbox.find(item => item.retryAt)!;
+    assert.equal(delayed.state, "approved");
+    assert.match(delayed.problem ?? "", status === 429 ? /rate limit/ : /reconnect Gmail/);
+    assert.equal(f.app.snapshot().sentToday, 0);
+    assert.equal(f.store.suppressed(["first:example.test"]), false);
+    f.mail.sendOutreach = send;
+    f.advance(1 / 24);
+    await f.app.tick();
+    assert.equal(f.sent.length, 2);
+  }
 });

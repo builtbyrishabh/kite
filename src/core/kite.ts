@@ -1,4 +1,5 @@
-import { Outbox, outgoingFingerprint, selectExample, type Outgoing, type OutboxEvent } from "./outbox.ts";
+import { Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
+import { selectExample } from "./outgoing-text.ts";
 import { qualifyGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
@@ -201,9 +202,11 @@ export class Kite {
     const permission = this.#db.outreach();
     const scans = this.#db.list("scans", 20);
     const history = this.#db.mailHistory();
-    const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history));
     const nextScan = permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now());
     const jobs = this.#db.list("opportunities").sort(rank);
+    const holds = jobs.filter(job => job.stage !== "new" || hasManualWork(job));
+    const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history,
+      message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message)));
     const activity = this.#db.list("activity", 100);
     // A previous version of Kite may have reviewed the same text against different criteria.
     if (settings) for (const job of jobs) {
@@ -331,6 +334,7 @@ export class Kite {
         const client = previous.clients.address !== settings.clients.address || previous.clients.enabled !== settings.clients.enabled;
         this.#outbox.invalidate(item => signature || !settings.profile.evidence.includes(item.proof) ||
           (client && item.kind !== "application"), "Your signature, example or permission changed. Prepare a new message.");
+        if (previous.profile.skills.some(skill => !settings.profile.skills.includes(skill))) this.#outbox.checkSkills(settings);
       }
       this.#db.configure(settings);
       if (previous && previous.profile.name !== settings.profile.name) this.#db.setApplicationResume(null);
@@ -1044,8 +1048,8 @@ export class Kite {
 
   async #applicationFiles(item: Outgoing, signal: AbortSignal) {
     const settings = this.#db.settings();
-    if (!settings || !this.#validApplication(item)) return;
     let job = this.#get(item.owner.id);
+    if (!settings || (!job.verificationFailed && !this.#validApplication(item))) return;
     const now = this.#deps.now();
     if (needsVerification(job, now)) {
       // A late approval must not send to a withdrawn or changed listing. This read
@@ -1054,6 +1058,8 @@ export class Kite {
       if (job.verificationFailed) throw new MailNotSent("The job board is unavailable, so Kite will check again in an hour.", 3_600_000);
       if (job.withdrawn || item.listing !== fingerprint(listing(job)) || job.url !== item.source ||
           job.invitation?.toLowerCase() !== item.to || job.matches[0]?.bucket !== "strong") return;
+      this.#db.update("opportunities", job.id, current => current.verificationFailed && fingerprint(listing(current)) === item.listing
+        ? { ...current, verificationFailed: false, verifiedAt: job.verifiedAt, matches: job.matches } : current);
     }
     return this.#attachments(job, settings, item.messages[0]!.body, item.resumeId, signal);
   }
@@ -1079,22 +1085,19 @@ export class Kite {
     ];
   }
 
-  #holdReason(job: Opportunity) {
-    const match = existingOpening(job, this.#db.list("opportunities").filter(previous =>
-      previous.id !== job.id && (previous.stage !== "new" || hasManualWork(previous))));
+  #holdReason(job: Opportunity, holds = this.#db.list("opportunities").filter(j => j.stage !== "new" || hasManualWork(j))) {
+    const match = existingOpening(job, holds.filter(previous => previous.id !== job.id));
     if (!match) return;
-    const prior = this.#get(match.id);
-    if (prior.stage === "closed") return "You dismissed a matching role.";
-    if (prior.stage !== "new") return "A matching application is already in your pipeline.";
+    if (match.stage === "closed") return "You dismissed a matching role.";
+    if (match.stage !== "new") return "A matching application is already in your pipeline.";
     return "A matching opening is being prepared manually.";
   }
 
-  #validApplication(item: Outgoing) {
+  #validApplication(item: Outgoing, holds?: Opportunity[]) {
     const job = this.#db.get("opportunities", item.owner.id);
     const grant = this.#db.outreach().email;
-    const settings = this.#db.settings();
     const { mail, demo, now } = this.#deps;
-    if (!job || !grant || !settings || grant.binding !== this.#binding() || grant.since > item.createdAt ||
+    if (!job || !grant || grant.binding !== this.#binding() || grant.since > item.createdAt ||
         item.resumeId !== grant.resumeId || item.resumeId !== this.#db.applicationResume()?.id ||
         job.invitation?.toLowerCase() !== item.to || job.url !== item.source || job.company !== item.label ||
         demo || mail?.mode !== "live" || !job.source.checkable ||
@@ -1103,7 +1106,7 @@ export class Kite {
         job.verificationFailed || stale(job, now()) || job.matches[0]?.bucket !== "strong") return false;
     const plan = approach(job);
     return !plan.limit && plan.directAllowed && !!job.verifiedAt &&
-      Date.parse(job.publishedAt ?? job.updatedAt ?? "") >= now() - 7 * 86_400_000 && !this.#holdReason(job);
+      Date.parse(job.publishedAt ?? job.updatedAt ?? "") >= now() - 7 * 86_400_000 && !this.#holdReason(job, holds);
   }
 
   #queueApplication(job: Opportunity, settings: Settings, resumeId: string) {
