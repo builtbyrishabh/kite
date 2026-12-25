@@ -4,7 +4,7 @@ import type { Store } from "../storage/store.ts";
 import { companyKey } from "./opening-key.ts";
 import type { Settings } from "./model.ts";
 import { MailNotSent, type ThreadState, type AgentProvider, type Mail, type MailAdapter, type MailReceipt } from "./ports.ts";
-import { required } from "./specialists.ts";
+import { required, withoutPrivate } from "./specialists.ts";
 import { fingerprint, reviewWork, type Review } from "./review.ts";
 
 export interface Outgoing {
@@ -43,7 +43,7 @@ export interface Outgoing {
 
 export interface OutboxEvent {
   item: Outgoing; // As stored after the change
-  type: "sent" | "reply" | "optout" | "bounced" | "declined" | "stopped" | "outdated" | "finished" | "screening" | "acknowledged";
+  type: "sent" | "reply" | "optout" | "bounced" | "declined" | "stopped" | "outdated" | "finished" | "screening" | "unclear" | "acknowledged";
   at: number;
   latest?: ThreadState["latest"];
 }
@@ -93,7 +93,7 @@ type Options = {
 const unknown = "Gmail didn't confirm this one. Check your Sent folder.";
 const day = 86_400_000;
 
-function due(item: Outgoing, now: number) {
+export function due(item: Outgoing, now: number) {
   if (item.pending || !item.approval || (item.retryAt !== undefined && now < item.retryAt)) return false;
   if (item.state === "approved") return now >= item.approval.sendAt;
   const last = item.sent.at(-1);
@@ -262,9 +262,10 @@ export class Outbox {
     const key = outgoingFingerprint(item, binding);
     this.#db.update("outbox", id, current => ({ ...current, review: undefined }));
     const context = this.#options.reviewContext(item);
+    const [first, ...followUps] = item.messages.map(message => ({ ...message, body: withoutPrivate(message.body, settings.clients.address) }));
     const review = await reviewWork({
       task: "Check the " + item.kind + " for unsupported claims, invented promises and inappropriate contact details. " + context.task,
-      work: JSON.stringify({ ...item.messages[0], followUps: item.messages.slice(1) }),
+      work: JSON.stringify({ ...first, followUps }),
       evidence: [item.label, item.proof, ...context.evidence],
     }, provider, signal, agent);
     this.#db.update("outbox", id, current => {

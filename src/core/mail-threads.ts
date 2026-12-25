@@ -24,6 +24,7 @@ const reasons = {
   declined: "They declined this message.",
   reply: "They replied, so check the conversation before writing again.",
   screening: "They sent a screening request.",
+  unclear: "Something arrived that doesn't look like a person's answer, so Kite stopped the follow-ups. Check it in Gmail, including Spam.",
 };
 
 export function checks(items: Outgoing[], now: number, binding: string) {
@@ -39,6 +40,22 @@ export function suppress(store: Store, to: string, status: "optout" | "bounced",
   const [address, domain] = recipientKeys(to);
   store.suppress(address, status, at);
   if (domain && status === "optout") store.suppress(domain, status, at);
+}
+
+const byHand = "Written by the user";
+
+// A company that the user wrote to gets no first email from Kite.
+export function recordContact(store: Store, domain: string, at: number) {
+  store.suppress("first:" + domain, byHand, at);
+}
+
+// An earlier contact by email stays.
+export function undoContact(store: Store, domain: string) {
+  store.release("first:" + domain, byHand);
+}
+
+export function contacted(store: Store, domain: string) {
+  return store.suppressed([domain, "first:" + domain]);
 }
 
 export async function readConversation(store: Store, item: Outgoing, mail: MailAdapter, signal: AbortSignal,
@@ -72,11 +89,14 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
     }
     const answering = item.kind === "reply" && !item.sent.length;
     const same = latest && latest.id === item.answering && latest.from === item.to.toLowerCase();
+    const inbound = status + ":" + (latest?.id ?? "");
+    const nobody = status === "acknowledged" || status === "unclear";
     // Gmail's latest excludes automatic messages. Only a matching human message can authorize an answer.
-    const sameReply = same && (status === "reply" || status === "screening" || status === "acknowledged");
-    if (!answering && status === "acknowledged" && item.state !== "active") {
-      store.put("outbox", checked);
-      if (item.kind === "application") event({ item: checked, type: "acknowledged", at });
+    const sameReply = same && (status === "reply" || status === "screening" || nobody);
+    if (!answering && nobody && item.state !== "active") {
+      const next = status === "unclear" ? { ...checked, inbound } : checked;
+      store.put("outbox", next);
+      if (item.kind === "application" || next.inbound !== current.inbound) event({ item: next, type: status, at });
       return false;
     }
     if ((!answering && status === "none") || (item.kind === "reply" && sameReply)) {
@@ -90,13 +110,12 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
         if (item.originalTo) suppress(store, item.originalTo, status, at);
       }
     }
-    const type = status === "none" || (answering && status === "acknowledged") ? "stopped" : status;
+    const type = status === "none" || (answering && nobody) ? "stopped" : status;
     const stopped = type === "stopped" ? "The conversation changed, so check Gmail before answering." : reasons[type];
-    const inbound = status + ":" + (latest?.id ?? "");
     const next: Outgoing = { ...checked, state: "stopped", stopped, retryAt: undefined, inbound };
     store.put("outbox", next);
     if (inbound !== current.inbound) {
-      if (current.state !== "stopped") store.put("activity", { at, error: false, title: "Email stopped", detail: item.label + " · " + stopped });
+      if (current.state !== "stopped" && type !== "unclear") store.put("activity", { at, error: false, title: "Email stopped", detail: item.label + " · " + stopped });
       event({ item: next, type, at, latest });
     }
     return false;
