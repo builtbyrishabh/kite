@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
-import { Kite, type Dependencies } from "../src/core/kite.ts";
+import { Kite, applicationWithPdfs, type Dependencies } from "../src/core/kite.ts";
 import { initialSettings, readSettings } from "../src/core/model.ts";
 import type { AgentProvider, JobSource, Listing, MailAdapter } from "../src/core/ports.ts";
 import { Store } from "../src/storage/store.ts";
@@ -722,4 +722,9 @@ test("public posts use a selected fact once and wait 72 hours between publicatio
   f.advance(73);
   await f.act({ type: "scan" });
   assert.equal(new Set(posts).size, 2);
+});
+
+test("an application without both PDFs cannot reach the delivery claim", () => {
+  const mail = { to: "team@example.test", subject: "Role", body: "My application" };
+  assert.throws(() => applicationWithPdfs(mail), /Missing résumé and cover letter/);
 });

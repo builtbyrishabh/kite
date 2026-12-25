@@ -44,6 +44,11 @@ function timeOfNextScan(settings: Settings | undefined, last: number | undefined
   return last === undefined ? now : last + settings.intervalHours * 3_600_000;
 }
 
+export function applicationWithPdfs(message: Mail) {
+  if (message.attachments?.length !== 2) throw new Error("Missing résumé and cover letter.");
+  return { ...message, attachments: message.attachments };
+}
+
 class DeliveryUnknown extends Error {}
 
 function checkSearch(settings: Settings) {
@@ -841,9 +846,8 @@ export class Kite {
         job.matches[0]?.bucket !== "strong" || job.stage !== "new" || !job.draft ||
         !hasCurrentPass(job, settings) || !(Date.parse(job.publishedAt ?? job.updatedAt ?? "") >= now() - 7 * 86_400_000)) return;
     const key = "email-" + fingerprint(to);
-    const message = await this.#application(job, settings, to, resumeId, signal);
+    const message = applicationWithPdfs(await this.#application(job, settings, to, resumeId, signal));
     signal.throwIfAborted();
-    if (message.attachments?.length !== 2) throw new Error("Missing résumé and cover letter.");
     const attemptedAt = now();
     if (!this.#db.claimOutreach(key, "Application · " + job.company, attemptedAt, 5)) {
       this.#activity("Held for review", job.company + " · Address already attempted or daily limit reached.");
