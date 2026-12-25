@@ -109,33 +109,45 @@ function outgoing(message: Metadata) {
   return message.labelIds?.some(label => label === "SENT" || label === "DRAFT");
 }
 
-const automatic = /^(?:out of (?:the )?office|automatic reply|auto[- ]?reply|automatische antwort|réponse automatique|respuesta automática)(?:\s*:|$)|^\[request received\]|^ticket received - /i;
+const automatic = /^(?:out of (?:the )?office|automatic reply|auto[- ]?reply|automatische antwort|réponse automatique|respuesta automática)(?:\s*:|$)/i;
 const receiptSubject = /^(?:thank(?:s| you) for applying|application (?:received|confirmation)|we(?:['’]ve)? received your application)\b/i;
 
 function senderAddress(message: Metadata) {
   const sender = (message.sender || header(message, "from")).trim();
-  return /<([^<>]+)>$/.exec(sender)?.[1] ?? sender;
+  return (/^[^<>\r\n]*<([^<>]+)>$/.exec(sender)?.[1] ?? sender).toLowerCase();
 }
 
 function subjectOf(message: Metadata) {
   return (message.subject || header(message, "subject")).trim().slice(0, 500);
 }
 
-function bounceStatus(message: Metadata): ThreadStatus | undefined {
-  if (!/^(?:mailer-daemon|postmaster|MicrosoftExchange\w+)@/i.test(senderAddress(message))) return;
-  const delayed = /^(?:delivery status notification \(delay\)|(?:delivery |message |mail )?delayed\b|verzögert:|retard de livraison)/i.test(subjectOf(message)) ||
-    /^Action: *delayed\s*$/im.test(message.messageText?.slice(0, messageLimit) ?? "");
-  return delayed ? "acknowledged" : "bounced";
+const mailSystem = /^(?:mailer-daemon(?:@|$| \()|postmaster@|MicrosoftExchange\w+@)/i;
+const failedSubject = /^(?:delivery status notification \(failure\)|failure notice|(?:mail )?delivery failed|(?:email )?delivery failure|undeliverable|undelivered mail|returned mail|unzustellbar|non remis)(?:$|[ :])/i;
+const noticeSubject = /^(?:warning:|delivery status notification \((?:delay|success)\)|(?:delivery |message |mail )?delayed\b|delivery incomplete|(?:delivery|read) receipt|delivered:|relayed:|read:|verzögert:|retard de livraison)/i;
+
+function deliveryStatus(message: Metadata) {
+  const subject = subjectOf(message).replace(/^\[postmaster\]\s*/i, "");
+  const body = message.messageText?.slice(0, messageLimit) ?? "";
+  if (noticeSubject.test(subject) ||
+      /^(?:action: *(?:delayed|delivered|relayed|expanded)\b|status: *[24]\.|delivery incomplete\b)/im.test(body)) return "acknowledged";
+  if (failedSubject.test(subject) ||
+      /^(?:action: *failed\b|(?:status: *|5\d\d +)5\.\d+\.\d+\b)/im.test(body)) return "bounced";
+  return "reply";
 }
 
-function inbound(message: Metadata, text: string): ThreadStatus {
+const sales = /\b(?:sales|advertis\w*|solicit\w*|remov\w*|not interested|no interest|werbung|kein interesse)\b/i;
+
+function inbound(message: Metadata, text: string, from: string): ThreadStatus {
   const subject = subjectOf(message);
-  if (optedOut(text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject))) return "optout";
   const autoSubject = automatic.test(subject);
+  const automated = autoSubject || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
+    (/^no-?reply@/i.test(from) && receiptSubject.test(subject));
+  if (automated && (sales.test(text) || sales.test(subject))) return "reply";
+  const answer = text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject);
+  if (optedOut(answer, message.messageText ?? "")) return "optout";
   if ((!autoSubject && /\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject)) ||
       /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
-  if (autoSubject || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
-      (/^no-?reply@/i.test(senderAddress(message)) && receiptSubject.test(subject))) return "acknowledged";
+  if (automated) return "acknowledged";
   if (/\b(?:not (?:be )?(?:moving|proceeding) (?:forward )?with your (?:application|candidacy)|decided (?:not to (?:move forward|proceed)|to move forward with other)|your application (?:was|has been) (?:unsuccessful|declined))\b/i.test(text)) return "declined";
   return "reply";
 }
@@ -150,27 +162,30 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
   const dated = messages.map(message => ({ message, at: Date.parse(message.messageTimestamp ?? "") || 0 }));
   for (const { message, at } of dated.sort((a, b) => b.at - a.at)) {
     if (!message.labelIds) throw new Error("Thread unavailable.");
-    if (outgoing(message)) continue;
-    const bounce = bounceStatus(message);
-    if (bounce === "bounced") {
-      state.status = bounce;
+    const older = state.status === "optout" && at > 0 && state.latest && at <= state.latest.at;
+    const from = senderAddress(message);
+    const system = mailSystem.test(from);
+    if (older && !system) continue;
+    scan.remaining -= Math.min(messageLimit, message.messageText?.length ?? 0);
+    if (scan.remaining < 0) return;
+    const delivery = system ? deliveryStatus(message) : undefined;
+    if (delivery === "bounced") {
+      state.status = delivery;
       return;
     }
-    if (state.status === "optout" && at > 0 && state.latest && at <= state.latest.at) continue;
-    if (bounce) {
-      if (state.status === "none") state.status = bounce;
+    if (older) continue;
+    if (delivery === "acknowledged") {
+      if (state.status === "none") state.status = delivery;
       continue;
     }
     if (message.messageText == null) throw new Error("Thread unavailable.");
-    scan.remaining -= Math.min(messageLimit, message.messageText.length);
-    if (scan.remaining < 0) throw new Error("Thread unavailable.");
     const text = replyText(message.messageText);
-    const status = inbound(message, text);
+    const status = delivery ?? inbound(message, text, from);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
     if (status === "acknowledged") continue;
     const id = message.messageId;
-    if (!id || at <= 0) scan.complete = false;
-    else if (!state.latest || at > state.latest.at) state.latest = { id, at, text: text.slice(0, 8000) };
+    if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
+    else if (!state.latest || at > state.latest.at) state.latest = { id, at, from, text: text.slice(0, 8000) };
   }
 }
 
@@ -318,17 +333,26 @@ export function createComposio(options?: Options): MailAdapter {
       const stop = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
       const seen = new Set<string>();
       let count = 0;
+      let empty = true;
       let token: string | null | undefined;
       do {
         const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop);
-        count += page.messages.length;
-        if (count > 1000) throw new Error("Thread unavailable.");
-        updateThread(scan, page.messages);
+        if (page.messages.length) empty = false;
+        const incoming = page.messages.filter(message => !outgoing(message));
+        count += incoming.length;
+        if (count > 1000) return { status: "reply" };
+        updateThread(scan, incoming);
+        if (scan.remaining < 0) return { status: "reply" };
         if (scan.state.status === "bounced") return { status: "bounced" };
         token = page.nextPageToken;
-        if (token && (seen.has(token) || seen.size >= 49)) throw new Error("Thread unavailable.");
+        if (token && seen.has(token)) throw new Error("Thread unavailable.");
+        if (token && seen.size >= 49) {
+          if (!count) throw new Error("Thread unavailable.");
+          return { status: "reply" };
+        }
         if (token) seen.add(token);
       } while (token);
+      if (empty) throw new Error("Thread unavailable.");
       // Never present an older message as the latest when the order is uncertain.
       return scan.complete ? scan.state : { status: scan.state.status };
     },
@@ -346,7 +370,7 @@ export function createComposio(options?: Options): MailAdapter {
           if (outgoing(m)) continue;
           if (m.messageText == null) throw new Error("Thread unavailable.");
           const text = m.messageText.slice(0, messageLimit);
-          if (bounceStatus(m) !== "bounced" || !/(?:^|<)mailer-daemon@googlemail\.com>?$/i.test(m.sender || header(m, "from"))) continue;
+          if (senderAddress(m) !== "mailer-daemon@googlemail.com" || deliveryStatus(m) !== "bounced") continue;
           const time = Date.parse(m.messageTimestamp ?? "");
           const address = /\b(?:wasn['’]t|was not|couldn['’]t be) delivered to\s+([^\s,;<>]+)/i.exec(text)?.[1]?.replace(/[.!]$/, "").toLowerCase();
           if (address && batch.some(t => t.to === address && time >= t.since)) failed.add(address);

@@ -2,11 +2,16 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { linkedIn } from "../src/integrations/linkedin.ts";
 import { publicSource, type GetJson } from "../src/integrations/sources/http.ts";
 import { reddit } from "../src/integrations/sources/reddit.ts";
 import { firecrawl } from "../src/integrations/sources/web-search.ts";
+
+setFlagsFromString("--expose-gc");
+const collect: () => void = runInNewContext("gc");
 
 const mail = createComposio({ userId: "demo", connectedAccountId: "ca_demo", apiKey: "fixture",
   digestRecipient: "demo@example.test" });
@@ -47,7 +52,7 @@ for (const [name, read] of Object.entries(reads)) {
       const response = await network(url);
       if (name !== "LinkedIn" || holdHeaders) setImmediate(() => {
         bodies++;
-        global.gc?.();
+        collect();
         caller.abort();
       });
       // LinkedIn only needs headers. Also exercise a transport that hasn't returned them yet.
