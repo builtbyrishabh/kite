@@ -1,12 +1,15 @@
+import { decodeHTML } from "entities";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { pdfBytes } from "../../core/commands.ts";
 import { AttachmentError } from "../../core/ports.ts";
-import type { Mail, MailAdapter, MailPdf, MailReceipt, ThreadStatus } from "../../core/ports.ts";
+import type { Mail, MailAdapter, MailPdf, MailReceipt, ThreadState, ThreadStatus } from "../../core/ports.ts";
 
 const endpoint = "https://backend.composio.dev/api/v3/tools/execute/";
 const send = "GMAIL_SEND_EMAIL";
 const draft = "GMAIL_CREATE_EMAIL_DRAFT";
+const reply = "GMAIL_REPLY_TO_THREAD";
+const read = "GMAIL_FETCH_MESSAGE_BY_THREAD_ID";
 const version = "20261208_00";
 const account = {
   userId: "kite-demo",
@@ -34,37 +37,60 @@ const mailSchema = z.strictObject({
 });
 
 // Validate the serialized request at the same boundary where live mode calls fetch.
+const demoThread = z.string().regex(/^demo-thread-[\w-]+$/);
 const simulatedRequest = z.strictObject({
   version: z.literal(version),
   user_id: z.literal(account.userId),
   connected_account_id: z.literal(account.connectedAccountId),
-  arguments: z.strictObject({
-    user_id: z.literal("me"),
-    recipient_email: mailSchema.shape.to,
-    subject: mailSchema.shape.subject,
-    body: mailSchema.shape.body,
-    attachment: z.tuple([uploaded, uploaded]).optional(),
-    is_html: z.literal(false),
-    include_signature: z.literal(false),
-  }),
+  arguments: z.unknown(),
 });
+const addressed = z.strictObject({
+  user_id: z.literal("me"),
+  recipient_email: mailSchema.shape.to,
+  is_html: z.literal(false),
+  include_signature: z.literal(false),
+});
+const simulatedMail = addressed.extend({
+  subject: mailSchema.shape.subject,
+  body: mailSchema.shape.body,
+  attachment: z.tuple([uploaded, uploaded]).optional(),
+});
+const simulatedReply = addressed.extend({ thread_id: demoThread, message_body: content });
+const simulatedRead = z.strictObject({ user_id: z.literal("me"), thread_id: demoThread });
 
 async function emulate(request: Request): Promise<Response> {
+  const invalid = () => Response.json({ successful: false, error: "Invalid request", data: {} }, { status: 400 });
+  const parsed = simulatedRequest.safeParse(await request.json());
   if (request.method !== "POST" || request.headers.get("x-api-key") !== account.apiKey ||
-      request.headers.get("content-type") !== "application/json" ||
-      ![endpoint + send, endpoint + draft].includes(request.url) ||
-      !simulatedRequest.safeParse(await request.json()).success) {
-    return Response.json({ successful: false, error: "Invalid request", data: {} }, { status: 400 });
+      request.headers.get("content-type") !== "application/json" || !parsed.success) return invalid();
+  const args = parsed.data.arguments;
+  if (request.url === endpoint + read) {
+    const query = simulatedRead.safeParse(args);
+    if (!query.success) return invalid();
+    return Response.json({ successful: true, error: null, data: { messages: [{
+      messageId: query.data.thread_id + "-inbound", labelIds: ["INBOX"], sender: "team@example.test",
+      messageTimestamp: "2026-04-01T10:00:00Z", snippet: "Can you share a similar project and your availability?",
+    }] } });
   }
 
   const id = crypto.randomUUID();
-  const message = { id: "demo-message-" + id, threadId: "demo-thread-" + id };
+  let threadId = "demo-thread-" + id;
+  if (request.url === endpoint + reply) {
+    const response = simulatedReply.safeParse(args);
+    if (!response.success) return invalid();
+    threadId = response.data.thread_id;
+  } else if (![endpoint + send, endpoint + draft].includes(request.url) || !simulatedMail.safeParse(args).success) {
+    return invalid();
+  }
+  const message = { id: "demo-message-" + id, threadId };
   const data = request.url === endpoint + draft ? { id: "demo-draft-" + id, message } : message;
   return Response.json({ successful: true, error: null, data, log_id: "demo-log-" + id });
 }
 
+const gmailId = z.string().regex(/^[\w-]+$/);
 const envelope = z.object({ successful: z.literal(true), error: z.literal("").nullish(), data: z.unknown() });
-const messagePage = z.object({ messages: z.array(z.object({
+const messagePage = z.object({ nextPageToken: z.string().nullish(), messages: z.array(z.object({
+  id: gmailId.optional(), messageId: gmailId.optional(),
   labelIds: z.array(z.string()).optional(),
   subject: z.string().nullish(), sender: z.string().nullish(), snippet: z.string().nullish(),
   internalDate: z.union([z.string(), z.number()]).optional(), messageTimestamp: z.string().nullish(),
@@ -76,38 +102,68 @@ function header(message: Metadata, name: string) {
   return message.payload?.headers?.find(h => h.name.toLowerCase() === name)?.value ?? "";
 }
 
-function inbound(message: Metadata): ThreadStatus {
+function replyText(message: Metadata) {
+  return decodeHTML(message.snippet ?? "").split(/\r?\n/).filter(line => !/^\s*>/.test(line)).join("\n")
+    .replace(/(?:^|\s)On [^\n]{1,500} wrote:[\s\S]*$/i, "").trim();
+}
+
+function inbound(message: Metadata, preview: string): ThreadStatus {
   const labels = message.labelIds ?? [];
   if (labels.some(l => ["SENT", "DRAFT", "TRASH", "SPAM"].includes(l))) return "none";
   const sender = message.sender || header(message, "from");
   const subject = message.subject || header(message, "subject");
-  const preview = message.snippet ?? "";
   if (/\b(?:mailer-daemon|postmaster)@/i.test(sender) &&
     /(?:notification \(failure\)|delivery failed|undeliverable|address not found|returned to sender)/i.test(subject + " " + preview)) return "bounced";
-  if (!labels.includes("INBOX")) return "none";
+  if (/^(?:out of (?:the )?office|automatic reply|auto[- ]?reply)/i.test(subject) ||
+      /^auto-(?:generated|replied)\b/i.test(header(message, "auto-submitted"))) return "acknowledged";
+  if (/^(?:no(?:[,\s]+thanks?)?|stop)[.!\s]*$/i.test(preview) ||
+      /\b(?:unsubscribe|remove me|stop (?:emailing|contacting|messaging|sending)|(?:do not|don['’]t) (?:contact|email|message|reach out to) me)\b/i.test(preview)) return "optout";
   if (/\b(?:not (?:be )?(?:moving|proceeding) (?:forward )?with your (?:application|candidacy)|decided (?:not to (?:move forward|proceed)|to move forward with other)|your application (?:was|has been) (?:unsuccessful|declined))\b/i.test(preview)) return "declined";
   if (/\b(?:one step left|video (?:introduction|screening)|technical assessment|take[- ]home (?:assignment|task|test))\b/i.test(subject) ||
       /\bplease (?:complete|record|submit)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening)\b/i.test(preview)) return "screening";
   if (/\b(?:next steps?|interview|assessment|schedule a call|book a (?:call|time))\b/i.test(subject) ||
       /\b(?:please (?:complete|record|schedule|book)|schedule (?:a|your) (?:call|interview)|book a (?:call|time))\b/i.test(preview)) return "reply";
-  if (/^(?:thank(?:s| you) for applying|application (?:received|confirmation)|we['’]ve received your application|out of (?:the )?office|automatic reply)/i.test(subject) ||
+  if (/^(?:thank(?:s| you) for applying|application (?:received|confirmation)|we['’]ve received your application)/i.test(subject) ||
       /\b(?:submitted successfully|we(?: have|['’]ve)? received your application)\b/i.test(preview) ||
-      /\bno-?reply@/i.test(sender) || /^auto-(?:generated|replied)$/i.test(header(message, "auto-submitted"))) return "acknowledged";
+      /\bno-?reply@/i.test(sender)) return "acknowledged";
   return "reply";
 }
-const gmailId = z.string().regex(/^[\w-]+$/);
+
+const priority: ThreadStatus[] = ["bounced", "optout", "declined", "reply", "screening", "acknowledged", "none"];
+
+function updateThread(state: ThreadState, messages: Metadata[]) {
+  let complete = true;
+  for (const message of messages) {
+    if (!message.labelIds) throw new Error("Thread unavailable.");
+    const text = replyText(message);
+    const status = inbound(message, text);
+    if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
+    if (status === "none" || status === "bounced" || status === "acknowledged") continue;
+    const id = message.messageId ?? message.id;
+    const at = Number(message.internalDate) || Date.parse(message.messageTimestamp ?? "");
+    if (!id || !Number.isSafeInteger(at) || at <= 0) complete = false;
+    else if (!state.latest || at > state.latest.at) {
+      state.latest = { id, at, text: text.slice(0, 8000) };
+    }
+  }
+  return complete;
+}
+
 const receipt = z.object({
   id: gmailId,
   threadId: gmailId.optional(),
   message: z.object({ threadId: gmailId.optional() }).optional(),
 });
 
-function parseReceipt(payload: unknown): MailReceipt {
+function toolData(payload: unknown) {
   const { data } = envelope.parse(payload);
   const value: unknown = typeof data === "string" ? JSON.parse(data) : data;
+  return value && typeof value === "object" && "response_data" in value ? value.response_data : value;
+}
+
+function parseReceipt(payload: unknown): MailReceipt {
   // Gmail returns the draft ID at the top level and the thread ID on its message.
-  const result = receipt.parse(value && typeof value === "object" && "response_data" in value
-    ? value.response_data : value);
+  const result = receipt.parse(toolData(payload));
   const threadId = result.threadId ?? result.message?.threadId;
   return threadId ? { id: result.id, threadId } : { id: result.id };
 }
@@ -142,8 +198,13 @@ export function createComposio(options?: Options): MailAdapter {
     return { name: file.name, mimetype, s3key: slot.key };
   }
 
-  async function execute(action: "digest" | "outreach" | "draft", message: Mail, signal: AbortSignal) {
-    const tool = action === "draft" ? draft : send;
+  function checkThread(thread: string) {
+    if (live ? !/^[a-f0-9]+$/i.test(thread) : !demoThread.safeParse(thread).success) throw new Error("Invalid thread.");
+  }
+
+  async function execute(action: "digest" | "outreach" | "draft" | { thread: string }, message: Mail, signal: AbortSignal) {
+    const replying = typeof action === "object";
+    const tool = action === "draft" ? draft : replying ? reply : send;
     const mail = mailSchema.safeParse(message);
     if (!mail.success) throw new Error("Enter one email address, a single-line subject and a message.");
     if (action === "digest" && live && mail.data.to !== live.digestRecipient) {
@@ -151,7 +212,10 @@ export function createComposio(options?: Options): MailAdapter {
     }
     if (signal.aborted) throw new Error("Cancelled before contacting Gmail.");
     if (action === "digest" && mail.data.attachments) throw new Error("Digests cannot include files.");
-    if (action === "outreach" && !mail.data.attachments) throw new Error("Missing résumé and cover letter.");
+    if (replying) {
+      checkThread(action.thread);
+      if (mail.data.attachments) throw new Error("Replies cannot include files.");
+    }
     const attachment = [];
     if (mail.data.attachments) {
       const stop = AbortSignal.any([signal, AbortSignal.timeout(30_000)]);
@@ -178,8 +242,8 @@ export function createComposio(options?: Options): MailAdapter {
         arguments: {
           user_id: "me",
           recipient_email: mail.data.to,
-          subject: mail.data.subject,
-          body: mail.data.body,
+          ...(replying ? { thread_id: action.thread, message_body: mail.data.body }
+            : { subject: mail.data.subject, body: mail.data.body }),
           ...(attachment.length ? { attachment } : {}),
           is_html: false,
           include_signature: false,
@@ -191,38 +255,52 @@ export function createComposio(options?: Options): MailAdapter {
     try {
       const response = await (live ? fetch(request) : emulate(request));
       if (response.status !== 200) throw new Error();
-      return parseReceipt(await response.json());
+      const result = parseReceipt(await response.json());
+      if (replying && result.threadId !== action.thread) throw new Error();
+      return result;
     } catch {
       // Transport errors and validation reports can contain headers or message content.
       throw new Error("Mail action unconfirmed. Check Gmail before trying again.");
     }
   }
 
-  async function messages(action: "GMAIL_FETCH_MESSAGE_BY_THREAD_ID" | "GMAIL_FETCH_EMAILS",
+  async function messages(action: typeof read | "GMAIL_FETCH_EMAILS",
     args: Record<string, string | boolean | number>, signal: AbortSignal) {
-    if (!live) throw new Error("No live mailbox.");
-    const response = await fetch(new Request(endpoint + action, {
-      method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-      headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({ version, user_id: userId, connected_account_id: connectedAccountId,
-        arguments: { ...args, user_id: "me" } }),
-    }));
-    if (!response.ok) throw new Error("Thread unavailable.");
-    const { data } = envelope.parse(await response.json());
-    const raw: unknown = typeof data === "string" ? JSON.parse(data) : data;
-    const body = raw && typeof raw === "object" && "response_data" in raw ? raw.response_data : raw;
-    return messagePage.parse(body).messages;
+    try {
+      signal.throwIfAborted();
+      const request = new Request(endpoint + action, {
+        method: "POST", redirect: "error", signal,
+        headers: { "content-type": "application/json", "x-api-key": apiKey },
+        body: JSON.stringify({ version, user_id: userId, connected_account_id: connectedAccountId,
+          arguments: { ...args, user_id: "me" } }),
+      });
+      const response = await (live ? fetch(request) : emulate(request));
+      if (!response.ok) throw new Error();
+      return messagePage.parse(toolData(await response.json()));
+    } catch {
+      throw new Error("Thread unavailable.");
+    }
   }
 
   return {
     mode: live ? "live" : "emulator",
-    async threadStatus(thread, signal) {
-      if (!/^[a-f0-9]+$/i.test(thread)) throw new Error("No live thread.");
-      const page = await messages("GMAIL_FETCH_MESSAGE_BY_THREAD_ID", { thread_id: thread }, signal);
-      // The provider does not guarantee message order. A later request must supersede a receipt.
-      const outcomes = page.map(inbound);
-      const priority: ThreadStatus[] = ["bounced", "declined", "reply", "screening", "acknowledged"];
-      return priority.find(status => outcomes.includes(status)) ?? "none";
+    reply: (thread, message, signal) => execute({ thread }, message, signal),
+    async readThread(thread, signal) {
+      checkThread(thread);
+      const state: ThreadState = { status: "none" };
+      const stop = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+      const seen = new Set<string>();
+      let complete = true;
+      let token: string | null | undefined;
+      do {
+        const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop);
+        if (!updateThread(state, page.messages)) complete = false;
+        token = page.nextPageToken;
+        if (token && seen.has(token)) throw new Error("Thread unavailable.");
+        if (token) seen.add(token);
+      } while (token);
+      // Never present an older message as the latest when the order is uncertain.
+      return complete ? state : { status: state.status };
     },
     async deliveryFailures(targets, signal) {
       const failed = new Set<string>();
@@ -233,9 +311,9 @@ export function createComposio(options?: Options): MailAdapter {
         const query = `from:mailer-daemon@googlemail.com subject:"Delivery Status Notification (Failure)" after:${after} {${addresses}}`;
         const page = await messages("GMAIL_FETCH_EMAILS", {
           query, include_payload: false, verbose: true, max_results: 50,
-        }, signal);
-        for (const m of page) {
-          if (inbound(m) !== "bounced" || !/(?:^|<)mailer-daemon@googlemail\.com>?$/i.test(m.sender || header(m, "from"))) continue;
+        }, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+        for (const m of page.messages) {
+          if (inbound(m, m.snippet ?? "") !== "bounced" || !/(?:^|<)mailer-daemon@googlemail\.com>?$/i.test(m.sender || header(m, "from"))) continue;
           const time = Number(m.internalDate) || Date.parse(m.messageTimestamp ?? "");
           const address = /\b(?:wasn['’]t|was not|couldn['’]t be) delivered to\s+([^\s,;<>]+)/i.exec(m.snippet ?? "")?.[1]?.replace(/[.!]$/, "").toLowerCase();
           if (address && batch.some(t => t.to === address && time >= t.since)) failed.add(address);

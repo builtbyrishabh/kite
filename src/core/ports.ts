@@ -122,10 +122,17 @@ export interface MailReceipt {
   threadId?: string;
 }
 
-export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "acknowledged" | "none";
+export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "optout" | "acknowledged" | "none";
+
+export interface ThreadState {
+  status: ThreadStatus;
+  latest?: { id: string; at: number; text: string };
+}
+
 export interface MailAdapter {
   mode: "emulator" | "live";
-  threadStatus?(thread: string, signal: AbortSignal): Promise<ThreadStatus>;
+  readThread?(thread: string, signal: AbortSignal): Promise<ThreadState>;
+  reply?(thread: string, message: Mail, signal: AbortSignal): Promise<MailReceipt>;
   deliveryFailures?(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
   sendOutreach?(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
   sendDigest(message: Mail, signal: AbortSignal): Promise<MailReceipt>;

@@ -527,7 +527,7 @@ test("only authorized, verified invitations send once and a thread response surv
       sent++;
       return { id: "d1", threadId: "d2" };
     },
-    async threadStatus(id) { assert.equal(id, "d2"); return replied ? "reply" : "acknowledged"; },
+    async readThread(id) { assert.equal(id, "d2"); return { status: replied ? "reply" : "acknowledged" }; },
     async deliveryFailures(targets) { assert.deepEqual(targets.map(t => t.to), ["jobs@example.test"]); return new Set(); },
   };
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
@@ -563,6 +563,33 @@ test("only authorized, verified invitations send once and a thread response surv
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
   f.restart({ mailboxId: "different" });
   assert.equal(f.state.outreach.email, false);
+});
+
+test("automatic applications require both PDFs and a stop request ends polling as declined", async t => {
+  const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
+  const source: JobSource = { id: "hn-hiring", name: "Hiring", website: role.url,
+    async fetch() { return [listing]; }, async verify() { return listing; } };
+  let sends = 0;
+  let renders = 0;
+  const f = setup(t, { sources: () => [source], mailboxId: "account", recipient: "me@example.test",
+    mail: { ...createComposio(), mode: "live",
+      async sendOutreach() { sends++; return { id: "abc", threadId: "def" }; },
+      async readThread() { return { status: "optout" }; },
+      async deliveryFailures() { return new Set(); },
+    },
+    async renderLetter() { return ++renders === 1 ? new Uint8Array() : samplePDF(); },
+  });
+  await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
+  await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
+  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "scan" });
+  assert.equal(renders, 1);
+  assert.equal(sends, 0);
+  listing.externalId = "post-2";
+  await f.act({ type: "scan" });
+  assert.equal(sends, 1);
+  await f.act({ type: "scan" });
+  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "declined");
 });
 
 test("a repost cannot trigger email for a role the candidate dismissed", async t => {
