@@ -82,7 +82,7 @@ function AddressForm() {
     event.preventDefault();
     const { settings } = latest();
     if (await run({ type: "configure", settings: { ...settings, clients: { ...settings.clients, address: value.trim() } } }, "Address saved")) {
-      addresses.hold("address", undefined);
+      addresses.clear("address", value);
     }
   }
   return <form className="stack" onSubmit={event => void save(event)}>

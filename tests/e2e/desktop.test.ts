@@ -885,6 +885,8 @@ test("client and job filters survive Back and keep dismissed work separate", asy
     assert.ok(box && main && box.y >= main.y && box.y + box.height <= main.y + main.height);
     await link.click();
     await page.getByText("Sample links stay offline.").waitFor();
+    await button(page, "Try again").press("Enter");
+    await page.getByText("Found", { exact: true }).waitFor();
     await button(page, "Back").click();
     assert.equal(await held.getAttribute("aria-pressed"), "true");
     await button(page, "All").click();
@@ -969,5 +971,28 @@ test("a client answer begins with the reply and decisions, and closing Add keeps
     await page.keyboard.press("Escape");
     await button(page, "Add a client").press("Enter");
     assert.equal(await text.inputValue(), "Build a dashboard.");
+  });
+});
+
+test("client search explains the unsent limit and opens the missing postal address field", async t => {
+  await workspace(t, store => {
+    store.put("client_runs", { id: "last", at: Date.now(), state: "completed", total: 5, sources: [], added: 0,
+      ready: 0, held: 0, full: true });
+  })(async page => {
+    await button(page, "Clients").press("Enter");
+    await page.getByText(/Five messages are still unsent/).waitFor();
+    const result = await page.evaluate(async () => {
+      const { settings } = await window.kite.snapshot();
+      settings.clients.address = "";
+      return window.kite.act({ type: "configure", settings });
+    });
+    assert.equal(result.error, undefined);
+    await button(page, "Find clients now").press("Enter");
+    await page.getByText("Add your postal address").press("Enter");
+    const address = page.getByLabel("Your postal address");
+    await address.fill("15 Sample Street, Example City");
+    await button(page, "Save address").press("Enter");
+    await page.getByText("Address saved").waitFor();
+    assert.equal(await address.count(), 0);
   });
 });

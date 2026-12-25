@@ -3,8 +3,9 @@ import { memo, useMemo, useState } from "react";
 import type { Prospect } from "../core/clients/model.ts";
 import type { Opportunity } from "../core/model.ts";
 import { canPitch, Filters, listed, OpeningForm, OpeningRow, planFor, searchText, useFilter } from "./openings.tsx";
+import { BeforeSending } from "./approvals.tsx";
 import { Sequence, type OutboxItem } from "./message.tsx";
-import { Avatar, Empty, Heading, Section, date, pay, stageLabel, useActions } from "./ui.tsx";
+import { Avatar, Empty, Heading, Section, date, pay, stageLabel, useActions, useKeepFocus } from "./ui.tsx";
 import { useData } from "./workspace.ts";
 import "./clients.css";
 
@@ -49,6 +50,7 @@ export function Clients({ view = "all" }: { view?: string }) {
   const paused = useData(data => data.paused);
   const enabled = useData(data => data.settings.clients.enabled);
   const last = useData(data => data.clientRun);
+  const address = useData(data => data.settings.clients.address);
   const automatic = useData(({ settings: { agents } }) =>
     [agents.researcher, agents.writer, agents.reviewer].every(agent => agent.autonomy === "automatic"));
   const { needle, input, clear } = useFilter("Clients");
@@ -89,6 +91,12 @@ export function Clients({ view = "all" }: { view?: string }) {
     {paused ? <button className="link" onClick={() => go("Today")}>Kite is paused. Resume on Today</button> :
       !enabled ? <button className="link" onClick={() => go("You", "business")}>Turn on client finding in You</button> :
       last && <p className="muted">Last search · {date(last.at)} · {last.state} · {last.ready} ready · {last.held} held</p>}
+    {last?.full && <p className="warning">Five messages are still unsent. Review them on{" "}
+      <button className="link" onClick={() => go("Today")}>Today</button> before Kite looks for more companies.</p>}
+    {last?.collected && !address && <div className="warning stack">
+      <p>Kite saved the companies it found. It needs your postal address before it can write any emails.</p>
+      <details><summary className="link">Add your postal address</summary><BeforeSending address mailbox={false}/></details>
+    </div>}
     {!automatic && <p>Client searches won’t start on their own. Set Researcher, Writer and Reviewer to automatic in{" "}
       <button className="link" onClick={() => go("Team")}>Team</button>.</p>}
     <Filters page="Clients" view={view} tabs={filters} counts={counts} total={rows.length}/>
@@ -135,7 +143,7 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
       {item.state === "waiting" && <button className="link" onClick={() => go("Today")}>Review for approval on Today</button>}
     </div></Section>;
   }
-  return <div className="client-page stack">
+  return <div className="client-page stack" {...useKeepFocus<HTMLDivElement>()}>
     <div className="inline wrap"><button className="link" onClick={back}><ArrowLeft size={15} aria-hidden/>Back</button>
       <span className="spacer"/><span className="state">{stages[stage]}</span>
       {stage !== "won" && <button className="button" disabled={!!busy} onClick={() => mark("won")}>Won</button>}
@@ -143,7 +151,12 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
     </div>
     <Heading title={client.company}>{link("website", client.website)}</Heading>
     {client.held && <div className="warning stack"><p>{client.held}</p>
-      {contact && link("contact", "Open contact page")}</div>}
+      <div className="inline wrap">
+        {contact && link("contact", "Open contact page")}
+        {(stage === "held" || stage === "replied") && <button className="button" disabled={!!busy}
+          onClick={() => void run({ type: "prospect", id, stage: "found" }, "Kite will try again on the next search.")}>Try again</button>}
+      </div>
+    </div>}
     <div className="two-pane">
       <div className="stack">
         {reply && <Section title="Their reply"><small>{reply.from !== recipient && reply.from + " · "}{date(reply.at)}</small><blockquote className="mail-body">{reply.text}</blockquote></Section>}
