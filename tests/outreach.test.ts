@@ -1,14 +1,20 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { whatsapp } from "../src/integrations/whatsapp.ts";
 import { linkedIn } from "../src/integrations/linkedin.ts";
 import { applicationAddress } from "../src/integrations/sources/normalize.ts";
 import { social } from "../src/integrations/sources/social.ts";
 import { exploration } from "../src/integrations/sources/index.ts";
 import { startScan } from "../src/core/discovery.ts";
-import { qualifyGroup } from "../src/core/group.ts";
-import { initialSettings } from "../src/core/model.ts";
-import type { GroupMessage } from "../src/core/ports.ts";
+import { Kite } from "../src/core/kite.ts";
+import { createComposio } from "../src/integrations/composio/index.ts";
+import { demoAgent } from "../src/integrations/agents/demo.ts";
+import { initialSettings, type Conversation, type Snapshot } from "../src/core/model.ts";
+import type { GroupMessage, JobSource } from "../src/core/ports.ts";
 import { fingerprint } from "../src/core/review.ts";
 import { Store } from "../src/storage/store.ts";
 
@@ -56,107 +62,500 @@ test("a clear request for text or no files leaves the post to the applicant", ()
   ]) assert.equal(applicationAddress(text + apply), "jobs@example.test", text);
 });
 
-test("a stop from someone Kite never answered outlives the message window and the page", async () => {
-  const hour = 3_600_000;
-  const stop: GroupMessage = { id: "stop", author: "buyer", at: 1000, text: "Stop" };
-  const ask: GroupMessage = { id: "ask", author: "buyer", at: 61_000, text: "Need a paid TypeScript developer" };
-  const group = { id: "555555@g.us", account: fingerprint("linked"), since: 1 };
-  for (const polls of [[stop.at + hour - 1, stop.at + hour], [stop.at + hour]]) {
-    const db = new Store(":memory:");
-    try {
-      db.configure(initialSettings("demo", true));
-      const replies: string[] = [];
-      const poll = (messages: GroupMessage[], now: number, target = group, account = "linked") => qualifyGroup({
-        async account() { return account; }, async read() { return messages; },
-        async reply(to, id) { replies.push(to + "/" + id); return "reply-" + id; },
-      }, target, db, ["TypeScript"], now, signal, () => {});
-      for (const now of polls) await poll([stop, ask], now);
-      assert.deepEqual(replies, []);
+const hour = 3_600_000;
+const group = "555555@g.us";
+const start = 1000 * hour;
+const message = (id: string, changes: Partial<GroupMessage> = {}): GroupMessage =>
+  ({ id, author: id, at: start, text: "Need a paid TypeScript developer", chat: "Example Builders", ...changes });
 
-      // The stop has scrolled out of the latest messages.
-      const at = 48 * hour;
-      const later = { ...ask, id: "later", at };
-      await poll([later], at);
-      assert.deepEqual(replies, []);
-      await poll([later, { ...later, id: "other", author: "studio" }], at);
-      await poll([later], at, { ...group, id: "666666@g.us" });
-      assert.deepEqual(replies, [group.id + "/other", "666666@g.us/later"]);
-      await poll([later], at, { ...group, account: fingerprint("second") }, "second");
-      assert.equal(replies.length, 3);
-      assert.doesNotMatch(JSON.stringify(db.list("conversations")), /buyer|studio/);
-    } finally { db.close(); }
+async function watch(t: TestContext, prepare: (file: string) => void = () => {}) {
+  const dir = mkdtempSync(join(tmpdir(), "kite-group-"));
+  const file = join(dir, "test.sqlite");
+  const stores: Store[] = [];
+  t.after(() => { for (const store of stores) store.close(); rmSync(dir, { recursive: true, force: true }); });
+  const f = {
+    now: start, account: "linked", page: [] as GroupMessage[], sent: [] as string[][], alerts: [] as string[], sources: [] as JobSource[],
+    checking() {}, reading() {}, reply: async (id: string) => "reply-" + id,
+    open() {
+      const store = new Store(file);
+      stores.unshift(store);
+      return new Kite({
+        store, now: () => f.now, demo: false, agents: [demoAgent()], sources: () => f.sources, mail: createComposio(),
+        notify(title) { f.alerts.push(title); }, changed() {}, async open() {}, chat: {
+          async account() { f.checking(); return f.account; },
+          async read(_group, _signal, from) {
+            f.reading();
+            return from ? f.page.filter(m => m.author === from.author && m.at > from.since).slice(-1000) : f.page.slice(-100);
+          },
+          reply(to, id, text) { f.sent.push([to, id, text]); return f.reply(id); },
+        },
+      });
+    },
+    get db() { return stores[0]!; },
+    get state(): Snapshot { return kite.snapshot(); },
+    get waiting(): Conversation[] { return f.state.outreach.conversations; },
+    get problems(): string[] { return f.state.activity.filter(row => row.error).map(row => row.title); },
+    act: (command: object) => kite.act(command),
+    tick: () => kite.tick(),
+    get busy(): boolean { return kite.busy; },
+    close: (): Promise<void> => kite.close(),
+    restart() { kite = f.open(); },
+    async poll(page: GroupMessage[]) { f.page = page; assert.deepEqual(await kite.act({ type: "pollGroup" }), {}); },
+    shown: (id: string): string => f.waiting.find(c => c.id === hashed(id))?.request?.fingerprint ?? "0".repeat(64),
+    send: (id: string, shown: string = f.shown(id)) => kite.act({ type: "sendReply", id: hashed(id), fingerprint: shown }),
+    end: (id: string) => kite.act({ type: "endConversation", id: hashed(id) }),
+    watch: (id = group) => kite.act({ type: "outreach", email: false, group: id }),
+  };
+  let kite = f.open();
+  const settings = initialSettings("demo", true);
+  settings.agents.scout.autonomy = "manual";
+  f.db.configure({ ...settings, notify: true });
+  prepare(file);
+  f.now = start - 30 * hour;
+  assert.deepEqual(await f.watch(), {});
+  f.now = start;
+  return f;
+}
+const hashed = (id: string) => fingerprint([group, id]);
+
+// Invented before the filter was written. A missed request costs the user work, a wrong card only a glance.
+const requests = [
+  "Hey folks, we need a React dev for about 3 weeks, remote is fine. DM me.",
+  "Looking for a freelancer who knows Next.js to rebuild our marketing site",
+  "Anyone here available to fix a Node.js memory leak this week? Happy to pay",
+  "Can anybody recommend a good TypeScript contractor?",
+  "Our startup is hiring a full-stack engineer (React, Postgres). Ping me for details",
+  "Does anyone do RAG chatbots? A client of mine wants one for their support docs",
+  "Need help setting up an AI agent for lead qualification, budget 1.5k",
+  "We're searching for a backend person with Node and PostgreSQL experience, 20h/week",
+  "Is there someone who could take over a NextJS project? The previous dev left",
+  "Any freelance react devs free in January? We have more work than we can handle",
+  "Got a client who needs their React app migrated to TypeScript. Who's interested?",
+  "We could use an extra pair of hands on our React app, paid per sprint",
+  "hi guys any react developer here? need for short project",
+  "Seeking technical cofounder or contractor, stack is Node and React",
+  "Can anyone fix our React checkout for $500?",
+  "Small fee for whoever sets up Postgres backups for us",
+  "We haven't found a TypeScript developer yet, still looking", "Got no replies yesterday, so again: who can help with React? Paid",
+  "Friend's company wants a chatbot over their PDFs (RAG). Anyone up for it?",
+];
+const chatter = [
+  "Morning everyone! Coffee at 10?", "Need a plumber near the station, somebody good please", "Has anyone tried the new React compiler? Worth it?",
+  "I'm a React developer looking for work, open to contracts", "I'm looking for my next role as a senior Node.js engineer",
+  "Available for freelance React work from February, DM me", "Hi! I’m available, ten years as a React developer",
+  "Hire me! Next.js, Tailwind, any budget", "Anyone hiring? My friend knows React and Node", "I offer React and Node development for every budget",
+  "Just shipped our Next.js site, feedback welcome", "Does anyone know why Postgres ignores my index?",
+  "Need to upgrade Node.js on the server tonight, expect downtime", "Great talk on RAG yesterday, slides are in the drive",
+  "The React position has been filled, thanks everyone", "I need help with this React bug, the state resets on every render",
+  "We are not hiring React developers anymore", "We hired a React dev last month, finally", "My old boss was hiring Node developers by the dozen",
+  "Paid React internship at our office", "Looking for a React dev for an unpaid side project", "Can someone review my React homework for free?",
+  "Need a paid TypeScript developer. Please do not reply here, my site has a form", "Hiring a React dev, no bots please",
+  "Hiring a React dev. No replies please, use the form", "Need a React dev. Please do not send any replies", "React devs get paid nothing here, leave me alone",
+  "Looking for feedback on my RAG article", "Is Next.js still the best choice for a blog?", "Can someone share the link to the Next.js meetup?",
+  "The React workshop costs $15 at the door",
+];
+
+test("nothing reaches the group without the command, and the filter rather shows too much than too little", async t => {
+  const f = await watch(t);
+  const page = [...requests, ...chatter].map((text, i) => message("m" + i, { text }));
+  for (let i = 0; i < 3; i++) {
+    await f.poll(page);
+    f.now += 60_000;
+    await f.tick();
+    f.restart();
+  }
+  const shown = f.waiting.map(c => c.request?.text);
+  assert.deepEqual(requests.filter(text => !shown.includes(text)), ["Friend's company wants a chatbot over their PDFs (RAG). Anyone up for it?"]);
+  assert.deepEqual(chatter.filter(text => shown.includes(text)), chatter.slice(-2));
+  assert.equal(f.alerts.length, shown.length);
+  assert.deepEqual([f.sent, f.db.deliveries()], [[], []]);
+});
+
+test("the user sees the request with the exact reply, and that text leaves once", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask"), message("other")]);
+  const { request } = f.waiting.find(c => c.id === hashed("ask"))!;
+  const card = f.shown("ask");
+  assert.deepEqual([request?.text, request?.chat], ["Need a paid TypeScript developer", "Example Builders"]);
+  assert.match(request?.reply ?? "", /automated assistant for Alex.*TypeScript/);
+  // A double click, a second window and a late click.
+  const window = f.open();
+  const results = await Promise.all([f.send("ask"), f.send("ask"), window.act({ type: "sendReply", id: hashed("ask"), fingerprint: card })]);
+  assert.equal(results.filter(result => !result.error).length, 1);
+  assert.match((await f.send("ask", card)).error ?? "", /no longer open/);
+  assert.deepEqual(f.sent, [[group, "ask", request?.reply]]);
+  assert.deepEqual(f.db.deliveries().map(d => d.status), ["confirmed"]);
+  assert.deepEqual(f.waiting.map(c => c.id), [hashed("other")]);
+});
+
+test("a click sends only the card that was on screen", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask")]);
+  const old = f.shown("ask");
+  // The clock jumps, the card expires, and the same message comes back with another reply.
+  f.now += 48 * hour;
+  await f.tick();
+  f.now = start;
+  const settings = f.db.settings()!;
+  f.db.configure({ ...settings, profile: { ...settings.profile, name: "Robin" } });
+  await f.poll([message("ask")]);
+  assert.match((await f.send("ask", old)).error ?? "", /This request changed/);
+  assert.deepEqual([f.sent, f.waiting[0]?.status], [[], "open"]);
+  assert.deepEqual(await f.send("ask"), {});
+  assert.match(f.sent[0]?.[2] ?? "", /for Robin\./);
+});
+
+test("Kite reads the group again after the click and drops a request that is gone or taken back", async t => {
+  const later = (text: string, changes: Partial<GroupMessage> = {}) => [message("ask"), message("later", { author: "ask", at: start + 1, text, ...changes })];
+  const again = message("again", { author: "ask", at: start + 2 });
+  const gone = /changed or deleted/, over = /need no answer any more/;
+  const cases: [string, GroupMessage[], RegExp?][] = [
+    ["deleted", [], gone],
+    ["edited", [message("ask", { text: "Need a paid TypeScript developer in the office" })], gone],
+    ["another sender", [message("ask", { author: "somebody" })], gone],
+    ["filled", later("Filled, thanks all"), over],
+    ["found", later("We found a great TypeScript dev"), over],
+    ["refused", later("Don’t contact me here"), over],
+    ["only stop", later("Stop!!"), over],
+    ["no replies", later("No replies please"), over],
+    ["please none", later("Please, no replies"), over],
+    ["no messages", later("Don’t send me messages"), over],
+    ["none yet", later("Still no replies? Don’t send a CV, a link is enough")],
+    ["any replies", later("Please do not\nsend any replies"), over],
+    ["alone", later("Leave me alone"), over],
+    ["not filled", later("Not filled yet, still looking. It hasn’t been taken")],
+    ["not found", later("We have not hired anyone and haven’t found a dev")],
+    ["another stop", later("Where is the bus stop?")],
+    ["more details", later("We found an issue in the old code, and don’t mind remote")],
+    ["somebody else", later("Filled? Do not reply!", { author: "reader" })],
+    ["written before", later("Filled", { at: start - 1000 })],
+    ["dated in the future", later("Filled", { at: start + hour })],
+    ["a very busy group", [message("ask"), ...Array.from({ length: 3000 }, (_, i) => message("n" + i, { at: start + 1, text: "gm" }))]],
+  ];
+  for (const [name, page, reason] of cases) {
+    const f = await watch(t);
+    await f.poll([message("ask")]);
+    f.now += 5;
+    f.page = page;
+    const { error } = await f.send("ask");
+    if (reason) assert.match(error ?? "", reason, name);
+    else assert.equal(error, undefined, name);
+    assert.deepEqual([f.sent.length, f.db.deliveries().length, f.waiting], [reason ? 0 : 1, reason ? 0 : 1, []], name);
+    assert.doesNotMatch(JSON.stringify(f.db.list("conversations")), /paid/);
+    // Nobody can refuse Kite before it wrote to them, so their next request is a new card.
+    await f.poll([...page, again]);
+    assert.deepEqual(f.waiting.map(c => c.id), reason ? [hashed("again")] : [], name);
+  }
+  const f = await watch(t);
+  await f.poll([message("ask")]);
+  f.reading = () => { throw new Error("private detail"); };
+  assert.match((await f.send("ask")).error ?? "", /couldn’t read the group, so nothing was sent/);
+  assert.deepEqual([f.sent, f.waiting[0]?.status], [[], "open"]);
+  f.reading = () => {};
+  assert.deepEqual(await f.send("ask"), {});
+});
+
+test("a reply leaves beside a running scan and neither disturbs the other", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask"), message("other"), message("no")]);
+  const scanning = Promise.withResolvers<AbortSignal>(), listings = Promise.withResolvers<[]>();
+  f.sources = [{ id: "sample", name: "Sample", website: "https://jobs.example.org", fetch(signal) { scanning.resolve(signal); return listings.promise; } }];
+  const scan = f.act({ type: "scan" });
+  const running = await scanning.promise;
+  const { busy } = f.state;
+  const calling = Promise.withResolvers<void>(), receipt = Promise.withResolvers<string>();
+  f.reply = () => { calling.resolve(); return receipt.promise; };
+  const card = f.shown("ask");
+  const click = f.send("ask");
+  await calling.promise;
+  assert.deepEqual([f.state.busy, f.waiting.map(c => c.status), f.waiting[2]?.request?.fingerprint], [busy, ["open", "open", "sending"], card]);
+  assert.match((await f.send("ask", card)).error ?? "", /already sending/);
+  assert.deepEqual(await f.end("no"), {});
+  assert.equal(running.aborted, false);
+  listings.resolve([]);
+  await scan;
+  assert.deepEqual([f.state.busy, f.busy], ["", true], "The workspace stays open until the reply is out");
+  // Stop and Pause end the tasks. A message that is already leaving can’t be taken back.
+  await f.act({ type: "cancel" });
+  await f.act({ type: "pause", paused: true });
+  receipt.resolve("sent");
+  assert.deepEqual(await click, {});
+  assert.deepEqual([f.sent.length, f.db.deliveries().map(d => d.status), f.waiting.map(c => c.id), f.busy], [1, ["confirmed"], [hashed("other")], false]);
+});
+
+test("a group that can’t be read stays on with its open requests, and the user hears of it once", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask")]);
+  const fail = () => { throw new Error("private detail"); };
+  for (const broken of ["reading", "checking"] as const) {
+    f[broken] = fail;
+    for (let i = 0; i < 2; i++) { await f.tick(); f.restart(); }
+    assert.deepEqual([f.state.outreach.group, f.waiting.length], [group, 1]);
+    f[broken] = () => {};
+    await f.tick();
+  }
+  assert.deepEqual(f.problems, ["WhatsApp group not read", "WhatsApp group not read"]);
+  assert.doesNotMatch(JSON.stringify(f.state.activity), /private detail/);
+  // Another account turns the group off, whether it was linked before or during the read.
+  let reads = 0;
+  f.account = "second";
+  f.reading = () => { reads++; f.account = "third"; };
+  f.page = [message("wrong")];
+  for (const read of [0, 1]) {
+    await f.tick();
+    await f.tick();
+    assert.deepEqual([reads, f.state.outreach.group, f.db.list("conversations").length, f.problems[0]], [read, undefined, 1, "Needs attention"]);
+    await f.watch();
   }
 });
 
-for (const before of ["no reply", "a reply", "an unconfirmed reply"]) {
-  test(`after ${before}, only an explicit opt-out silences an author for good`, async () => {
-    const hour = 3_600_000;
-    const group = { id: "555555@g.us", account: fingerprint("linked"), since: 1 };
-    async function answered(text: string) {
-      const db = new Store(":memory:");
-      try {
-        db.configure(initialSettings("demo", true));
-        const replies: string[] = [];
-        const poll = (messages: GroupMessage[], now: number) => qualifyGroup({
-          async account() { return "linked"; }, async read() { return messages; },
-          async reply(_group, id) {
-            if (id === "ask" && before === "an unconfirmed reply") throw new Error("Lost receipt");
-            replies.push(id);
-            return "reply-" + id;
-          },
-        }, group, db, ["TypeScript"], now, signal, () => {});
-        const ask: GroupMessage = { id: "ask", author: "buyer", at: 1000, text: "Need a paid TypeScript developer" };
-        if (before !== "no reply") await poll([ask], 1500);
-        await poll([ask, { id: "note", author: "buyer", at: 2000, text }], 3000);
-        assert.deepEqual(replies, before === "a reply" ? ["ask"] : [], text);
-        await poll([{ ...ask, id: "later", at: 48 * hour }], 48 * hour);
-        return replies.includes("later");
-      } finally { db.close(); }
-    }
-    for (const text of ["Stop", "STOP!", "Please stop.", "Please stop replying", "Stop sending me messages", "Not for me. Stop, please", "stop 🙏",
-      "unsubscribe", "Please unsubscribe me", "No bots please", "Can you stop messaging me", "Please do not contact me", "Don't contact me",
-      "Don’t contact me again", "Don't reply to me"]) {
-      assert.equal(await answered(text), false, text);
-    }
-    for (const text of ["Sorted, thanks", "This is closed", "I don't know", "I don’t know", "Found someone", "No thanks", "Not interested",
-      "Stop by the office tomorrow", "We had to stop the last build", "It also needs an unsubscribe page"]) {
-      assert.equal(await answered(text), true, text);
-    }
-  });
-}
-
-test("a message from before the group was enabled is not a stop", async () => {
-  const db = new Store(":memory:");
-  try {
-    db.configure(initialSettings("demo", true));
-    const group = { id: "555555@g.us", account: fingerprint("linked"), since: 5000 };
-    let replies = 0;
-    await qualifyGroup({
-      async account() { return "linked"; },
-      async read() {
-        return [{ id: "old", author: "buyer", at: 5000, text: "Stop" },
-          { id: "ask", author: "buyer", at: 5001, text: "Need a paid TypeScript developer" }];
-      },
-      async reply() { replies++; return "reply"; },
-    }, group, db, ["TypeScript"], 6000, signal, () => {});
-    assert.equal(replies, 1);
-  } finally { db.close(); }
+test("a person gets one reply, also in another group", async t => {
+  const f = await watch(t);
+  const [first, second] = [group, "666666@g.us"];
+  await f.poll([message("ask")]);
+  await f.watch(second);
+  f.now++;
+  const elsewhere = () => message("elsewhere", { author: "ask", at: f.now });
+  await f.poll([elsewhere()]);
+  const card = f.waiting[0]!;
+  assert.deepEqual(await f.act({ type: "sendReply", id: card.id, fingerprint: card.request?.fingerprint }), {});
+  f.now++;
+  await f.poll([{ ...elsewhere(), id: "more" }]);
+  assert.equal(f.waiting.length, 0);
+  await f.watch(first);
+  f.page = [message("ask")];
+  assert.match((await f.send("ask")).error ?? "", /already written to this person/);
+  assert.deepEqual(f.sent.map(([to]) => to), [second]);
 });
 
-test("group adapter filters other groups, self, deleted and forwarded messages and checks the reply receipt", async () => {
-  const group = "555555@g.us";
-  const m = { ChatJID: group, MsgID: "abc", SenderJID: "user", Timestamp: new Date().toISOString(),
+test("quitting keeps the receipt of a reply that is leaving and starts nothing new", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask"), message("other")]);
+  const calling = Promise.withResolvers<void>(), receipt = Promise.withResolvers<string>();
+  f.reply = () => { calling.resolve(); return receipt.promise; };
+  const click = f.send("ask");
+  await calling.promise;
+  let closed = false;
+  const closing = f.close().then(() => { closed = true; });
+  assert.match((await f.send("other")).error ?? "", /closing/);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  receipt.resolve("late");
+  await closing;
+  assert.deepEqual(await click, {});
+  f.restart();
+  assert.deepEqual([f.db.deliveries().map(d => d.status), f.waiting.map(c => c.id)], [["confirmed"], [hashed("other")]]);
+  // This one is still being checked, so it does not leave.
+  let quitting: Promise<void> | undefined;
+  f.reading = () => { quitting = f.close(); };
+  assert.ok((await f.send("other")).error);
+  await quitting;
+  f.restart();
+  assert.deepEqual([f.sent.length, f.db.deliveries().length, f.waiting.map(c => c.status)], [1, 1, ["open"]]);
+});
+
+test("an unknown outcome is shown and never sent again", async t => {
+  for (const outcome of ["crash", "lost receipt"]) {
+    const f = await watch(t);
+    await f.poll([message("ask"), message("other")]);
+    const calling = Promise.withResolvers<void>();
+    f.reply = () => {
+      calling.resolve();
+      return outcome === "crash" ? new Promise(() => {}) : Promise.reject(new Error("private detail"));
+    };
+    const card = f.shown("ask");
+    const click = f.send("ask");
+    await calling.promise;
+    assert.deepEqual(await f.end("other"), {}, "The user can decide on another request meanwhile");
+    if (outcome === "crash") f.restart();
+    else assert.match((await click).error ?? "", /didn’t confirm this reply.*won’t send it again/);
+    assert.deepEqual([f.waiting.map(c => c.status), f.db.deliveries().map(d => d.status)], [["unknown"], ["unknown"]], outcome);
+    assert.doesNotMatch(JSON.stringify(f.db.list("conversations")), /paid/);
+    assert.match((await f.send("ask", card)).error ?? "", /no longer open/);
+    assert.deepEqual(await f.end("ask"), {});
+    await f.poll([message("ask"), message("again", { author: "ask" })]);
+    assert.deepEqual([f.waiting, f.sent.length], [[], 1], outcome);
+  }
+});
+
+test("a pause, another group or another account stops the reply, before the click and while Kite checks", async t => {
+  type Desk = Awaited<ReturnType<typeof watch>>;
+  const allow = (f: Desk, change: object) => f.db.allow({ ...f.db.outreach(), ...change });
+  const other = "666666@g.us";
+  const changes: [string, (f: Desk) => void, cards: number, watched?: string][] = [
+    ["paused", f => allow(f, { paused: true }), 1, group],
+    ["linked to another account", f => { f.account = "second"; }, 0],
+    ["turned off", f => allow(f, { group: undefined }), 0],
+    ["another group", f => allow(f, { group: { ...f.db.outreach().group, id: other } }), 0, other],
+    ["allowed for another account", f => { f.account = "second"; allow(f, { group: { ...f.db.outreach().group, account: fingerprint("second") } }); }, 0, group],
+  ];
+  for (const [name, change, cards, watched] of changes) for (const during of ["checking", "reading", undefined] as const) {
+    const f = await watch(t);
+    await f.poll([message("ask")]);
+    if (during) f[during] = () => change(f);
+    else change(f);
+    assert.match((await f.send("ask")).error ?? "", name.startsWith("linked") ? /Another WhatsApp account is linked/ : /./, name);
+    assert.deepEqual([f.sent, f.db.deliveries(), f.waiting.length, f.state.outreach.group], [[], [], cards, watched], name + " " + during);
+  }
+});
+
+test("a request survives turning the group off and on, and a check that ends afterwards finds nothing", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask")]);
+  await f.watch("");
+  assert.equal(f.waiting.length, 0);
+  await f.watch();
+  await f.poll([message("before", { at: start - 1 })]);
+  assert.deepEqual(f.waiting.map(c => c.id), [hashed("ask")]);
+  // The page arrives after the user paused or turned the group off.
+  f.now++;
+  for (const stop of [() => f.act({ type: "pause", paused: true }), () => f.watch("")]) {
+    f.page = [message("late", { at: f.now })];
+    f.db.allow({ ...f.db.outreach(), group: { ...f.db.outreach().group!, since: start } });
+    const check = f.act({ type: "pollGroup" });
+    await stop();
+    await check;
+    await f.act({ type: "pause", paused: false });
+  }
+  assert.deepEqual([f.db.list("conversations").length, f.alerts.length], [1, 1]);
+});
+
+test("five replies leave in 24 hours, counted from the moment each one is claimed", async t => {
+  const f = await watch(t);
+  const ids = ["a", "b", "c", "d", "e", "f"];
+  await f.poll(ids.map(id => message(id)));
+  f.checking = () => { f.now += hour; };
+  for (const id of ids.slice(0, 5)) assert.deepEqual(await f.send(id), {});
+  assert.deepEqual(f.db.deliveries().map(d => d.at), [10, 8, 6, 4, 2].map(n => start + n * hour));
+  assert.match((await f.send("f")).error ?? "", /five sends/);
+  assert.equal(f.waiting.length, 1);
+  await f.poll([message("g", { at: f.now }), message("h", { at: f.now })]);
+  f.now = start + 24 * hour;
+  assert.deepEqual(await f.send("g"), {});
+  f.checking = () => {};
+  assert.match((await f.send("h")).error ?? "", /five sends/);
+  assert.equal(f.sent.length, 6);
+});
+
+test("the text goes when the user decides and after a day at the latest", async t => {
+  const f = await watch(t);
+  const page = [message("old", { at: start - 24 * hour }), message("ask"), message("no"), message("yes")];
+  await f.poll(page);
+  assert.equal(f.waiting.length, 3);
+  assert.deepEqual([await f.end("no"), await f.send("yes")], [{}, {}]);
+  await f.poll(page);
+  assert.equal(JSON.stringify(f.db.list("conversations")).match(/paid/g)?.length, 1);
+  f.now = start + 24 * hour - 1;
+  await f.tick();
+  assert.deepEqual(f.waiting.map(c => c.id), [hashed("ask")]);
+  f.now = start - 1;
+  assert.match((await f.send("ask")).error ?? "", /no longer open/, "It is dated in the future now");
+  f.now = start + 24 * hour;
+  assert.match((await f.send("ask")).error ?? "", /no longer open/);
+  // Closed for a while: the old card is gone before the window shows anything.
+  f.restart();
+  assert.equal(f.waiting.length, 0);
+  await f.poll([...page, message("yes-again", { author: "yes", at: f.now })]);
+  assert.deepEqual([f.waiting, f.sent.length, f.alerts.length], [[], 1, 3]);
+  assert.doesNotMatch(JSON.stringify(f.db.list("conversations")), /paid|"yes"|Example Builders/);
+  const early = message("early", { at: f.now + 1 });
+  await f.poll([early]);
+  assert.equal(f.waiting.length, 0);
+  f.now++;
+  await f.poll([early, message("answer", { author: "yes", quoted: "reply-yes" })]);
+  assert.deepEqual(f.waiting.map(c => c.status), ["open", "handoff"]);
+});
+
+test("one person’s repeated or renumbered messages make one request", async t => {
+  const f = await watch(t);
+  const renamed = message("ask", { author: "new-sender-id" });
+  await f.poll([message("ask"), message("ask"), renamed, message("repeat", { author: "ask", at: start - hour })]);
+  await f.poll([renamed, message("ask")]);
+  assert.deepEqual([f.waiting.length, f.alerts.length], [1, 1]);
+  // Once it is not relevant, a different request from the same person may be. A second click changes nothing.
+  assert.deepEqual([await f.end("ask"), await f.end("ask")], [{}, {}]);
+  await f.poll([message("ask"), message("next", { author: "ask" })]);
+  assert.deepEqual(f.waiting.map(c => c.id), [hashed("next")]);
+});
+
+test("after the reply only messages that quote it reach the user, each of them once", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask")]);
+  await f.send("ask");
+  f.now += 5;
+  const later = (id: string, changes: Partial<GroupMessage> = {}) => message(id, { author: "ask", text: "Stop!", at: start + 2, ...changes });
+  const chatter = [message("ask"), later("chat"), later("ask-again", { text: message("x").text }), later("quote-other", { quoted: "someone" })];
+  await f.poll(chatter);
+  assert.deepEqual([f.waiting, f.alerts.length], [[], 1]);
+  const page = [...chatter, later("answer", { quoted: "reply-ask" })];
+  for (let i = 0; i < 2; i++) {
+    await f.poll(page);
+    f.restart();
+    assert.deepEqual([f.waiting.map(c => c.status), f.alerts.length], [["handoff"], 2]);
+  }
+  await f.end("ask");
+  await f.poll(page);
+  assert.deepEqual([f.waiting, f.alerts.length], [[], 2]);
+  // It was written earlier but arrives late, from somebody else.
+  await f.poll([...page, later("late", { author: "reader", at: start + 1, quoted: "reply-ask" })]);
+  assert.deepEqual([f.waiting.length, f.alerts.length, f.sent.length], [1, 3, 1]);
+});
+
+test("people from earlier versions stay respected", async t => {
+  const states = ["scope", "timing", "handoff", "finished", "stopped", "unknown"];
+  const f = await watch(t, file => {
+    const old = new DatabaseSync(file);
+    const add = old.prepare("INSERT INTO conversations VALUES(?,?)");
+    for (const status of states) add.run(hashed("old-" + status), JSON.stringify({ id: hashed("old-" + status), group,
+      author: fingerprint([group, status]), skill: "TypeScript", at: 10, status, lastReply: "first-" + status }));
+    old.prepare("INSERT INTO group_stops VALUES(?)").run(fingerprint([group, fingerprint("linked"), "opted-out"]));
+    // A crash in between left a claim without a conversation.
+    old.prepare("INSERT INTO deliveries VALUES(?,?,?,?,NULL)").run("outreach-group-" + hashed("claimed"), "WhatsApp", 10, "unknown");
+    old.close();
+  });
+  assert.deepEqual(f.waiting.map(c => c.status), ["unknown", "handoff"]);
+  const page = [...states, "opted-out", "newcomer"].map(author => message("new-" + author, { author })).concat(message("claimed", { author: "claimer" }));
+  await f.poll(page);
+  assert.deepEqual(f.waiting.map(c => c.status), ["open", "unknown", "handoff"]);
+  for (const id of ["claimed", ...states.map(status => "old-" + status)]) assert.match((await f.send(id)).error ?? "", /no longer open/);
+  await f.poll([message("answer", { author: "timing", quoted: "first-timing" })]);
+  assert.deepEqual(f.waiting.map(c => c.status), ["open", "unknown", "handoff", "handoff"]);
+  assert.deepEqual([f.sent, f.alerts.length], [[], 2]);
+  // Another account sees the same people.
+  f.account = "second";
+  await f.watch("");
+  await f.watch();
+  f.db.allow({ ...f.db.outreach(), group: { ...f.db.outreach().group!, since: 0 } });
+  await f.poll(page);
+  assert.deepEqual(f.waiting.filter(c => c.request).map(c => c.id), [hashed("new-newcomer")]);
+  // Another group has the same people too. Kite never wrote to the newcomer.
+  await f.watch("666666@g.us");
+  f.now++;
+  await f.poll([...states, "newcomer"].map(author => message("there-" + author, { author, at: f.now })));
+  assert.deepEqual(f.waiting.map(c => c.request?.id), ["there-newcomer"]);
+});
+
+test("group adapter reads people’s own messages of one group and hands the exact reply to the companion", async () => {
+  const at = "2026-03-10T12:00:00.000Z";
+  const m = { ChatJID: group, MsgID: "abc", SenderJID: "user@lid", Timestamp: at, ChatName: "Example Builders",
     FromMe: false, Text: "Need a paid engineer", Revoked: false, DeletedForMe: false, IsForwarded: false, Edited: false, ReactionToID: "" };
+  const calls: string[][] = [];
   const adapter = whatsapp(async args => {
-    assert.ok(args.includes(group));
-    if (args.includes("list")) return { success: true, data: { messages: [
-      m, { ...m, ChatJID: "other" }, { ...m, FromMe: true }, { ...m, Revoked: true }, { ...m, IsForwarded: true },
-    ] } };
+    calls.push(args);
+    if (args.includes("list")) return { success: true, data: { messages: [m, { ...m, MsgID: "edit", Edited: true, quoted_msg_id: "first" },
+      { ...m, ChatJID: "other" }, { ...m, FromMe: true }, { ...m, Revoked: true }, { ...m, DeletedForMe: true }, { ...m, IsForwarded: true }] } };
     return { success: true, data: { sent: true, to: args.includes("bad") ? "other" : group, id: "confirmed" } };
   });
-  assert.equal((await adapter.read(group, signal)).length, 1);
-  assert.equal(await adapter.reply(group, "abc", "Thanks", signal), "confirmed");
-  await assert.rejects(adapter.reply(group, "bad", "Thanks", signal));
+  const row = { id: "abc", author: "user@lid", at: Date.parse(at), text: "Need a paid engineer", quoted: undefined, chat: "Example Builders" };
+  assert.deepEqual(await adapter.read(group, signal), [row, { ...row, id: "edit", quoted: "first" }]);
+  await adapter.read(group, signal, { author: "user@lid", since: Date.parse(at) });
+  const text = "Hi, I’m Kite.\n\"Quotes\" & --flags";
+  assert.equal(await adapter.reply(group, "abc", text), "confirmed");
+  const list = ["--read-only", "messages", "list", "--chat", group, "--limit"];
+  assert.deepEqual(calls, [[...list, "100"], [...list, "1000", "--sender", "user@lid", "--after", at],
+    ["send", "text", "--to", group, "--reply-to", "abc", "--message", text, "--no-preview"]]);
+  await assert.rejects(adapter.account(signal), /Check that wacli is installed/);
+  await assert.rejects(adapter.reply(group, "bad", "Thanks"));
 });
 
 test("LinkedIn checks the member, sends plain text and requires a publication receipt", async t => {

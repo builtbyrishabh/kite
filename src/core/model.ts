@@ -240,12 +240,16 @@ export type Outreach = {
   paused?: true;
   social?: { member: string; proofs: string[] };
   email?: { binding: string; since: number; resumeId: string };
-  group?: { id: string; account: string; since: number };
+  group?: { id: string; account: string; since: number; warned?: true }; // Warned: the user knows that Kite can't read it
+  accounts?: string[]; // Every WhatsApp account that was allowed
 };
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
-  status: "scope" | "timing" | "handoff" | "finished" | "stopped" | "unknown";
-  lastReply?: string;
+  status: "open" | "dismissed" | "unknown" | "answered" | "handoff" | "sending"; // "sending" is never stored.
+  // Kept only while the user decides. "chat" is the name of the group, "fingerprint" covers what the user reads.
+  request?: { id: string; author: string; account: string; chat?: string; text: string; reply: string; fingerprint: string };
+  lastReply?: string; // The ID of Kite's message
+  heard?: string[]; // Messages that quoted it
 };
 
 export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sources" | "total" | "added"> {

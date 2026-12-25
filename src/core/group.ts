@@ -1,92 +1,135 @@
 import type { Store } from "../storage/store.ts";
-import type { Conversation, Outreach } from "./model.ts";
+import { contains } from "./match.ts";
+import type { Conversation, Outreach, Settings } from "./model.ts";
+import { clean } from "./opening-key.ts";
 import type { GroupChat } from "./ports.ts";
 import { fingerprint } from "./review.ts";
 
-// Ends the current request. "Sorted, thanks" says nothing about the next one.
-const stop = /\b(stop|unsubscribe|no thanks|do not|don['’]?t|no longer|not interested|closed|filled|sorted|found someone|no bots)\b/i;
-// Asks for silence from now on. "Stop by the office" doesn't.
-const optOut = /(?:^|[.!?\n])\W*(?:please\W+)?(?:stop(?! by\b)|unsubscribe)\b|\bno bots\b|\b(?:unsubscribe|stop (?:contacting|messaging|replying to)|(?:do not|don['’]?t) (?:contact|message|reply to)) me\b/i;
-const privateRequest = /\b(dms?|pm|inbox|privately|in private|private message|direct message|email me|message me|ping me)\b/i;
-const request = /\b(need|looking for|seeking|hiring|can someone|anyone (?:here|available|able))\b/i;
-const commercial = /\b(paid|budget|contract|freelancer?|hiring|hire)\b|[$₹€£]\s*\d/i;
-const needsDecision = /[?]|\b(price|rate|cost|quote|call|meeting|sign|terms|payment|deadline|budget)\b/i;
-const seekingWork = /\b(?:anyone (?:here )?hiring|open to work|hire me)\b|\b(?:need|looking for|seeking)\b[^\n!?]{0,55}\b(?:jobs?|roles?|work(?!\s+on)|gigs?|openings?|opportunit(?:y|ies)|clients?|referrals?)\b/i;
+// A request waits this long for the user. An older message is never picked up.
+export const requestLife = 86_400_000;
+// Somebody for the work, or money for it. A wrong card costs the user a glance, a missed request costs the work.
+const wanted = /\b(?:hir(?:e|ing)|freelanc\w*|contract\w*|devs?|developers?|engineers?|experts?|person|people|folks|some(?:one|body)|clients?|customers?|budget|fees?|pay(?:ing)?|paid|gigs?|projects?)\b|[$€£₹]\s?\d|\d\s?(?:[$€£₹]|(?:usd|eur|euros?|gbp|inr|dollars?)\b)/i;
+// Somebody offers work, tells about the past or does not pay.
+const other = /\b(?:for hire|hire me|(?:anyone|who(?:['’]s| is)|was|were|not|\w+n['’]t|no longer) hiring|open to work|(?:^|i(?:['’]m| am) )available|i offer|looking for (?:\S+ ){0,2}(?:work|jobs?|roles?|gigs?|clients|opportunit\w+)|unpaid|volunteer\w*|intern(?:s|ships?)?|for free|free help)\b/i;
+// Neither a request nor something to answer. A later message like this ends a request, and so does one like "filled".
+const over = /\b(?:(?<!(?:not|n['’]t)(?: yet| been)? )(?:hired|found (?:some(?:one|body)|(?:an?|our) (?:\S+ ){0,2}(?:dev\w*|engineer|freelancer|expert|person)))|(?:do not|don['’]?t)\s+(?:reply|answer|respond|contact|write|message|send (?:\S+ )?(?:repl(?:y|ies)|messages?))|(?<!(?:got|had|still|were) )no (?:bots|replies)|leave me alone)\b|^\W*stop\W*$/i;
+const filled = /(?<!(?:not|n['’]t)(?: yet| been)? )\b(?:filled|closed|taken|sorted|no longer|not needed|never ?mind)\b/i;
 
-export async function qualifyGroup(chat: GroupChat, group: NonNullable<Outreach["group"]>, db: Store,
-  skills: string[], now: number, signal: AbortSignal, report: (title: string, detail: string) => void) {
-  if (fingerprint(await chat.account(signal)) !== group.account) throw new Error("Account changed");
-  const messages = await chat.read(group.id, signal);
-  const threads = db.list("conversations").filter(c => c.group === group.id);
-  const fresh = messages.filter(m => m.at > Math.max(group.since, now - 3_600_000) && m.at <= now)
-    .sort((a, b) => a.at - b.at);
-  // An opt-out outlives the hour a request stays open. Record it before any reply.
-  const stopKey = (author: string) => fingerprint([group.id, group.account, author]);
-  for (const m of messages) {
-    if (m.at > group.since && optOut.test(m.text)) db.stopReplies(stopKey(m.author));
+export class AccountChanged extends Error {}
+
+function requestedSkill(text: string, skills: string[]) {
+  if (!wanted.test(text) || other.test(text) || over.test(text)) return;
+  const words = " " + clean(text) + " ";
+  return skills.find(skill => contains(words, skill));
+}
+
+// What Kite knows about the group it may watch now, with the account it was allowed for
+function conversations(db: Store) {
+  const { group } = db.outreach();
+  return db.list("conversations").filter(c => c.group === group?.id && (!c.request || c.request.account === group.account));
+}
+
+// The cards on Today. Earlier versions had more states, and nothing waits for the user in those.
+export function waiting(db: Store) {
+  return conversations(db).filter(c => ["open", "unknown", "handoff"].includes(c.status));
+}
+
+// One reply per person, ever, in whichever group. Conversations of earlier versions count too.
+function written(db: Store, sender: string) {
+  return db.list("conversations").some(c => c.status !== "open" && c.status !== "dismissed" && c.author === fingerprint([c.group, sender]));
+}
+
+// The account can change while Kite reads, so it is checked on both sides. Another one turns the group off.
+async function read(chat: GroupChat, group: NonNullable<Outreach["group"]>, db: Store, now: () => number, signal: AbortSignal,
+  from?: { author: string; since: number }) {
+  async function check() {
+    if (fingerprint(await chat.account(signal)) === group.account) return;
+    const consent = db.outreach();
+    if (consent.group?.account === group.account) db.allow({ ...consent, group: undefined });
+    throw new AccountChanged("Another WhatsApp account is linked now, so Kite turned the group off. Nothing was sent.");
   }
-  // Respect a separate stop or “DM me” message on either side of a request.
-  const blocked = new Set(fresh.filter(m => stop.test(m.text)).map(m => m.author));
-  const privateOnly = new Set(fresh.filter(m => privateRequest.test(m.text)).map(m => m.author));
-  for (const m of fresh) {
-    signal.throwIfAborted();
-    const author = fingerprint([group.id, m.author]);
-    const previous = threads.find(c => c.author === author && c.status !== "finished");
+  await check();
+  const messages = await chat.read(group.id, signal, from);
+  await check();
+  return messages.filter(m => m.at <= now());
+}
+
+// Finds requests and answers for the user. It never writes to the group.
+export async function watchGroup(chat: GroupChat, db: Store, { name, skills }: Settings["profile"], now: () => number,
+  signal: AbortSignal, report: (title: string, detail: string) => void) {
+  const { group, accounts = [] } = db.outreach();
+  if (!group) return;
+  const messages = await read(chat, group, db, now, signal);
+  if (signal.aborted || db.outreach().group?.since !== group.since) return;
+  if (group.warned) db.allow({ ...db.outreach(), group: { ...group, warned: undefined } });
+  const known = conversations(db);
+  for (const m of messages) {
     const id = fingerprint([group.id, m.id]);
-    if (threads.some(c => c.id === id)) continue;
-    if (previous?.status === "stopped") continue;
-    const silenced = db.repliesStopped(stopKey(m.author));
-    if (silenced || blocked.has(m.author)) {
-      if (previous) {
-        previous.status = silenced ? "stopped" : "finished";
-        db.put("conversations", previous);
-      }
+    const answered = m.quoted && known.find(c => c.lastReply === m.quoted);
+    if (answered) {
+      if (answered.heard?.includes(id)) continue;
+      answered.status = "handoff";
+      answered.heard = [...answered.heard ?? [], id];
+      db.put("conversations", answered);
+      report("WhatsApp answer needs you", answered.skill + " · Someone answered Kite’s reply. Read it in the group.");
       continue;
     }
-    if (previous?.status === "handoff" || previous?.status === "unknown") continue;
-    const privateContact = privateOnly.has(m.author);
-    let conversation: Conversation;
-    let body: string;
-    if (previous) {
-      if (previous.at >= m.at || (!privateContact && (!m.quoted || previous.lastReply !== m.quoted))) continue;
-      conversation = previous;
-      body = "Thanks. Is there a target date for the first working version?";
-    } else {
-      if (m.quoted || !request.test(m.text) || !commercial.test(m.text) || seekingWork.test(m.text) ||
-          /\b(unpaid|free|volunteer|internship|for hire|available for|not hiring)\b/i.test(m.text)) continue;
-      const skill = skills.find(s => s.length >= 2 && /^[\w.+# -]+$/.test(s) &&
-        (" " + m.text.toLowerCase().replace(/\.(?!\w)|[^\w.+#-]+/g, " ") + " ").includes(" " + s.toLowerCase() + " "));
-      if (!skill) continue;
-      conversation = { id, group: group.id, author, skill, at: m.at, status: "unknown" };
-      body = "Hi, I’m Kite, an automated assistant for " + db.settings()!.profile.name +
-        ". This looks relevant to their " + skill + " work. What would you like the first version to do?";
-    }
-    if (privateContact || (previous && (previous.status === "timing" || needsDecision.test(m.text)))) {
-      conversation.status = "handoff";
-      conversation.at = m.at;
-      db.put("conversations", conversation);
-      if (!previous) threads.push(conversation);
-      report("WhatsApp reply needs you", conversation.skill + (privateContact
-        ? " · Private contact requested. Check the group before responding."
-        : " · Check the group for scope or commercial terms."));
-      continue;
-    }
-    const key = "group-" + id;
-    if (!db.claimOutreach(key, "WhatsApp · " + conversation.skill, now, 5)) continue;
-    conversation.status = "unknown";
-    conversation.at = m.at;
+    const author = fingerprint([group.id, m.author]);
+    const skill = m.at > Math.max(group.since, now() - requestLife) && requestedSkill(m.text, skills);
+    // Earlier versions kept a receipt by message and a request for no replies by account.
+    if (!skill || known.some(c => c.id === id || (c.author === author && c.status === "open")) ||
+        written(db, m.author) || db.hasDelivery("outreach-group-" + id) ||
+        accounts.some(account => db.repliesStopped(fingerprint([group.id, account, m.author])))) continue;
+    const reply = "Hi, I’m Kite, an automated assistant for " + name + ". This looks relevant to their " + skill +
+      " work. What would you like the first version to do?";
+    const conversation: Conversation = { id, group: group.id, author, skill, at: m.at, status: "open", request: { id: m.id, author: m.author,
+      account: group.account, chat: m.chat, text: m.text, reply, fingerprint: fingerprint([m.id, m.author, m.text, reply]) } };
     db.put("conversations", conversation);
-    if (!previous) threads.push(conversation);
-    try {
-      const receipt = await chat.reply(group.id, m.id, body, signal);
-      conversation.lastReply = receipt;
-      conversation.status = previous ? "timing" : "scope";
+    known.push(conversation);
+    report("WhatsApp request needs you", skill + " · Read it on Today and decide whether Kite replies.");
+  }
+}
+
+// The user read this exact card and chose to send its reply. Returns whether WhatsApp confirmed it.
+export async function sendReply(chat: GroupChat, id: string, shown: string, db: Store, now: () => number, signal: AbortSignal) {
+  function open() {
+    signal.throwIfAborted();
+    const { group, paused } = db.outreach();
+    const item = conversations(db).find(c => c.id === id);
+    if (paused) throw new Error("Kite is paused. Nothing was sent.");
+    if (!group || !item?.request || item.at <= now() - requestLife || item.at > now()) throw new Error("This request is no longer open.");
+    if (item.request.fingerprint !== shown) throw new Error("This request changed. Read it again. Nothing was sent.");
+    const { request, ...conversation } = item;
+    return { group, request, conversation };
+  }
+  const first = open();
+  const messages = await read(chat, first.group, db, now, signal, { author: first.request.author, since: first.conversation.at - 1000 }).catch(error => {
+    throw error instanceof AccountChanged ? error : new Error("Kite couldn’t read the group, so nothing was sent. Check wacli and try again.");
+  });
+  const { group, request, conversation } = open();
+  const original = messages.find(m => m.id === request.id);
+  const reason = original?.text !== request.text ? "This message was changed or deleted in the group."
+    : messages.some(m => m !== original && (over.test(m.text) || filled.test(m.text))) && "They wrote again, and it sounds like they need no answer any more.";
+  if (reason) {
+    db.put("conversations", { ...conversation, status: "dismissed" });
+    throw new Error(reason + " Kite closed the request and sent nothing.");
+  }
+  if (written(db, request.author)) throw new Error("Kite has already written to this person. Nothing was sent.");
+  // The claim comes first, so a crash or a lost receipt never leads to a second reply.
+  const key = "group-" + fingerprint(request.author);
+  db.atomic(() => {
+    if (!db.claimOutreach(key, "WhatsApp · " + conversation.skill, now(), 5)) throw new Error("Kite has used its five sends in 24 hours. Send this one later.");
+    db.put("conversations", { ...conversation, status: "unknown" });
+  });
+  try {
+    const receipt = await chat.reply(group.id, request.id, request.reply);
+    db.atomic(() => {
       db.recordDelivery("outreach-" + key, "confirmed", receipt);
-      report("WhatsApp reply sent", conversation.skill + (previous ? " · Asked about timing" : " · Asked about scope"));
-    } catch {
-      db.recordDelivery("outreach-" + key, "unknown");
-      report("WhatsApp delivery unconfirmed", "Check the group. Kite will not retry.");
-    }
-    db.put("conversations", conversation);
+      db.put("conversations", { ...conversation, status: "answered", lastReply: receipt });
+    });
+    return true;
+  } catch {
+    db.recordDelivery("outreach-" + key, "unknown");
+    return false;
   }
 }

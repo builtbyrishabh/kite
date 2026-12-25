@@ -116,16 +116,16 @@ function OutreachSettings() {
   const busy = !!data.busy;
   return <Section title="Automatic outreach">
     <div className="panel stack">
-      <p>Up to five attempts across all channels in 24 hours. Each permission below allows live messages without another prompt.</p>
+      <p>Up to five attempts across all channels in 24 hours. Applications and WhatsApp replies wait for your approval. LinkedIn posts don’t.</p>
       <label className="check"><input type="checkbox" checked={email} disabled={mail.mode !== "live" || data.demo || !data.applicationResume}
         onChange={e => setEmail(e.target.checked)}/>Send reviewed applications through Gmail</label>
       <small>Only new strong Hacker News or Himalayas matches with an explicit email invitation. For 30 days, Kite checks their Gmail threads and searches Google delivery failures for those addresses. Check classifications in Gmail.</small>
       <label>WhatsApp group ID<input value={group} disabled={!outreach.available} placeholder="1234567890@g.us"
         onChange={e => setGroup(e.target.value.trim())}/></label>
-      <small>Requires a linked wacli account running sync. Kite checks this group each minute and replies publicly as your assistant to paid requests matching your skills. It flags private contact requests for you without replying. Clear the ID to stop.</small>
+      <small>Requires a linked wacli account running sync. Kite watches this group and shows you paid requests matching your skills on Today, each with a prepared reply. It writes to the group only when you choose Send reply. Clear the ID to stop.</small>
       <div className="inline"><button className="primary" disabled={busy || data.demo} onClick={() => {
         const files = email ? ` Email includes ${data.applicationResume?.name} and a cover letter via Composio.` : "";
-        if ((email || group) && !confirm("Authorize automatic outreach with these settings?" + files + (group ? " Replies are public to the group." : ""))) return;
+        if ((email || group) && !confirm("Save these settings?" + files + (group ? " Kite will read this group and prepare replies. Nothing is sent without your approval." : ""))) return;
         void run({ type: "outreach", email, resumeId: data.applicationResume?.id, group }, "Outreach saved");
       }}>Save outreach</button>
       {(outreach.email || outreach.group) && <button className="link danger-text" disabled={busy}
@@ -144,8 +144,6 @@ function OutreachSettings() {
       </form>}
       <small>Email and LinkedIn share a writing budget of {settings.dailyDrafts} attempts per day. Both require automatic writing and review with confirmed examples.</small>
       <button className="link self" onClick={() => go("Team", "writer")}>Manage writing budget</button>
-      {outreach.conversations.map(c => <div className="audit-line" key={c.id}>{c.skill} · {date(c.at)}<span>{c.status}</span>
-        {c.status !== "stopped" && c.status !== "finished" && <button className="link" disabled={busy} onClick={() => void run({ type: "endConversation", id: c.id })}>Stop replies</button>}</div>)}
     </div>
   </Section>;
 }

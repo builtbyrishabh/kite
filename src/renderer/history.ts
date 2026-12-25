@@ -16,7 +16,7 @@ const deliveries: Record<string, { title: string; copy?: string; problem?: true 
   confirmed: { title: "Sent" },
   simulated: { title: "Simulated send" },
   failed: { title: "Not sent", problem: true },
-  unknown: { title: "Not confirmed", copy: "Check your Sent folder before you write again.", problem: true },
+  unknown: { title: "Not confirmed", copy: "Check whether it arrived before you write again.", problem: true },
 };
 
 function sends(rows: Records["deliveries"]) {
@@ -105,13 +105,15 @@ export function happened(records: Records) {
 }
 
 // How far the work of the last 24 hours got.
-export function progress({ activity, deliveries, jobs, outbox, prospects }: Pick<Snapshot, "activity" | "deliveries" | "jobs" | "outbox" | "prospects">, now: number) {
+export function progress({ activity, deliveries, jobs, outbox, outreach, prospects }:
+  Pick<Snapshot, "activity" | "deliveries" | "jobs" | "outbox" | "outreach" | "prospects">, now: number) {
   const recent = (at?: number) => at !== undefined && at > now - day;
   const done = (role: Role) => activity.filter(row => row.role === role && !row.error && recent(row.at)).length;
   return {
     found: prospects.filter(row => recent(row.firstSeen)).length + jobs.filter(job => job.matches.length && recent(job.firstSeen)).length,
     read: done("researcher"), drafted: done("writer"), checked: done("reviewer"),
-    waiting: outbox.filter(item => item.state === "waiting").length + toSendYourself(prospects).length,
+    waiting: outbox.filter(item => item.state === "waiting").length + toSendYourself(prospects).length +
+      outreach.conversations.filter(chat => chat.status === "open").length,
     // Fewer than the used sends: a failed or unconfirmed one uses a send as well.
     sent: deliveries.filter(row => row.key.startsWith("outreach-") && (row.status === "confirmed" || row.status === "simulated") && recent(row.at)).length,
     replied: prospects.filter(row => recent(row.reply?.at)).length +

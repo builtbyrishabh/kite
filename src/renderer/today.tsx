@@ -2,7 +2,7 @@ import { createContext, use, useEffect, useMemo, useState, type ReactNode, type 
 import { ChevronRight, CloudMoon, CloudSun, Sun } from "lucide-react";
 import { approach } from "../core/approach.ts";
 import type { Role } from "../core/model.ts";
-import { AnswerCard, Approvals, Batches, BeforeSending, EmailCard } from "./approvals.tsx";
+import { AnswerCard, Approvals, Batches, BeforeSending, ChatCard, EmailCard } from "./approvals.tsx";
 import { happened, progress, type Event } from "./history.ts";
 import { needsYou, type Target, type Task } from "./queue.ts";
 import { StatusLine, useNotReady } from "./status.tsx";
@@ -131,7 +131,7 @@ function useUndoNext(section: RefObject<HTMLElement | null>) {
 }
 
 function NeedsYou() {
-  const { answers, replies, emails, messages, tasks, setup, count } = useQueue();
+  const { answers, replies, chats, emails, messages, tasks, setup, count } = useQueue();
   const { go } = useActions();
   const focus = useKeepFocus();
   const approved = useUndoNext(focus.ref);
@@ -144,6 +144,7 @@ function NeedsYou() {
     {!!answers.length && <><h3>{answers.length === 1 ? "An answer to approve" : "Answers to approve"}</h3>
       <Approvals items={answers} noun="answer" approved={approved}>{answers.map(item => <AnswerCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={replies}/>
+    {!!chats.length && <div className="approvals"><ul className="list">{chats.map(item => <ChatCard key={item.id} item={item}/>)}</ul></div>}
     {!!emails.length && <><h3>{emails.length === 1 ? "An email to approve" : "Emails to approve"}</h3>
       <Approvals items={emails} noun="email" approved={approved}>{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
     <Yourself messages={messages}/>
@@ -168,10 +169,11 @@ function TeamStrip() {
   const activity = useData(data => data.activity);
   const jobs = useData(data => data.jobs);
   const outbox = useData(data => data.outbox);
+  const outreach = useData(data => data.outreach);
   const prospects = useData(data => data.prospects);
   const deliveries = useData(data => data.deliveries);
   const { found, read, drafted, checked, waiting, sent, replied } = useMemo(() =>
-    progress({ activity, deliveries, jobs, outbox, prospects }, Date.now()), [activity, deliveries, jobs, outbox, prospects]);
+    progress({ activity, deliveries, jobs, outbox, outreach, prospects }, Date.now()), [activity, deliveries, jobs, outbox, outreach, prospects]);
   const role = (name: Role) => ({ working: team[name].now && "Working", open: () => go("Team", name) });
   const log = () => go("Team", "log");
   return <Section title="Your team in the last 24 hours" action={<More label="Open Team" onClick={() => go("Team")}/>}>

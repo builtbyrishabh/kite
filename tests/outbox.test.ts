@@ -725,6 +725,25 @@ test("closing aborts a thread read and prevents subsequent claims even on anothe
   assert.equal(f.sent.length, 1);
 });
 
+test("closing stops the question whose mailbox this is and waits until it ended", async t => {
+  const f = setup(t);
+  const release = Promise.withResolvers<void>();
+  let stopped: AbortSignal | undefined;
+  f.mail.account = async signal => {
+    stopped = signal;
+    await release.promise;
+    return "late@example.test";
+  };
+  await f.app.tick();
+  let closed = false;
+  const closing = f.app.close().then(() => { closed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([stopped?.aborted, closed], [true, false]);
+  release.resolve();
+  await closing;
+  assert.equal(f.app.snapshot().mail.account, undefined);
+});
+
 test("Undo, Stop and Pause remain available while closing waits for a receipt", async t => {
   const f = setup(t);
   const first = f.add(), undo = f.add("hi@second.test"), stop = f.add("hi@third.test");

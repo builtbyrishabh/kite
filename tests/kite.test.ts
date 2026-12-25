@@ -713,68 +713,6 @@ test("a PDF change revokes automatic sending and rejects stale or incomplete liv
   assert.equal(f.state.deliveries.length, 0);
 });
 
-test("private paid requests surface once without messaging the group or mistaking applicants for buyers", async t => {
-  const at = Date.now() + 10_000;
-  const messages = [
-    { id: "search", author: "applicant", text: "I need a paid TypeScript job.", at },
-    { id: "availability", author: "job-seeker", text: "Anyone hiring? Looking for paid React work.", at },
-    { id: "private", author: "buyer", text: "Need a TypeScript contractor for a paid project. DM me.", at },
-    { id: "scope", author: "owner", text: "Looking for paid help with React.", at },
-    { id: "clarification", author: "owner", text: "Please reply privately.", at: at + 1 },
-    { id: "preference", author: "studio", text: "DMs only please.", at },
-    { id: "brief", author: "studio", text: "Hiring a React developer.", at: at + 1 },
-  ];
-  const replies: string[] = [];
-  const f = setup(t, { chat: {
-    async account() { return "linked"; }, async read() { return messages; },
-    async reply(_group, id) { replies.push(id); return "reply-" + id; },
-  } });
-  await f.act({ type: "outreach", email: false, group: "123456789@g.us" });
-  f.advance(0.1);
-  await f.act({ type: "pollGroup" });
-  f.restart();
-  await f.act({ type: "pollGroup" });
-  assert.deepEqual(replies, []);
-  assert.equal(f.state.deliveries.length, 0);
-  assert.equal(f.alerts, 3);
-  assert.deepEqual(f.state.outreach.conversations.map(c => c.status), ["handoff", "handoff", "handoff"]);
-  assert.doesNotMatch(JSON.stringify(f.state.outreach.conversations), /buyer|owner|DM me/);
-});
-
-test("a group request stays in its own conversation and stops at commercial terms", async t => {
-  let account = "linked";
-  const rows: import("../src/core/ports.ts").GroupMessage[] = [];
-  const responses: string[] = [];
-  const group = "123456789@g.us";
-  const f = setup(t, { chat: {
-    async account() { return account; }, async read() { return rows; },
-    async reply(to, id, body) {
-      assert.equal(to, group);
-      responses.push(body);
-      return "reply-" + id;
-    },
-  } });
-  await f.act({ type: "outreach", email: false, group });
-  const at = Date.now() + 1000;
-  rows.push({ id: "one", author: "buyer", text: "Need paid help with TypeScript.", at });
-  f.advance(0.1);
-  await f.act({ type: "pollGroup" });
-  f.restart();
-  await f.act({ type: "pollGroup" });
-  assert.equal(responses.length, 1);
-  rows.push({ id: "two", author: "reader", quoted: "reply-one", text: "Interested", at: at + 1 });
-  rows.push({ id: "three", author: "buyer", quoted: "reply-one", text: "Add scheduled exports", at: at + 2 });
-  await f.act({ type: "pollGroup" });
-  assert.equal(responses.length, 2);
-  rows.push({ id: "four", author: "buyer", quoted: "reply-three", text: "How much will that cost?", at: at + 3 });
-  await f.act({ type: "pollGroup" });
-  assert.equal(f.state.outreach.conversations[0]?.status, "handoff");
-  assert.equal(responses.length, 2);
-  account = "changed";
-  assert.ok((await f.app.act({ type: "pollGroup" })).error);
-  assert.equal(f.state.outreach.group, undefined);
-});
-
 test("public posts use a selected fact once and wait 72 hours between publications", async t => {
   const posts: string[] = [];
   const f = setup(t, { publisher: { member: "demo", async publish(text) { posts.push(text); return "ok"; } },

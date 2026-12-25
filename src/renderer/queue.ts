@@ -135,7 +135,7 @@ function reviewed(job: Opportunity) {
   return !job.hold && (job.materials ? job.materials.review : job.review)?.verdict === "pass";
 }
 
-function byHand({ discovery, jobs, outbox, outreach }: Work, now: number): Task[] {
+function byHand({ discovery, jobs, outbox }: Work, now: number): Task[] {
   const tasks: Task[] = [];
   for (const job of jobs) {
     if (followUpDue(job, now)) tasks.push({
@@ -152,11 +152,6 @@ function byHand({ discovery, jobs, outbox, outreach }: Work, now: number): Task[
   } : {
     key: "ready", name: first.company, title: `${ready.length} applications are ready to send`,
     copy: "They passed review. Kite can’t submit them for you.", label: "Open", target: { page: "Jobs", view: "drafts" },
-  });
-  const chats = outreach.conversations.filter(({ status }) => status === "handoff" || status === "unknown").length;
-  if (chats) tasks.push({
-    key: "whatsapp", name: "WhatsApp", title: `${counted(chats, "WhatsApp conversation waits", "WhatsApp conversations wait")} for you`,
-    copy: "Kite stopped answering there.", label: "Open", target: { page: "You", view: "accounts" },
   });
   const requests = discovery.community?.leads.length ?? 0;
   if (requests) tasks.push({
@@ -187,7 +182,8 @@ export function needsYou(work: Work, now: number) {
   const replies = people(work, outbox);
   const tasks = [...questions(work, now), ...byHand(work, now)];
   const messages = toSendYourself(work.prospects);
+  const chats = work.outreach.conversations.toReversed();
   const setup = missing(work);
-  const count = waiting.length + messages.length + replies.length + tasks.length + Number(setup.address || setup.mailbox);
-  return { answers, replies, emails, messages, tasks, setup, count };
+  const count = waiting.length + messages.length + replies.length + chats.length + tasks.length + Number(setup.address || setup.mailbox);
+  return { answers, replies, chats, emails, messages, tasks, setup, count };
 }

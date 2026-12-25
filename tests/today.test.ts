@@ -51,6 +51,13 @@ test("answers come before emails, and a new email never moves the one being read
   assert.equal(queue.count, 3);
 });
 
+const chat = (id: string) => ({ id, group: "g", author: id, at: now, skill: "React", status: "open" as const });
+
+test("WhatsApp requests count as things that need the user, oldest first", () => {
+  const queue = needsYou(work({ outreach: { publicExamples: [], email: false, available: true, conversations: [chat("new"), chat("old")] } }), now);
+  assert.deepEqual([queue.chats.map(item => item.id), queue.count], [["old", "new"], 2]);
+});
+
 test("a reply waits for the user until someone answers it", () => {
   const replied = (id: string, answer?: Item) => ({
     prospect: client(id, { stage: "replied", reply: { id: "m1", from: "hello@example.test", at: now, text: "Can we talk?" }, answer: answer?.id }), answer,
@@ -76,7 +83,7 @@ test("a message to send yourself waits after the emails until it is sent or dism
   const queue = needsYou(work({ prospects, outbox }), now);
   assert.deepEqual(queue.messages.map(row => row.id), ["early", "late"]);
   assert.equal(queue.count, 3);
-  assert.equal(progress({ activity: [], deliveries: [], jobs: [], outbox, prospects }, now).waiting, 3);
+  assert.equal(progress({ activity: [], deliveries: [], ...work({ outbox, prospects }) }, now).waiting, 3);
 });
 
 test("a writer's question stays during a scan and disappears while the writer works on it", () => {
@@ -260,5 +267,6 @@ test("the team numbers cover the last 24 hours", () => {
     outbox: [email("1"), email("2", { state: "done" })],
     deliveries: [["1", "confirmed"], ["2", "simulated"], ["3", "failed"], ["4", "unknown"]].map(([id, status]) =>
       ({ key: "outreach-email-" + id, at: now - hour, status: status!, label: "" })),
-  }, now), { found: 1, read: 1, drafted: 2, checked: 0, waiting: 1, sent: 2, replied: 1 });
+    outreach: { publicExamples: [], email: false, available: true, conversations: [chat("asks"), { ...chat("answered"), status: "handoff" }] },
+  }, now), { found: 1, read: 1, drafted: 2, checked: 0, waiting: 2, sent: 2, replied: 1 });
 });

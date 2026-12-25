@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
+import type { Conversation } from "../core/model.ts";
 import { latest, useData } from "./workspace.ts";
 import { useFocusAfter } from "./focus.ts";
 import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
@@ -64,6 +65,28 @@ export const AnswerCard = memo(function AnswerCard({ item }: { item: OutboxItem 
     <Sequence item={item}/>
   </li>;
 });
+
+export function ChatCard({ item: { id, at, skill, status, request } }: { item: Conversation }) {
+  const { run } = useActions();
+  const paused = useData(data => data.paused);
+  const sending = status === "sending";
+  const about = "chat-" + id; // Every card has the same buttons. A screen reader also says which request they belong to.
+  return <li className="approval">
+    <h3 id={request ? undefined : about}>{skill} request in {request?.chat ?? "your WhatsApp group"}</h3>
+    {request ? <>
+      <figure><figcaption className="muted">They wrote {moment(at)}</figcaption><blockquote id={about}>{request.text}</blockquote></figure>
+      <figure><figcaption className="muted">Kite would reply, for everyone in the group to see</figcaption><blockquote>{request.reply}</blockquote></figure>
+    </> : <p>{status === "handoff" ? "Someone answered Kite’s reply. Read it in the group and answer there."
+      : "WhatsApp didn’t confirm Kite’s reply. Check the group. Kite won’t send it again."}</p>}
+    <div className="inline wrap">
+      {request && <button className="primary" aria-describedby={about} disabled={sending || paused}
+        onClick={() => void run({ type: "sendReply", id, fingerprint: request.fingerprint }, "Reply sent")}>
+        <Send size={15} aria-hidden/>{sending ? "Sending" : "Send reply"}</button>}
+      <button className="button" aria-describedby={about} disabled={sending} onClick={() => void run({ type: "endConversation", id })}>{request ? "Not relevant" : "Done"}</button>
+      {request && paused && !sending && <small>Kite is paused. Resume to send.</small>}
+    </div>
+  </li>;
+}
 
 const addresses = unsaved<string>();
 
