@@ -136,7 +136,7 @@ export async function writeDraft(job: Opportunity, settings: Settings, providers
 export const applicationFilesRule = "This email carries a résumé and a cover letter as PDF files. " +
   "Return revise if the listing title or description refuses files or asks for plain text only.";
 
-function applicationPacket(job: Opportunity, draft: Draft, settings: Settings): ReviewPacket {
+export function applicationPacket(job: Opportunity, draft: Draft, settings: Settings): ReviewPacket {
   const agent = settings.agents.reviewer;
   const profile = reader(agent, settings.profile);
   const facts = evidence(agent, settings.profile);

@@ -9,7 +9,7 @@ import type { Materials } from "../core/materials.ts";
 import type { Opportunity } from "../core/model.ts";
 import { AgentBrief } from "./agent-brief.tsx";
 import { useKite } from "./ui.tsx";
-import { latest } from "./workspace.ts";
+import { latest, refresh } from "./workspace.ts";
 import { defaultRequest, interruptedBrief, requests } from "./requests.ts";
 
 type Props = { job: Opportunity; contact: () => void; email?: () => void };
@@ -113,7 +113,7 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
     // Materials can arrive before review finishes. Let that snapshot open the documents.
     requests.hold(job.id, undefined);
     if (!await save(() => run({ type: "prepareMaterials", ...fields }))) {
-      const current = await window.kite.snapshot().catch(latest);
+      const current = await refresh() ?? latest();
       const version = current.jobs.find(row => row.id === job.id)?.materials?.version;
       const brief = interruptedBrief(request, prior?.version, version);
       if (brief) requests.restore(job.id, brief);

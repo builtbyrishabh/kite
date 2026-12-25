@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
 import { dailySends, type Conversation } from "../core/model.ts";
-import { latest, useData } from "./workspace.ts";
+import { latest, refresh, useData } from "./workspace.ts";
 import { useFocusAfter } from "./focus.ts";
 import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
 import { batches, batchSize, chosen, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
@@ -209,7 +209,7 @@ function Batch({ at, open, leaving, sendAt }: ReturnType<typeof batches>[number]
     const results = await Promise.all(open.map(({ id }) => window.kite.act({ type: "undo", id })
       .then(({ error }) => ({ id, error }), () => ({ id, error: "Kite couldn’t complete this action." }))));
     // The screen can be older than the answer.
-    const { outbox } = await window.kite.snapshot().catch(latest);
+    const { outbox } = await refresh() ?? latest();
     toast(undone(results, outbox, noun), results.every(({ error }) => error));
   }
   return <>

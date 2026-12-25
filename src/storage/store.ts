@@ -8,6 +8,15 @@ type Records = {
   conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat;
 };
 type Table = keyof Records;
+const kept: readonly Table[] = ["opportunities", "prospects"];
+
+function frozen<T>(value: T): T {
+  if (value && typeof value === "object") {
+    for (const child of Object.values(value)) frozen(child);
+    Object.freeze(value);
+  }
+  return value;
+}
 
 const outreachAttempts = `SELECT COUNT(*) AS count FROM deliveries WHERE key LIKE 'outreach-%' AND at > ? - 86400000`;
 
@@ -16,6 +25,7 @@ const availableDraft = `NOT EXISTS (SELECT 1 FROM automatic_drafts WHERE id = ?)
 
 export class Store {
   #db: DatabaseSync;
+  #kept: { [T in Table]?: Map<string, Records[T]> } = {};
 
   constructor(file: string) {
     this.#db = new DatabaseSync(file, { timeout: 3000 });
@@ -56,6 +66,7 @@ export class Store {
       this.#db.exec("COMMIT");
       return result;
     } catch (error) {
+      this.#kept = {};
       if (this.#db.isTransaction) this.#db.exec("ROLLBACK"); // SQLite rolls back by itself when the disk is full.
       throw error;
     }
@@ -73,8 +84,14 @@ export class Store {
 
   put<T extends Table>(table: T, value: Records[T]) {
     const id = "id" in value ? value.id : crypto.randomUUID();
+    this.#save(table, id, value);
+  }
+
+  #save<T extends Table>(table: T, id: string, value: Records[T]) {
+    const data = JSON.stringify(value);
     this.#db.prepare(`INSERT INTO ${table}(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`)
-      .run(id, JSON.stringify(value));
+      .run(id, data);
+    this.#kept[table]?.set(id, frozen(JSON.parse(data)));
   }
 
   update<T extends Table>(table: T, id: string, change: (current: Records[T]) => Records[T]) {
@@ -83,7 +100,7 @@ export class Store {
       if (!current) return;
       const next = change(current);
       if ("id" in next && next.id !== id) throw new Error("Cannot change a record ID.");
-      this.#db.prepare(`UPDATE ${table} SET data=? WHERE id=?`).run(JSON.stringify(next), id);
+      this.#save(table, id, next);
       return next;
     };
     return this.#db.isTransaction ? write() : this.atomic(write);
@@ -134,6 +151,18 @@ export class Store {
   }
 
   list<T extends Table>(table: T, limit = -1): Records[T][] {
+    if (kept.includes(table)) {
+      let rows = this.#kept[table];
+      if (!rows) {
+        rows = new Map();
+        for (const row of this.#db.prepare(`SELECT id, data FROM ${table} ORDER BY rowid`).iterate()) {
+          rows.set(String(row.id), frozen(JSON.parse(String(row.data))));
+        }
+        this.#kept[table] = rows;
+      }
+      const newest = [...rows.values()].reverse();
+      return limit < 0 ? newest : newest.slice(0, limit);
+    }
     return this.#db.prepare(`SELECT data FROM ${table} ORDER BY rowid DESC LIMIT ?`).all(limit)
       .map(row => JSON.parse(String(row.data)));
   }

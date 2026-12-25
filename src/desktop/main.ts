@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Kite } from "../core/kite.ts";
+import { Updates } from "../core/update.ts";
 import { renderCv, renderLetter } from "./letter.ts";
 import { Store } from "../storage/store.ts";
 import { createAgents } from "../integrations/agents/index.ts";
@@ -39,6 +40,7 @@ if (process.platform === "darwin") {
 
 let window: BrowserWindow | undefined;
 let engine: Kite;
+const updates = new Updates();
 let database: Store;
 let demo = demoOnly;
 let switching = false;
@@ -109,7 +111,7 @@ function trusted(event: IpcMainInvokeEvent) {
 }
 
 function bindIPC() {
-  ipcMain.handle("kite:snapshot", event => { trusted(event); return engine.snapshot(); });
+  ipcMain.handle("kite:snapshot", (event, have: unknown) => { trusted(event); return updates.next(engine.snapshot(), have); });
   ipcMain.handle("kite:act", (event, command) => {
     trusted(event);
     if (switching) return { error: "Finishing setup." };

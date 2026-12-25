@@ -1,3 +1,4 @@
+import type { Update } from "./update.ts";
 import type { Proposal } from "./setup.ts";
 import { z } from "zod";
 import { channels, draftSchema, settingsSchema, stageSchema } from "./model.ts";
@@ -98,7 +99,8 @@ export type API = {
   discovery(value: DiscoveryConnection): Promise<{ error?: string }>;
   mail(value: MailSettings | null): Promise<{ error?: string }>;
   workspace(demo: boolean): Promise<{ error?: string }>;
-  snapshot(): Promise<Snapshot>;
+  snapshot(): Promise<Snapshot & { version: number }>;
+  snapshot(have?: number): Promise<Update>;
   act(command: Command): Promise<ActionResult>;
   onChange(listener: () => void): () => void;
 };

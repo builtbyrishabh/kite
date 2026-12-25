@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { unsaved } from "./unsaved.ts";
-import { receive } from "./workspace.ts";
+import { refresh } from "./workspace.ts";
 
 // Only what is new is an edit. A form that also kept what it merely shows would later write that over a newer value.
 export function difference<T extends object>(shown: T, change: Partial<T>) {
@@ -27,7 +27,7 @@ export function edits<T extends object>() {
       async save(task: () => Promise<unknown>) {
         const sent = held.peek(key);
         if (!await task()) return false;
-        receive(await window.kite.snapshot()); // Show the saved values before the changes go
+        if (!await refresh()) return false;
         if (held.peek(key) === sent) held.hold(key, undefined);
         return true;
       },
