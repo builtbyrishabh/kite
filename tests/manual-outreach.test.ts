@@ -550,10 +550,21 @@ test("board offline retains approval for an hour and consumes no delivery", asyn
 test("an application opt-out is stored for the original and responding addresses and companies", async t => {
   const f = await setup(t);
   f.mail.sendOutreach = async () => ({ id: "msg", threadId: "abc" });
-  f.mail.readThread = async () => ({ status: "optout", latest: { from: "other@example.net", id: "stop", text: "no", at: 1 } });
+  f.mail.readThread = async () => ({ status: "optout", optouts: ["other@example.net", "third@example.com"] });
   await f.sendDue();
   await f.app.tick();
-  for (const key of ["jobs@example.org", "example.org", "other@example.net", "example.net"]) assert.ok(f.store.suppressed([key]), key);
+  for (const key of ["jobs@example.org", "example.org", "other@example.net", "example.net", "example.com"]) assert.ok(f.store.suppressed([key]), key);
+  assert.equal(f.job().stage, "reply");
+});
+
+test("an opt-out from an application that is not in the outbox is stored for everyone who asked", async t => {
+  const f = await setup(t);
+  const { binding } = f.store.outreach().email!;
+  f.store.update("opportunities", f.job().id, job => ({ ...job, stage: "applied", stageAt: Date.now(), sentThread: { id: "abc", binding } }));
+  f.mail.deliveryFailures = async () => new Set();
+  f.mail.readThread = async () => ({ status: "optout", optouts: ["other@example.net", "third@example.com"] });
+  await f.app.act({ type: "scan" });
+  for (const key of ["other@example.net", "example.net", "example.com"]) assert.ok(f.store.suppressed([key]), key);
   assert.equal(f.job().stage, "reply");
 });
 

@@ -3,7 +3,7 @@ import { selectExample } from "./outgoing-text.ts";
 import { AccountChanged, requestLife, sendReply, waiting, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
-import { MailNotSent, type ThreadStatus } from "./ports.ts";
+import { MailNotSent, type ThreadState, type ThreadStatus } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
 import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, outdateDrafts, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
@@ -980,10 +980,9 @@ export class Kite {
       try {
         const bounced = thread.to && failures.has(thread.to);
         if (!bounced && monitored.has(thread.id)) continue;
-        const { status, latest } = bounced ? { status: "bounced" as const, latest: undefined } : await mail.readThread(thread.id, signal);
-        if (thread.to && (status === "optout" || status === "bounced")) {
-          suppress(this.#db, thread.to, status, now());
-          if (status === "optout" && latest) suppress(this.#db, latest.from, status, now());
+        const { status, optouts = [] }: ThreadState = bounced ? { status: "bounced" } : await mail.readThread(thread.id, signal);
+        if (status === "optout" || status === "bounced") {
+          for (const address of [thread.to, ...optouts]) if (address) suppress(this.#db, address, status, now());
         }
         this.#applicationResponse(job, status);
       } catch {

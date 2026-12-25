@@ -161,6 +161,7 @@ export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "opt
 export interface ThreadState {
   status: ThreadStatus;
   latest?: { id: string; at: number; from: string; text: string };
+  optouts?: string[]; // The address of everyone who asked to be left alone
 }
 
 export interface MailAdapter {

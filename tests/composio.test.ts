@@ -308,7 +308,7 @@ test("thread reads select the newest human message across pages and remove quote
   assert.deepEqual(requests, [{ thread_id: "abc", user_id: "me" }, { thread_id: "abc", user_id: "me", page_token: "more" }]);
 });
 
-test("opt-outs outrank declines and replies, but never bounces or our quoted footer", async t => {
+test("opt-outs outrank everything else, but not our quoted footer", async t => {
   const adapter = createComposio(options);
   const message = { sender: "sam@example.test", labelIds: ["INBOX"], messageId: "ab", messageTimestamp: "2026-04-01T10:00:00Z" };
   const messages = [{ ...message, messageText: "Please reply no if unsure." }];
@@ -326,9 +326,11 @@ test("opt-outs outrank declines and replies, but never bounces or our quoted foo
   assert.equal((await read()).status, "optout");
   const bounce = { ...message, sender: "postmaster@example.test", subject: "Undeliverable", messageText: "Failed" };
   messages.push(bounce);
+  assert.equal((await read()).status, "optout");
+  messages.shift();
   assert.equal((await read()).status, "bounced");
   messages.splice(0, messages.length, { ...message, messageText: "x".repeat(9000) + ". Please remove me" });
-  assert.deepEqual(await read(), { status: "optout",
+  assert.deepEqual(await read(), { status: "optout", optouts: ["sam@example.test"],
     latest: { from: "sam@example.test", id: "ab", at: Date.parse(message.messageTimestamp), text: "x".repeat(8000) } });
 });
 
@@ -375,7 +377,7 @@ test("no message is the latest when people sent several at the same newest time"
   for (pages of [[[first, second]], [[second, first]], [[first], [second]], [[first, second], [first]],
     [[{ ...first, messageTimestamp: "2026-03-01T10:00:00Z" }, first], [second]]]) assert.deepEqual(await read(), { status: "reply" });
   pages = [[first], [{ ...second, messageText: "Please remove me from your list." }]];
-  assert.deepEqual(await read(), { status: "optout" });
+  assert.deepEqual(await read(), { status: "optout", optouts: [incoming.sender] });
   // One message can come twice, and only people's messages count.
   for (pages of [[[first], [first]], [[first, { ...second, labelIds: ["SENT"] }]], [[first, { ...second, subject: "Automatic reply: Project" }]]]) {
     assert.equal((await read()).latest?.id, first.messageId);
@@ -506,12 +508,19 @@ test("marked history is removed while unmarked and inline answers survive", asyn
     "Yes\nFrom: Sam\nSent: Thursday\nTo: Dana\nSubject: Pitch\n\nOld",
     "Yes\n-------- Original message --------\nFrom: Sam\nDate: Thursday\nTo: Dana\nSubject: Pitch\nOld",
     "Yes\n    On Thursday, 24 Dec 2026, Sam <sam@example.test> wrote:\n\nOld",
+    "Yes\n\n-----Original Message-----\nPlease remove me from your list.",
+    "Yes\n\nFrom: Sam\nSent: Tuesday\nDo not contact me again.",
+    "Yes\n\n---------- Forwarded message ---------\nFrom: Rin <rin@example.test>\nDate: Tuesday\nSubject: Pitch\nTo: Dana\n\nRemove me.",
+    "Yes\n\nBegin forwarded message:\n\nFrom: Rin <rin@example.test>\nSubject: Pitch\nDate: Tuesday\nTo: Dana\n\nRemove me.",
+    "Yes\n\n________________________________\nVon: Sam\nGesendet: Dienstag\nAn: Dana\nBetreff: Pitch\n\nRemove me.",
     "<div>Yes</div><blockquote type='cite'>No</blockquote>",
     "<div>Yes</div><div class='gmail_quote'>Old</div>",
     "<blockquote type='cite'>Old</blockquote><p>Yes</p>",
   ]) assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, "Yes", messageText);
-  messageText = "From: Sam\nYes, send it";
-  assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, messageText);
+  for (messageText of ["From: Sam\nYes, send it", "We can talk.\nFrom: Monday we are back.\nWhen can you start?",
+    "One parcel.\nFrom: Oslo\nTo: Paris\nDate: 3 May\nWhat does it cost?", "One trip.\nFrom: Oslo\nDate: 3 May\nWhat does it cost?"]) {
+    assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, messageText);
+  }
 });
 
 test("only marked history disappears, including localized attribution lines", async t => {
@@ -539,7 +548,7 @@ test("a clear request to be left alone is an opt-out above any signature, and Wr
     "Stop sending me emails.\n\nSent from my iPhone",
     "This is spam!! Do not write to us any more!!\nDIRECTOR\nEXAMPLE FREIGHT",
     "Unsubscribe - we have a team", "Opt out, thanks.\nRin", "Not interested. Can you unsubscribe us?", "Remove this address, please.",
-    "Stop!\n\nRuth Hale\nGeneral Counsel\nHale & Co\nThis email is confidential and intended only for the recipient.",
+    "Please stop.\n\nKind regards,\nRuth Hale", "Please do not contact us\n  again.",
     "<div>Please do not contact me anymore.</div><div>Marta Quill<br>Operations Lead<br>North Harbour<br>+1 555 0142</div><blockquote>Hello</blockquote>",
   ]) assert.equal((await createComposio(options).readThread("abc", signal)).status, "optout", messageText);
   for (messageText of [
@@ -560,6 +569,7 @@ test("a clear request to be left alone is an opt-out above any signature, and Wr
     "Don't write to us at hello@example.test, Dana is the right person: dana@example.test",
     "Never email passwords, please use our portal. Otherwise we are in.",
     "We are moving to another office at the moment, so please be patient.\nPlease do not contact us\nbefore January.",
+    "Do not contact us\n until January.", "Stop.\nI got approval! Can you start today?",
     "Please don't email me. Call me.", "Stop emailing me, call me.", "Please take my name off the list of speakers.", "Unsubscribe rates are our problem.",
     "Interesting.\n> " + footer + "\n> Remove me from your list\nHow much is it?",
     // Writer can hold back here.
@@ -616,7 +626,7 @@ test("hostile text is bounded before quote and stop matching", async t => {
   assert.equal(state.latest?.text.length, 8000);
 });
 
-test("thread limits apply across pages and a known stop skips older bodies but still checks senders", async t => {
+test("thread limits apply across pages and keep a known stop", async t => {
   const old = { ...incoming, messageText: "a".repeat(64_000) };
   const stop = { ...incoming, messageText: "Stop", messageTimestamp: "2026-05-01T00:00:00Z" };
   let first = [old];
@@ -628,9 +638,43 @@ test("thread limits apply across pages and a known stop skips older bodies but s
   const read = () => createComposio(options).readThread!("abc", signal);
   assert.deepEqual(await read(), { status: "reply" });
   first = [stop];
-  assert.equal((await read()).status, "optout");
-  rest.push({ ...old, sender: "mailer-daemon@example.test", subject: "Failure notice" });
-  assert.equal((await read()).status, "bounced");
+  assert.deepEqual(await read(), { status: "optout", optouts: [incoming.sender] });
+});
+
+test("everyone who asked to be left alone is named, whatever else the thread holds", async t => {
+  const dana = { ...incoming, messageText: "Can we talk?" };
+  const marta = { ...incoming, messageId: "bc", sender: "Marta <Marta@Harbour.test>", messageText: "Unsubscribe" };
+  const rin = { ...marta, messageId: "cd", sender: "rin@example.net", messageTimestamp: "2026-03-01T10:00:00Z", messageText: "Please remove me from your list." };
+  const bounce = { ...incoming, messageId: "de", sender: "postmaster@example.test", subject: "Undeliverable", messageText: "Failed" };
+  const later = { messageTimestamp: "2026-05-01T00:00:00Z" };
+  const json = { headers: { "content-type": "application/json" } };
+  let pages: (unknown[] | (() => Response))[] = [];
+  t.mock.method(globalThis, "fetch", async (request: Request) => {
+    const index = Number((await request.json()).arguments.page_token ?? 0);
+    const page = pages[index]!;
+    return typeof page === "function" ? page()
+      : Response.json({ successful: true, data: { messages: page, nextPageToken: pages[index + 1] && String(index + 1) } });
+  });
+  const read = () => createComposio(options).readThread("abc", signal);
+  const one = ["marta@harbour.test"], both = [...one, "rin@example.net"];
+  for (const [optouts, ...thread] of [
+    [one, [dana, marta]], [one, [dana], [marta]], [one, [marta, { ...dana, messageId: undefined }]],
+    [one, [marta], () => oversized(json).response], [one, [marta], () => new Response(null, { status: 503 })],
+    [one, [marta, { ...bounce, ...later }]], [one, [bounce, marta]], [one, [{ ...bounce, ...later }], [marta]],
+    [one, [marta, ...Array(9).fill({ ...dana, messageText: "a".repeat(64_000) })]], [one, [marta, ...Array(1000).fill(dana)]],
+    [both, [rin, dana, marta]], [both, [marta, bounce], [rin]],
+  ] as [string[], ...typeof pages][]) {
+    pages = thread;
+    const state = await read();
+    assert.deepEqual([state.status, state.optouts], ["optout", optouts]);
+  }
+  pages = [[rin, { ...marta, subject: "Automatic reply: Project" }, { ...dana, ...later }]];
+  const { latest, optouts } = await read();
+  assert.deepEqual([latest?.from, optouts], [incoming.sender, both], "A newer message from somebody else hides nobody.");
+  pages = [[{ ...marta, sender: "no-reply@harbour.test" }, dana]];
+  assert.deepEqual([(await read()).status, (await read()).optouts], ["optout", undefined], "A machine is not a person to block.");
+  pages = [[bounce], () => new Response(null, { status: 503 })];
+  assert.deepEqual(await read(), { status: "bounced" });
 });
 
 test("a response that can't be cancelled changes nothing that is already known", async t => {
@@ -659,7 +703,7 @@ test("a response that can't be cancelled changes nothing that is already known",
     pull(stream) { stream.enqueue(new Uint8Array(3 * 1024 * 1024)); },
     cancel() { throw new Error("Connection reset."); },
   }), { headers: { "content-type": "application/json" } }));
-  assert.deepEqual(await adapter.readThread("abc", signal), { status: "reply" });
+  assert.deepEqual(await adapter.readThread("abc", signal), { status: "unclear" });
 });
 
 // A valid 16 MiB response that counts what the adapter takes from it.
@@ -722,16 +766,18 @@ test("a long thread with all its parts is read, a longer one ends the follow-ups
   const long = JSON.stringify({ successful: true, data: { messages } });
   assert.ok(long.length > 3 * 1024 * 1024 && long.length < 8 * 1024 * 1024, "Bytes: " + long.length);
   const headers = { "content-type": "application/json; charset=utf-8" };
-  const optout = { ...incoming, messageText: "Please remove me from your list." };
   let first = () => new Response(long, { headers });
   t.mock.method(globalThis, "fetch", async (request: Request) =>
     (await request.json()).arguments.page_token ? oversized({ headers }).response : first());
   const read = () => createComposio(options).readThread("abc", signal);
   assert.equal((await read()).latest?.id, "a27");
   first = () => oversized({ headers }).response;
-  assert.deepEqual(await read(), { status: "reply" });
-  first = () => Response.json({ successful: true, data: { messages: [optout], nextPageToken: "more" } });
-  assert.deepEqual(await read(), { status: "optout" });
+  assert.deepEqual(await read(), { status: "unclear" }, "Kite saw no answer.");
+  for (const [status, messages] of [["reply", [incoming]], ["unclear", [{ ...incoming, labelIds: ["SENT"] }]],
+    ["unclear", [{ ...incoming, subject: "Automatic reply: Project" }]]] as const) {
+    first = () => Response.json({ successful: true, data: { messages: messages.map(message => ({ ...message, messageText: "Hello" })), nextPageToken: "more" } });
+    assert.deepEqual(await read(), { status });
+  }
 });
 
 test("hostile mail at the size limit stays within a second of CPU time", async t => {
@@ -739,7 +785,7 @@ test("hostile mail at the size limit stays within a second of CPU time", async t
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
   const adapter = createComposio(options);
   const start = process.cpuUsage();
-  for (const shape of [".", "!", " ", "On 1 wrote ", "<div>", "From: team\n", "Am 1 schrieb ", "No\n", "remove me ",
+  for (const shape of [".", "!", " ", "On 1 wrote ", "<div>", "From: team\n", "From: a\nSent: b\n", "_____\n\n\n", "-----Original Message-----\n\n", "Am 1 schrieb ", "No\n", "remove me ",
     "please ", "I want you to ", "please remove a@", "please don't email us and "]) {
     messageText = shape.repeat(Math.ceil(64_000 / shape.length)).slice(0, 63_999) + "x";
     await adapter.readThread!("abc", signal);

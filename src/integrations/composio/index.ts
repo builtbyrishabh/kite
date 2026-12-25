@@ -157,21 +157,19 @@ function inbound(message: Metadata, text: string, subject: string, automated: bo
   return "reply";
 }
 
-const priority: ThreadStatus[] = ["bounced", "optout", "declined", "reply", "screening", "unclear", "acknowledged", "none"];
+const priority: ThreadStatus[] = ["optout", "bounced", "declined", "reply", "screening", "unclear", "acknowledged", "none"];
+const nobody: ThreadStatus[] = ["unclear", "acknowledged", "none"]; // No person has answered
 
 // "tied" means that several messages share the newest time.
 type ThreadScan = { state: ThreadState; complete: boolean; tied: boolean; remaining: number };
 
 function updateThread(scan: ThreadScan, messages: Metadata[]) {
   const { state } = scan;
-  // Once a stop is found, older bodies cannot change it. Still check every sender for failures.
   const dated = messages.map(message => ({ message, at: Date.parse(message.messageTimestamp ?? "") || 0 }));
   for (const { message, at } of dated.sort((a, b) => b.at - a.at)) {
     if (!message.labelIds) throw new Error("Thread unavailable.");
-    const older = state.status === "optout" && at > 0 && state.latest && at < state.latest.at;
     const from = senderAddress(message);
     const system = mailSystem.test(from);
-    if (older && !system) continue;
     scan.remaining -= Math.min(messageLimit, message.messageText?.length ?? 0);
     if (scan.remaining < 0) return;
     const spam = message.labelIds.includes("SPAM");
@@ -183,10 +181,12 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
       (noReply.test(from) && receiptSubject.test(subject));
     const status = delivery ?? inbound(message, text, subject, automated);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
-    if (status === "bounced") return;
-    if (delivery || automated || noReply.test(from)) continue;
+    if (delivery || noReply.test(from)) continue;
+    const valid = mailSchema.shape.to.safeParse(from).success;
+    if (valid && status === "optout") state.optouts = [...new Set(state.optouts).add(from)];
+    if (automated) continue;
     const id = message.messageId;
-    if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
+    if (!id || at <= 0 || !valid) scan.complete = false;
     else if (!state.latest || at > state.latest.at) {
       state.latest = { id, at, from, text: text.slice(0, 8000) };
       scan.tied = false;
@@ -366,31 +366,33 @@ export function createComposio(options?: Options): MailAdapter {
       let count = 0;
       let empty = true;
       let token: string | null | undefined;
-      // A thread only grows, so trying again cannot help. The user reads the rest in Gmail.
-      const tooLong = (): ThreadState => ({ status: scan.state.status === "optout" ? "optout" : "reply" });
-      do {
-        const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop).catch(error => {
+      try {
+        do {
+          const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop);
+          if (page.messages.length) empty = false;
+          const incoming = page.messages.filter(message => !outgoing(message));
+          count += incoming.length;
+          updateThread(scan, incoming.slice(0, 1000));
+          if (count > 1000 || scan.remaining < 0) throw new ResponseTooLarge();
+          token = page.nextPageToken;
+          if (token && seen.has(token)) throw new Error("Thread unavailable.");
+          if (token && seen.size >= 49) throw count ? new ResponseTooLarge() : new Error("Thread unavailable.");
+          if (token) seen.add(token);
+        } while (token);
+        if (empty) throw new Error("Thread unavailable.");
+      } catch (error) {
+        scan.complete = false;
+        const { status } = scan.state;
+        // An opt-out or a failed delivery counts even if the rest can't be read.
+        if (status !== "optout" && status !== "bounced") {
           if (!(error instanceof ResponseTooLarge)) throw error;
-        });
-        if (!page) return tooLong();
-        if (page.messages.length) empty = false;
-        const incoming = page.messages.filter(message => !outgoing(message));
-        count += incoming.length;
-        if (count > 1000) return tooLong();
-        updateThread(scan, incoming);
-        if (scan.remaining < 0) return tooLong();
-        if (scan.state.status === "bounced") return { status: "bounced" };
-        token = page.nextPageToken;
-        if (token && seen.has(token)) throw new Error("Thread unavailable.");
-        if (token && seen.size >= 49) {
-          if (!count) throw new Error("Thread unavailable.");
-          return tooLong();
+          // A thread only grows, so trying again cannot help. The user reads the rest in Gmail.
+          scan.state = { status: nobody.includes(status) ? "unclear" : "reply" };
         }
-        if (token) seen.add(token);
-      } while (token);
-      if (empty) throw new Error("Thread unavailable.");
+      }
       // Never present an older message as the latest when the order is uncertain.
-      return scan.complete && !scan.tied ? scan.state : { status: scan.state.status };
+      const { latest, ...rest } = scan.state;
+      return scan.complete && !scan.tied && rest.status !== "bounced" ? scan.state : rest;
     },
     async deliveryFailures(targets, signal) {
       const failed = new Set<string>();

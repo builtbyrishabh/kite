@@ -3,9 +3,11 @@ import { plainText } from "../sources/normalize.ts";
 
 export const messageLimit = 64_000;
 const attribution = /^(?:On .+ wrote|Am .+ schrieb .+|Le .+ a écrit|El .+ escribió)\s*:$/i;
-const original = /^-{2,}\s*Original Message\s*-{2,}$/i;
+const original = /^(?:-{2,}\s*(?:(?:Original|Forwarded) message|Ursprüngliche Nachricht|Weitergeleitete Nachricht|Message (?:d['’]origine|transféré))\s*-{2,}|Begin forwarded message:)$/i;
 const from = /^\*?(?:From|Von|De) *:/i;
-const sent = /^\*?(?:Sent|Date|Gesendet|Envoyé) *:/i;
+const sent = /^\*?(?:Sent|Gesendet|Envoyé) *:/i;
+const dateOrSubject = /^\*?(?:Date|Subject|Betreff|Objet) *:/i;
+const header = /^\*?(?:From|Von|De|Sent|Gesendet|Envoyé|Date|To|An|À|Cc|Subject|Betreff|Objet) *:/i;
 
 function htmlText(html: string) {
   // Drop closed quote blocks only. A bottom-posted answer can follow them.
@@ -25,33 +27,37 @@ export function replyText(raw: string) {
   const body = raw.slice(0, messageLimit);
   const text = /<(?:html|body|div|p|br|blockquote|span|table)\b/i.test(body) ? htmlText(body) : decodeHTML(body);
   const lines = text.split(/\r?\n/);
+  const at = (i: number) => lines[i]?.trim() ?? "";
+  const filled = (i: number) => { while (i < lines.length && !at(i)) i++; return i; };
   const result: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.trim();
+    const line = at(i);
     if (line.startsWith(">") || (!line && !result.length)) continue;
-    const next = lines[i + 1]?.trim() ?? "";
-    if ((original.test(line) || /^_{5,}$/.test(line)) && from.test(next)) continue;
-    if (from.test(line) && sent.test(next) && /^\*?(?:To|An|À) *:/i.test(lines[i + 2]?.trim() ?? "")) {
-      i += 2;
-      if (/^\*?Cc *:/i.test(lines[i + 1]?.trim() ?? "")) i++;
-      if (/^\*?(?:Subject|Betreff|Objet) *:/i.test(lines[i + 1]?.trim() ?? "")) i++;
-    } else if (!(line.length <= 500 && /\d/.test(line) && attribution.test(line))) {
+    const marked = original.test(line);
+    const attributed = line.length <= 500 && /\d/.test(line) && attribution.test(line);
+    let next = marked || attributed || /^_{5,}$/.test(line) ? filled(i + 1) : i;
+    // An answer can have a line with "From:" too. A header goes on with "Sent:", or with a date or subject and one more field.
+    const headed = from.test(at(next)) && (sent.test(at(next + 1)) || (dateOrSubject.test(at(next + 1)) && header.test(at(next + 2))));
+    if (!marked && !attributed && !headed) {
       result.push(lines[i]!);
       continue;
     }
-    while (lines[i + 1]?.trim() === "") i++;
-    if (!lines[i + 1]?.trim().startsWith(">") && result.length && (from.test(line) || /<[^<>]+@[^<>]+>/.test(line))) break;
+    while (headed && header.test(at(next))) next++;
+    next = filled(next);
+    // Their answer can go on below lines with ">". Without them, all the rest is the quoted message.
+    if (result.length && !at(next).startsWith(">") && (marked || headed || /<[^<>]+@[^<>]+>/.test(line))) break;
+    i = next - 1;
   }
   return result.join("\n").trim();
 }
 
-const refusal = /^(?:no(?: thanks?| thank you| cheers)?|nope|nein danke|non merci|no gracias)[.!]*$/i;
+const refusal = /^(?:(?:please )?stop(?: please| thanks| thank you)?|no(?: thanks?| thank you| cheers)?|nope|nein danke|non merci|no gracias)[.!]*$/i;
 const signature = /^(?:--|(?:Sent (?:from|with)|Get Outlook for) [^!?]+|(?:Regards|Cheers|Best|(?:Best|Kind) regards)|[\p{Lu}][\p{L}'-]*(?: [\p{Lu}][\p{L}'-]*){0,2})$/u;
 
 // An opt-out blocks the company for good, so these patterns know only clear requests. Writer reads every other answer.
 const polite = /^(?:(?:please|kindly|(?:can|could|would) you),? )+|,? (?:please|thanks|thank you)(?=[.!?]*$)/gi;
-// The answer starts with "Unsubscribe", "Opt out, we have a team" or "Stop!".
-const opening = /^(?:(?:unsubscribe|opt[- ]?out)(?: me| us)?(?:[,.!]| [–—-] |$)|stop[.!]*$)/i;
+// The answer starts with "Unsubscribe" or "Opt out, we have a team".
+const opening = /^(?:unsubscribe|opt[- ]?out)(?: me| us)?(?:[,.!]| [–—-] |$)/i;
 const requests = [
   // "Remove this address", "Can you unsubscribe us?"
   /^(?:remove|unsubscribe) (?:me|us|this address)[.!?]*$/i,
@@ -72,7 +78,7 @@ export function optedOut(text: string, raw: string) {
     const [first = "", ...rest] = short.split("\n").map(line => line.trim()).filter(Boolean);
     if (refusal.test(first) && rest.length <= 3 && rest.every(line => line.length <= 60 && signature.test(line))) return true;
   }
-  // A line that goes on in lower case belongs to the same sentence, such as "Do not contact us\nbefore January."
-  const sentences = answer.split(/(?<=[.!?])\s+|\n(?!\p{Ll})/u).map(part => part.trim().replace(/\s+/g, " ").replace(polite, ""));
+  // A line that goes on in lower case belongs to the same sentence, such as "Do not contact us\n  until January."
+  const sentences = answer.split(/(?<=[.!?])\s+|\n(?![^\S\n]*\p{Ll})/u).map(part => part.trim().replace(/\s+/g, " ").replace(polite, ""));
   return opening.test(sentences[0]!) || sentences.some(sentence => requests.some(request => request.test(sentence)));
 }
