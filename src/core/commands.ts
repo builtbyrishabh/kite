@@ -1,3 +1,4 @@
+import type { Proposal } from "./setup.ts";
 import { z } from "zod";
 import { channels, draftSchema, settingsSchema, stageSchema } from "./model.ts";
 import type { Snapshot } from "./model.ts";
@@ -7,6 +8,12 @@ import { copySchema } from "./materials.ts";
 import { discoveryTerm } from "./sourcing.ts";
 import { publicOpeningUrl } from "./opening-key.ts";
 
+const host = z.string().max(253).regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/);
+const message = z.strictObject({
+  subject: z.string().max(180).regex(/^[^\p{Cc}\u2028\u2029]+$/u).regex(/\S/),
+  body: z.string().max(3000).regex(/\S/),
+  after: z.int().min(0).max(365),
+});
 const id = z.string().regex(/^[a-z0-9-]{1,80}$/);
 const field = z.string().trim().min(1).max(200).regex(/^[^\p{Cc}]+$/u);
 export const pdfBytes = z.instanceof(Uint8Array).refine(data =>
@@ -15,6 +22,19 @@ export const pdfBytes = z.instanceof(Uint8Array).refine(data =>
   new TextDecoder().decode(data.subarray(-1024)).trimEnd().endsWith("%%EOF"));
 export const commands = z.discriminatedUnion("type", [
   manualOpeningSchema,
+  z.strictObject({ type: z.literal("findClients") }),
+  z.strictObject({ type: z.literal("approve"), items: z.array(z.strictObject({
+    id: z.uuid(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  })).min(1).max(20) }),
+  z.strictObject({ type: z.literal("undo"), id: z.uuid() }),
+  z.strictObject({ type: z.literal("editOutgoing"), id: z.uuid(), version: z.uuid(),
+    messages: z.array(message).min(1).max(3).refine(rows => rows.every((row, i) => i ? row.after > 0 : row.after === 0)) }),
+  z.strictObject({ type: z.literal("reviewOutgoing"), id: z.uuid(), version: z.uuid() }),
+  z.strictObject({ type: z.literal("stopOutgoing"), id: z.uuid() }),
+  z.strictObject({ type: z.literal("pause"), paused: z.boolean() }),
+  z.strictObject({ type: z.literal("prospect"), id: host, stage: z.enum(["won", "closed", "found"]) }),
+  z.strictObject({ type: z.literal("openProspect"), id: host, target: z.enum(["website", "signal", "contact"]) }),
+  z.strictObject({ type: z.literal("readBrief"), text: z.string().max(60_000).regex(/\S/) }),
   z.strictObject({ type: z.literal("contact"), id, person: z.strictObject({
     name: field.regex(/^[\p{L}\p{M}.'’ -]+$/u), role: field.regex(/^[^@\d]+$/),
     url: z.string().trim().max(2000).refine(publicOpeningUrl), verified: z.literal(true),
@@ -65,7 +85,7 @@ export const commands = z.discriminatedUnion("type", [
 ]);
 
 export type Command = z.infer<typeof commands>;
-export type ActionResult = { error?: string; openingId?: string; documents?: [MailPdf] | [MailPdf, MailPdf] };
+export type ActionResult = { proposal?: Proposal; error?: string; openingId?: string; documents?: [MailPdf] | [MailPdf, MailPdf] };
 export type MailSettings = { apiKey: string; userId: string; connectedAccountId: string; digestRecipient: string };
 export type DiscoveryConnection =
   | { platform: "reddit"; credentials: { clientId: string; clientSecret: string; username: string; approved: true } | null }

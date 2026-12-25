@@ -1,9 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
-import type { Conversation, Outreach, Activity, Chat, MailHold, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
+import type { Prospect } from "../core/clients/model.ts";
+import type { Outgoing } from "../core/outbox.ts";
+import type { ClientRun, Conversation, Outreach, Activity, Chat, MailHold, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
 import { readSettings, settingsSchema } from "../core/model.ts";
 import { fingerprint } from "../core/review.ts";
 
-type Records = { conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat; mail_holds: MailHold };
+type Records = {
+  prospects: Prospect; outbox: Outgoing; client_runs: ClientRun;
+  conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat; mail_holds: MailHold;
+};
 type Table = keyof Records;
 
 const availableDraft = `NOT EXISTS (SELECT 1 FROM automatic_drafts WHERE id = ?)
@@ -37,6 +42,16 @@ export class Store {
       UPDATE scans SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
     `);
     this.#holdEarlierMail();
+    if (Number(this.#db.prepare("PRAGMA user_version").get()?.user_version) < 2) {
+      this.atomic(() => this.#db.exec(`
+        CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS client_runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS suppressions (key TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
+        PRAGMA user_version = 2;
+      `));
+    }
+    this.#db.exec("UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running'");
   }
 
   // Earlier versions kept an unknown email without holding its opening. Run once, so a released hold stays released.
@@ -81,6 +96,33 @@ export class Store {
     const id = "id" in value ? value.id : crypto.randomUUID();
     this.#db.prepare(`INSERT INTO ${table}(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`)
       .run(id, JSON.stringify(value));
+  }
+
+  update<T extends Table>(table: T, id: string, change: (current: Records[T]) => Records[T]) {
+    const write = () => {
+      const current = this.get(table, id);
+      if (!current) return;
+      const next = change(current);
+      if ("id" in next && next.id !== id) throw new Error("Cannot change a record ID.");
+      this.#db.prepare(`UPDATE ${table} SET data=? WHERE id=?`).run(JSON.stringify(next), id);
+      return next;
+    };
+    return this.#db.isTransaction ? write() : this.atomic(write);
+  }
+
+  suppress(key: string, reason: string, at: number) {
+    this.#db.prepare("INSERT OR IGNORE INTO suppressions(key,reason,at) VALUES(?,?,?)").run(key, reason, at);
+  }
+
+  suppressed(keys: readonly string[]) {
+    const check = this.#db.prepare("SELECT 1 FROM suppressions WHERE key=?");
+    return keys.some(key => check.get(key));
+  }
+
+  sentToday(now: number) {
+    return Number(this.#db.prepare(`SELECT COUNT(*) AS count FROM deliveries
+      WHERE key LIKE 'outreach-%' AND key NOT LIKE 'outreach-social-%' AND key NOT LIKE 'outreach-group-%'
+      AND status IN ('confirmed','simulated') AND at > ?`).get(now - 86_400_000)?.count);
   }
 
   get<T extends Table>(table: T, id: string): Records[T] | undefined {
