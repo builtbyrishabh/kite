@@ -252,6 +252,8 @@ export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sou
   id: string;
   ready: number;
   held: number;
+  full?: boolean; // So many emails were unsent that no further company was started
+  collected?: boolean; // Without a postal address, Kite saved the companies and went no further
 }
 
 export type Snapshot = {

@@ -67,12 +67,14 @@ function sampleEmail(company: string, quote: string, example: string) {
   const retry = /retry/i.test(example);
   return {
     subject: retry ? "Failed steps at " + company : "Search at " + company,
-    bodies: [
-      `Hello,\n\nYour website says: “${quote}” I work on this kind of problem. ${example}\n\n`
-        + (retry ? "Which failed step costs your team the most time?" : "Which question does your team look up most often?"),
-      retry ? "One idea that works without new software: note for a week which steps fail and why. The most common reason is usually the best one to fix first."
-        : "One idea that works without new software: note the questions your team looks up for a week. The most common ones are the best place to start.",
-      "If this becomes useful later, a small demo with a few of your own examples would show whether it fits.",
+    bodies: retry ? [
+      `Hello,\n\nYour website says: “${quote}” A dashboard could show your team each failed step and restart it. ${example}\n\nWhich failed step costs your team the most time?`,
+      "I could build a first dashboard for one of your workflows. It would list each failed step with its reason and restart it from the same page.",
+      "I could also add a search over past failures, so your team sees how the same step was fixed before.",
+    ] : [
+      `Hello,\n\nYour website says: “${quote}” A search tool could find these answers for your team. ${example}\n\nWhich question does your team look up most often?`,
+      "I could build a first search over one set of your documents. Your team would ask a question and open the page that each answer comes from.",
+      "I could also build a small dashboard with the questions your team asks and the ones that found no answer. It would show what to add next.",
     ],
   };
 }
@@ -109,7 +111,8 @@ export function demoAgent(): AgentProvider {
       if (role === "pitch" && company && siteQuote && example) return sampleEmail(company, siteQuote, example);
       if (role === "answer" && reply && example) {
         return {
-          body: `Thank you for the reply. The closest project I can describe is this one. ${example}\n\nWhat should a first demo show your team?`,
+          body: `Thank you for the reply. The closest project I can describe is this one. ${example}\n\n`
+            + (/availab/i.test(reply) ? "I still have to check my availability and will confirm it separately. " : "") + "What should a first demo show your team?",
           decide: /availab/i.test(reply) ? ["When could you start, and how much time do you have each week?"] : [],
         };
       }

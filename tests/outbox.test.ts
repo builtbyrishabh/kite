@@ -124,7 +124,13 @@ test("editing revokes approval, unsafe copy fails locally and a clean edit needs
   const f = setup(t);
   const approval = f.add();
   await f.approve(approval);
-  const { id, version, proof } = f.app.snapshot().outbox[0]!;
+  const { id, version, proof, owner } = f.app.snapshot().outbox[0]!;
+  // A new review needs the evidence about the company.
+  f.store.put("prospects", {
+    id: owner.id, company: "Example", website: "https://example.test", source: { id: "news", name: "News" }, stage: "ready", outgoing: id,
+    signal: { kind: "launch", text: "Example launches", url: "https://news.example.test", at: "2027-01-10T00:00:00Z" },
+    firstSeen: 0, lastSeen: 0, score: 50, reasons: [],
+  });
   const edit = { type: "editOutgoing", id, version, messages: [{ subject: "Hello", body: "Email spam@example.org", after: 0 }] };
   assert.deepEqual(await f.app.act(edit), {});
   const changed = f.app.snapshot().outbox[0]!;
