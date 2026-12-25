@@ -4,7 +4,7 @@ import { dailySends, type Conversation } from "../core/model.ts";
 import { latest, refresh, useData } from "./workspace.ts";
 import { useFocusAfter } from "./focus.ts";
 import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
-import { batches, batchSize, chosen, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
+import { batches, batchSize, chosen, missing, newChoices, nextSend, undone, wanted, type Choice } from "./queue.ts";
 import { day, moment, useActions } from "./ui.tsx";
 import { kept, unsaved } from "./unsaved.ts";
 import { counted, displaySite } from "./words.ts";
@@ -133,17 +133,18 @@ function Consequence({ items, noun }: { items: OutboxItem[]; noun: Noun }) {
   const used = useData(data => data.sentToday);
   const deliveries = useData(data => data.deliveries);
   const account = useData(data => data.mail.account);
-  const queued = useData(data => data.outbox).filter(item => item.state === "approved" && !item.pending).length;
+  const outbox = useData(data => data.outbox);
   if (!items.length) return <p>Tick {noun === "answer" ? "an answer" : "an email"} to send it.</p>;
-  const free = nextSend(deliveries, Date.now());
-  const room = Math.max(0, dailySends - used - queued);
+  const now = Date.now();
+  const free = nextSend(deliveries, now);
+  const room = Math.max(0, dailySends - used - wanted(outbox.filter(item => item.state === "approved"), now));
   const followUps = Math.max(0, ...items.map(item => item.messages.length - item.sent.length - 1));
   return <p role="status">From {account ? <strong>{account}</strong> : "your connected Gmail account"}. {noun === "answer" ? "Sent in the same conversation." : followUps
     ? `Then up to ${counted(followUps, "follow-up")}${items.length === 1 ? "" : " each"}. Any answer ends them.` : "No follow-ups."}
     {paused ? " Kite is paused, so approved emails wait until you resume."
       : free !== undefined ? ` The limit of ${dailySends} sends is reached, so the next one can go ${moment(free)}.`
-      : room < items.length ? ` The daily limit leaves room for ${room} now. The rest wait.`
-      : demo ? " Sending is only simulated here." : " You have ten minutes to undo."}</p>;
+      : room < wanted(items, now) ? ` The daily limit leaves room for ${room} now. The rest wait.`
+      : demo ? " Sending is only simulated here." : " You have at least ten minutes to undo."}</p>;
 }
 
 type Noun = "answer" | "email";
@@ -201,7 +202,7 @@ function Countdown({ until }: { until: number }) {
 
 const names = (items: OutboxItem[]) => items.map(item => item.label).join(", ");
 
-function Batch({ at, open, leaving, sendAt }: ReturnType<typeof batches>[number]) {
+function Batch({ id, open, leaving, sendAt }: ReturnType<typeof batches>[number]) {
   const { toast } = useActions();
   const noun = [...open, ...leaving].every(item => item.kind === "reply") ? "answer" : "email";
   const groups = [...Map.groupBy(open.toReversed(), reason)]; // In the order in which they go out
@@ -222,12 +223,12 @@ function Batch({ at, open, leaving, sendAt }: ReturnType<typeof batches>[number]
           {held && <p className={problem ? "problem" : ""}>{problem ?? `Sending ${moment(sendAt)}.`}</p>}</Fragment>)}</div>
       {/* The time above is enough for a screen reader. A ticking text would never stop talking. */}
       <span aria-hidden><Countdown until={sendAt}/></span>
-      <button className="button" data-batch={at} aria-label={`Undo sending to ${names(open)}`} onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>
+      <button className="button" data-batch={id} aria-label={`Undo sending to ${names(open)}`} onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>
     </li>}
   </>;
 }
 
 export function Batches() {
   const rows = batches(useData(data => data.outbox));
-  return rows.length > 0 && <ul className="list batches">{rows.map(row => <Batch key={row.at} {...row}/>)}</ul>;
+  return rows.length > 0 && <ul className="list batches">{rows.map(row => <Batch key={row.id} {...row}/>)}</ul>;
 }

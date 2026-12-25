@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import { Kite } from "../src/core/kite.ts";
 import { initialSettings, type Settings, type Snapshot } from "../src/core/model.ts";
 import { optOutLine } from "../src/core/outgoing-text.ts";
@@ -27,6 +28,7 @@ async function world(t: TestContext, seed: number) {
   const settings: Settings = { ...initialSettings("demo", true), dailyDrafts: 5 };
   const proof = settings.profile.evidence[0]!;
   let now = Date.UTC(2026, 0, 5), count = 0, stormy = true, nested = false, disturbed = now, connection = "first";
+  let lost = 0; // When Kite last didn’t hear whether an email arrived
   let real = accounts[1]; // Whose mailbox it is
   let app: Kite, screen: Snapshot, killed = Promise.withResolvers<void>();
   const threads = new Map<string, { home?: string; from: string; answers: { id: string; at: number }[] }>();
@@ -73,7 +75,7 @@ async function world(t: TestContext, seed: number) {
       const { id, version, messages, kind, state } = item;
       const command = dice < .54 ? { type: "stopOutgoing", id } : dice < .7 && state === "approved" ? { type: "undo", id } : dice < .58 ? { type: "reviewOutgoing", id, version }
         : { type: "editOutgoing", id, version, messages: messages.filter((_, i) => !i || random() < .4).map((message, i) =>
-          random() < (i < item.sent.length ? .9 : .5) ? message : { ...message, body: text(kind) }) };
+          random() < (i < item.sent.length ? .9 : .5) ? message : { ...message, body: text(kind), after: i && message.after + 5 }) };
       const { error } = await app.act(command);
       if (error || command.type === "reviewOutgoing") return;
       approved.delete(id);
@@ -99,19 +101,21 @@ async function world(t: TestContext, seed: number) {
       assert.deepEqual([to, thread_id ?? subject, message_body ?? body], [permit?.to, item.thread ?? next?.subject, next?.body], "sent another text than approved");
       assert.equal(attachment?.length, item.kind === "application" ? 2 : undefined);
       assert.ok(!left.has(key(item)), "sent twice");
+      assert.ok(now >= lost + hour, "sent within an hour after an unconfirmed one");
+      if (item.sent.length) assert.ok(now >= item.sent.at(-1)!.at + next!.after * day, "a follow-up left too early");
       left.set(key(item), now);
       assert.ok([...left.values()].filter(at => at > now - day).length <= 5, "more than five in 24 hours");
       if (!thread_id) threads.set(id, { home: real, from: to, answers: [] });
       await meanwhile();
-      if (maybe(.03)) return kill();
-      if (maybe(.07)) throw new Error("socket hang up");
+      if (maybe(.03)) { lost = now; await kill(); }
+      if (maybe(.07)) { lost = now; throw new Error("socket hang up"); }
       return answer({ id, threadId: thread_id ?? id });
     }
     const reading = tool === "GMAIL_FETCH_MESSAGE_BY_THREAD_ID" && app.snapshot().mail;
     const thread = reading && threads.get((await request.json()).arguments.thread_id);
     if (thread) assert.equal(reading.account, thread.home, "read a conversation without knowing that it is in this mailbox");
     await meanwhile();
-    if (maybe(.01)) return kill();
+    if (maybe(.01)) await kill();
     if (request.method === "PUT") return fail(maybe(.05) ? 500 : 200);
     if (tool === "request") return maybe(.05) ? fail(429) : Response.json({ key: "file" + ++count, new_presigned_url: "https://files.s3.amazonaws.com/pdf" });
     if (tool === "GMAIL_GET_PROFILE") return real && !maybe(.05) ? answer({ emailAddress: real }) : fail(500);
@@ -120,12 +124,12 @@ async function world(t: TestContext, seed: number) {
     return answer({ messages: [{ labelIds: ["SENT"] }, ...thread.answers.map(({ id, at }) => ({ messageId: id, labelIds: ["INBOX"], sender: thread.from,
       subject: "Re: Hello", messageText: "Can you tell me more?", messageTimestamp: new Date(at).toISOString() }))] });
   }
-  // Kite ends in the middle of its work and starts again. Whatever it waited for never comes.
-  function kill() {
+  // Kite ends in the middle of its work and starts again. First everything else comes to rest, so that no step of the old one follows.
+  async function kill() {
+    await setImmediate();
     start();
     nested = false;
     killed.resolve();
-    return new Promise<Response>(() => {});
   }
   async function meanwhile() {
     if (maybe(.1)) real = pick(accounts);
@@ -134,12 +138,15 @@ async function world(t: TestContext, seed: number) {
     await user();
     nested = false;
   }
-  // Kite handles every failed request, so a broken rule has to get past it.
+  // Kite handles every failed request, so a broken rule has to get past it. A killed Kite hears nothing more.
   let broken: unknown;
-  t.mock.method(globalThis, "fetch", (request: Request) => gmail(request).catch(error => {
-    if (error instanceof assert.AssertionError) broken ??= error;
-    throw error;
-  }));
+  t.mock.method(globalThis, "fetch", (request: Request) => {
+    const asking = app;
+    return gmail(request).catch(error => {
+      if (error instanceof assert.AssertionError) broken ??= error;
+      throw error;
+    }).finally(() => asking === app ? undefined : new Promise(() => {}));
+  });
   t.after(() => store.close());
   async function alive(work: () => Promise<unknown>) {
     killed = Promise.withResolvers();
@@ -180,7 +187,8 @@ async function world(t: TestContext, seed: number) {
     if (thread && random() < .06) thread.answers.push({ id: "answer" + ++count, at: now });
     if (maybe(.1)) real = pick(accounts);
     if (stormy || random() < .3) await alive(user);
-    for (let i = 0; i < 2; i++) { await alive(() => app.tick()); now += minute; }
+    // A closed opening or a failed request ends a check. Kite looks again a minute later.
+    for (let i = 0; i < 4; i++) { await alive(() => app.tick()); now += minute; }
 
     if (broken) throw broken;
     const { paused } = store.outreach();

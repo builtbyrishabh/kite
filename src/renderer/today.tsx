@@ -125,7 +125,7 @@ function useUndoNext(section: RefObject<HTMLElement | null>) {
     // Not if they moved on in the meantime.
     if (document.activeElement?.matches("body, .approve-bar *, .needs-you h2")) {
       const batch = batches(outbox).find(({ open }) => open.some(item => approved.includes(item.id)));
-      section.current?.querySelector<HTMLElement>(`[data-batch="${batch?.at}"]`)?.focus();
+      section.current?.querySelector<HTMLElement>(`[data-batch="${batch?.id}"]`)?.focus();
     }
   }, [approved, outbox, section]);
   return setApproved;

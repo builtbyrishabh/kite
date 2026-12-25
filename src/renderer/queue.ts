@@ -76,13 +76,24 @@ export function chosen(items: Item[], held: ReadonlyMap<string, Choice>, editing
   });
 }
 
-// Approved together, sent together. An email that Kite has claimed for sending can’t be stopped any more.
+// When the next message is planned: after the time to undo, and some days after the last one.
+export function planned({ approval, createdAt, messages, sent }: Item) {
+  const last = sent.at(-1);
+  const next = messages[sent.length];
+  return Math.max(approval?.sendAt ?? createdAt, last && next ? last.at + next.after * day : 0);
+}
+
+// Approved together and planned for the same minute. An email that Kite has claimed for sending can’t be stopped any more.
 export function batches(outbox: Item[]) {
   const approved = outbox.filter(item => item.state === "approved");
-  return [...Map.groupBy(approved, item => item.approval?.at ?? item.createdAt)].sort(([a], [b]) => a - b).map(([at, items]) => ({
-    at, sendAt: Math.min(...items.map(item => item.approval?.sendAt ?? at)),
-    open: items.filter(item => !item.pending), leaving: items.filter(item => item.pending),
-  }));
+  return [...Map.groupBy(approved, item => `${item.approval?.at} ${Math.floor(planned(item) / 60_000)}`)].map(([id, items]) => ({
+    id, sendAt: Math.min(...items.map(planned)), open: items.filter(item => !item.pending), leaving: items.filter(item => item.pending),
+  })).sort((a, b) => a.sendAt - b.sendAt);
+}
+
+// How many of these want one of today’s sends. A follow-up can be planned for a later day.
+export function wanted(items: Item[], now: number) {
+  return items.filter(item => !item.pending && planned(item) < now + day).length;
 }
 
 // How Undo ended. Only what Kite has claimed or sent is on its way. Any other failure keeps its own words.

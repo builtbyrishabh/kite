@@ -118,7 +118,7 @@ test("invalid settings, header injection, unauthorized recipients and cancellati
   await assert.rejects(adapter.createDraft({ ...application, subject: "Hi\r\nBcc: other@example.com" }, signal), /subject/);
   await assert.rejects(adapter.createDraft({ ...application, to: "a@example.com,b@example.com" }, signal), /address/);
   await assert.rejects(adapter.sendDigest(digest, AbortSignal.abort()), /Cancelled/);
-  await assert.rejects(adapter.reply("demo-thread-1", application));
+  for (const thread of ["", "demo-thread-1"]) await assert.rejects(adapter.reply(thread, application), /Invalid thread/);
   const partial = structuredClone(pdfs);
   partial.pop();
   await assert.rejects(adapter.upload(partial, signal), /No request was sent/);
