@@ -50,20 +50,24 @@ function lines(text: string) {
   return { parts, whole: (value: string) => parts.has(value) || excerpts.has(value) };
 }
 
-// What stands under each heading, if the layout shows whose work it is: every heading stands there once, followed by a
-// list or a line from the answer. A row of headings or mixed columns do not show it.
+// What each role may quote: the text from its heading to the next one. A heading without work, as in a row or a column of
+// them, shares the next text that has some. A heading that stands there twice, or a text without work, tells nothing.
 function workUnder(text: string, roles: Proposal["cv"]["experience"]) {
+  if (!roles.length) return [];
   const headings = roles.map(({ heading }) => escaped(heading).replaceAll(" ", "\\s+")).join("|");
-  const blocks = text.split(new RegExp(`(${headings})`)); // Each heading, then the text up to the next one
+  const [, ...split] = text.split(new RegExp(`(${headings})`)); // Each heading, then the text up to the next one
   const answer = roles.flatMap(({ bullets }) => bullets).filter(Boolean);
-  const under = roles.map(({ heading, bullets }) => {
-    const [block, ...more] = blocks.filter((_, i) => i % 2 === 0 && i > 0 && flatten(blocks[i - 1]!) === heading);
-    if (block === undefined || more.length) return;
+  const names = split.filter((_, i) => i % 2 === 0).map(flatten);
+  const work = split.filter((_, i) => i % 2).map(block => {
     const { whole } = lines(block);
     const listed = block.split("\n").slice(1).some(line => bullet.test(line.trim()));
-    if (!bullets.length || listed || answer.some(whole)) return whole;
+    return listed || answer.some(whole) ? whole : undefined;
   });
-  return under.every(whole => !!whole) ? under : undefined;
+  if (!work.some(Boolean)) return [];
+  return roles.map(({ heading }) => {
+    const at = names.indexOf(heading);
+    return at >= 0 && at === names.lastIndexOf(heading) ? work.slice(at).find(Boolean) ?? (() => false) : undefined;
+  });
 }
 
 export async function readBrief(text: string, settings: Settings, agents: AgentProvider[], signal: AbortSignal): Promise<Proposal> {
@@ -89,7 +93,7 @@ export async function readBrief(text: string, settings: Settings, agents: AgentP
   const known = roles.filter(({ heading }) => job.heading.safeParse(heading).success && parts.has(heading)).slice(0, 8);
   for (const role of roles) if (!known.includes(role)) dropped += 1 + role.bullets.length;
   const under = workUnder(text, known);
-  const experience = known.map(({ heading, bullets }, i) => ({ heading, bullets: keep(bullets, job.bullets, 8, under?.[i] ?? whole) }));
+  const experience = known.map(({ heading, bullets }, i) => ({ heading, bullets: keep(bullets, job.bullets, 8, under[i] ?? whole) }));
   return proposalSchema.parse({
     headline: flatten(answer.headline).slice(0, 140), offer: flatten(answer.offer).slice(0, 600),
     skills: keep(answer.skills, tags, 60, skill => contains(terms, skill)), keywords: keep(answer.keywords, tags, 60, () => true),
