@@ -1073,3 +1073,21 @@ test("after an automatic reply stops follow-ups Kite still handles later replies
     assert.equal(f.sent.length, 1);
   }
 });
+
+test("closing midway through an answer leaves the due scan untouched", async t => {
+  const f = setup(t);
+  const writing = gate();
+  f.specialists.answer = async () => { await writing.wait(); return answer; };
+  await f.find();
+  await f.send();
+  f.advance(day);
+  const before = f.app.snapshot();
+  assert.ok(before.nextScan && before.nextScan <= start + day + 600_000);
+  f.thread({ status: "reply", latest: { from: "dana@quillharbor.example", id: "1", at: start, text: "Tell me more." } });
+  const tick = f.app.tick();
+  await writing.reached;
+  const closing = f.app.close();
+  writing.open();
+  await Promise.all([tick, closing]);
+  assert.deepEqual(f.app.snapshot().scans, before.scans);
+});
