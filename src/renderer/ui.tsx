@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { createContext, use, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Clock3, X } from "lucide-react";
 import type { ActionResult, API, Command } from "../core/commands.ts";
 import type { Opportunity, Snapshot, Stage } from "../core/model.ts";
@@ -150,19 +150,4 @@ export function Row({ job, subtitle, label, action, detail }: { job: Opportunity
 }
 export function Time({ at }: { at: number }) {
   return <span className="time" title={date(at)}><Clock3 size={13}/>{since(at)}</span>;
-}
-
-export function useKeepFocus<T extends HTMLElement = HTMLElement>(preventScroll = true) {
-  const section = useRef<T>(null);
-  const last = useRef<Element>(null);
-  useEffect(() => {
-    const gone = last.current && (!last.current.isConnected || last.current.matches(":disabled"));
-    if (!gone || document.activeElement !== document.body) return;
-    last.current = null;
-    const heading = section.current?.querySelector<HTMLElement>("h1, h2");
-    if (!heading) return;
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll });
-  });
-  return { ref: section, onFocus: (event: { target: Element }) => { last.current = event.target; } };
 }

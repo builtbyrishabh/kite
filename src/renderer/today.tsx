@@ -2,11 +2,12 @@ import { createContext, use, useEffect, useMemo, useState, type ReactNode, type 
 import { ChevronRight, CloudMoon, CloudSun, Sun } from "lucide-react";
 import { approach } from "../core/approach.ts";
 import type { Role } from "../core/model.ts";
-import { AnswerCard, Approvals, Batches, BeforeSending, ChatCard, EmailCard } from "./approvals.tsx";
+import { AnswerCard, Approvals, Batches, BeforeSending, Chats, EmailCard } from "./approvals.tsx";
+import { headingOf, useFocusAfter } from "./focus.ts";
 import { happened, progress, type Event } from "./history.ts";
 import { batches, needsYou, type Target, type Task } from "./queue.ts";
 import { StatusLine, useNotReady } from "./status.tsx";
-import { Avatar, current, More, Section, since, soon, Time, useActions, useKeepFocus } from "./ui.tsx";
+import { Avatar, current, More, Section, since, soon, Time, useActions } from "./ui.tsx";
 import { counted } from "./words.ts";
 import { useData } from "./workspace.ts";
 import { Yourself } from "./yourself.tsx";
@@ -134,7 +135,7 @@ function useUndoNext(section: RefObject<HTMLElement | null>) {
 function NeedsYou() {
   const { answers, replies, chats, emails, messages, tasks, setup, count } = useQueue();
   const { go } = useActions();
-  const focus = useKeepFocus(false); // After Undo, the heading can lie above the window.
+  const focus = useFocusAfter<HTMLElement>(headingOf);
   const approved = useUndoNext(focus.ref);
   const held = useData(data => data.prospects).filter(prospect => prospect.stage === "held").length;
   const strong = useStrongMatches();
@@ -145,7 +146,7 @@ function NeedsYou() {
     {!!answers.length && <><h3>{answers.length === 1 ? "An answer to approve" : "Answers to approve"}</h3>
       <Approvals items={answers} noun="answer" approved={approved}>{answers.map(item => <AnswerCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={replies}/>
-    {!!chats.length && <div className="approvals"><ul className="list">{chats.map(item => <ChatCard key={item.id} item={item}/>)}</ul></div>}
+    <Chats items={chats}/>
     {!!emails.length && <><h3>{emails.length === 1 ? "An email to approve" : "Emails to approve"}</h3>
       <Approvals items={emails} noun="email" approved={approved}>{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
     <Yourself messages={messages}/>

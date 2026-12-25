@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useLayoutEffect, useState, type FormEvent, t
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
 import { dailySends, type Conversation } from "../core/model.ts";
 import { latest, refresh, useData } from "./workspace.ts";
-import { useFocusAfter } from "./focus.ts";
+import { headingOf, useFocusAfter } from "./focus.ts";
 import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
 import { batches, batchSize, chosen, missing, newChoices, nextSend, undone, wanted, type Choice } from "./queue.ts";
 import { day, moment, useActions } from "./ui.tsx";
@@ -66,7 +66,7 @@ export const AnswerCard = memo(function AnswerCard({ item }: { item: OutboxItem 
   </li>;
 });
 
-export function ChatCard({ item: { id, at, skill, status, request } }: { item: Conversation }) {
+function ChatCard({ item: { id, at, skill, status, request } }: { item: Conversation }) {
   const { run } = useActions();
   const paused = useData(data => data.paused);
   const sending = status === "sending";
@@ -90,6 +90,12 @@ export function ChatCard({ item: { id, at, skill, status, request } }: { item: C
       {request && paused && !sending && <small>Kite is paused. Resume to send.</small>}
     </div>
   </li>;
+}
+
+export function Chats({ items }: { items: Conversation[] }) {
+  // The next card gets the focus, not its button: the same key pressed twice must not send a reply that nobody has read.
+  const focus = useFocusAfter<HTMLUListElement>((list, row) => headingOf(list.children[row] ?? list.lastElementChild));
+  return items.length > 0 && <div className="approvals"><ul className="list" {...focus}>{items.map(item => <ChatCard key={item.id} item={item}/>)}</ul></div>;
 }
 
 const addresses = unsaved<string>();

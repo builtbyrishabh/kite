@@ -6,8 +6,9 @@ import type { Opportunity } from "../core/model.ts";
 import { type ListProps, canPitch, Filters, listed, OpeningForm, OpeningRow, Results, searchText, useFilter } from "./openings.tsx";
 import { AddressForm } from "./approvals.tsx";
 import { MailText, Sequence, type OutboxItem } from "./message.tsx";
+import { headingOf, useFocusAfter } from "./focus.ts";
 import { hasMessage } from "./queue.ts";
-import { Avatar, Empty, Heading, Section, date, pay, stageLabel, useActions, useKeepFocus } from "./ui.tsx";
+import { Avatar, Empty, Heading, Section, date, pay, stageLabel, useActions } from "./ui.tsx";
 import { counted, displaySite } from "./words.ts";
 import { useData } from "./workspace.ts";
 import { ContactPage, SendActions, SentYourself } from "./yourself.tsx";
@@ -163,7 +164,7 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
       </Sequence>
     </div></Section>;
   }
-  return <div className="client-page stack" {...useKeepFocus<HTMLDivElement>()}>
+  return <div className="client-page stack" {...useFocusAfter<HTMLDivElement>(headingOf, true)}>
     <div className="inline wrap"><button className="link" onClick={back}><ArrowLeft size={15} aria-hidden/>Back</button>
       <span className="spacer"/><span className="state">{stages[stage]}</span>
       {stage !== "won" && <button className="button" onClick={() => mark("won")}>Won</button>}

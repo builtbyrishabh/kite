@@ -10,6 +10,7 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { initialSettings } from "../../src/core/model.ts";
 import { manualOpening } from "../../src/core/manual.ts";
 import { outgoingFingerprint, type Outgoing } from "../../src/core/outbox.ts";
+import { optOutLine } from "../../src/core/outgoing-text.ts";
 import { Store } from "../../src/storage/store.ts";
 import { agentBriefSchema } from "../../src/core/brief.ts";
 
@@ -1277,8 +1278,8 @@ test("a WhatsApp request gets one reply, and only after the user has seen all th
     await card.getByText("One more thing: it has to work in French too.").waitFor();
     assert.deepEqual(sends(), []);
 
-    // The button was off while Kite looked, so the keyboard starts from the heading above the card.
-    await t.waitFor(async () => assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Needs you"), { timeout: 5000 });
+    // The button was off while Kite looked, so the keyboard starts from the heading of the card.
+    await t.waitFor(async () => assert.equal(await page.evaluate(() => document.activeElement?.textContent), "React request in Studio Founders"), { timeout: 5000 });
     await page.keyboard.press("Tab");
     assert.equal(await send.evaluate(node => node === document.activeElement), true);
     await page.keyboard.press("Enter");
@@ -1295,6 +1296,92 @@ test("a WhatsApp request gets one reply, and only after the user has seen all th
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     assert.equal(sends().length, 1);
   } finally { await app.close(); }
+});
+
+const scrolled = (page: Page) => page.locator("main").evaluate(main => main.scrollTop);
+
+test("a check that ends later leaves the page where the person reads on", { skip: !!executablePath }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "kite-check-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, "codex"), signedOut, { mode: 0o700 });
+  // Stands in for a signed-in CLI whose review ends when the test says so.
+  writeFileSync(join(directory, "claude"), `#!${process.execPath}
+const { existsSync, writeFileSync } = require("node:fs");
+if (process.argv.includes("auth")) {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "pro" }));
+} else {
+  writeFileSync(__dirname + "/asked", "");
+  const wait = setInterval(() => {
+    if (!existsSync(__dirname + "/done")) return;
+    clearInterval(wait);
+    console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, structured_output: { verdict: "pass", summary: "The text matches the facts.", findings: [] } }));
+  }, 50);
+}
+`, { mode: 0o700 });
+  const settings = initialSettings("claude", true);
+  settings.agents.reviewer.autonomy = "manual"; // Nothing else starts by itself.
+  const [proof = ""] = settings.profile.evidence;
+  const store = new Store(join(directory, "kite.sqlite"));
+  store.configure(settings);
+  for (let i = 1; i <= 6; i++) {
+    const id = `mill${i}.example.test`, source = "https://" + id, at = Date.now() - 60_000 + i, mail = crypto.randomUUID();
+    store.put("prospects", { id, company: "Mill " + i, website: source, source: { id: "demo", name: "Launches" }, reasons: [], score: 70, firstSeen: at, lastSeen: at,
+      signal: { kind: "launch", text: "Launched a planner", url: source, at: "" }, stage: "ready", outgoing: mail });
+    store.put("outbox", { id: mail, version: crypto.randomUUID(), kind: "pitch", owner: { type: "prospect", id }, label: "Mill " + i, to: "hello@" + id, source, attachments: false, proof,
+      messages: [{ subject: "Planner search", body: ["Hello,", "Your planners leaf through guide after guide.", proof, settings.clients.address, optOutLine].join("\n\n"), after: 0 }],
+      state: "waiting", sent: [], createdAt: at });
+  }
+  store.close();
+  const app = await electron.launch({ args: ["."], env: isolatedEnvironment(directory), timeout: 20_000 });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(7000);
+    await page.setViewportSize({ width: 820, height: 620 });
+    const check = button(page, "Check again: email to Mill 2");
+    await check.click();
+    await t.waitFor(() => assert.ok(existsSync(join(directory, "asked"))), { timeout: 5000 });
+    const pressed = await scrolled(page);
+    await page.mouse.move(500, 300);
+    await page.mouse.wheel(0, 900);
+    await t.waitFor(async () => assert.ok(await scrolled(page) > pressed + 800), { timeout: 3000 });
+    const reading = await scrolled(page);
+    writeFileSync(join(directory, "done"), "");
+    await check.waitFor({ state: "detached" });
+    // The keyboard goes on in that email, and the page stays.
+    await button(page, "Edit email to Mill 2").and(page.locator(":focus")).waitFor();
+    assert.ok(Math.abs(await scrolled(page) - reading) < 100, `The page went from ${reading} to ${await scrolled(page)}`);
+  } finally {
+    writeFileSync(join(directory, "done"), "");
+    await app.close();
+  }
+});
+
+test("dismissing a WhatsApp request hands over to the next one and keeps the page there", async t => {
+  await workspace(t, store => {
+    const group = "group@example.test", account = "account";
+    store.allow({ ...store.outreach(), group: { id: group, account, since: Date.now() } });
+    for (let i = 1; i <= 4; i++) store.put("conversations", { id: "request" + i, group, author: "person" + i, at: Date.now() - i, skill: ["React", "Next.js", "Node.js", "TypeScript"][i - 1]!, status: "open",
+      request: { id: "message" + i, author: "person" + i, account, chat: "Studio Founders", text: "We need a developer for a paid project.", reply: "Hi, what should the first version do?", fingerprint: String(i).repeat(64) } });
+  })(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    const cards = page.getByRole("listitem").filter({ has: button(page, "Not relevant") });
+    const names = await cards.getByRole("heading").allInnerTexts();
+    assert.equal(names.length, 4);
+    // One in the middle goes, then the last one.
+    for (const row of [1, 2]) {
+      const dismiss = button(cards.nth(row), "Not relevant");
+      await dismiss.scrollIntoViewIfNeeded();
+      const before = await scrolled(page);
+      await dismiss.click();
+      const [gone] = names.splice(row, 1);
+      await page.getByRole("heading", { name: gone, exact: true }).waitFor({ state: "detached" });
+      const next = Math.min(row, names.length - 1);
+      await page.getByRole("heading", { name: names[next], exact: true }).and(page.locator(":focus")).waitFor();
+      assert.ok(Math.abs(await scrolled(page) - before) < 310, `The page went from ${before} to ${await scrolled(page)}`);
+      await page.keyboard.press("Tab");
+      await button(cards.nth(next), "Send reply").and(page.locator(":focus")).waitFor();
+    }
+  });
 });
 
 test("sample outreach is isolated at minimum and desktop window sizes", async t => {

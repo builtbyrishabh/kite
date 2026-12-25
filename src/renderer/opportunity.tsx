@@ -3,11 +3,12 @@ import { canPrepare, stale } from "../core/freshness.ts";
 import { Contact, useMessage } from "./contact.tsx";
 import { planFor, canPitch, directContact } from "./openings.tsx";
 import { MessageEditor, ReviewResult } from "./message.tsx";
+import { headingOf, useFocusAfter } from "./focus.ts";
 import { unsaved } from "./unsaved.ts";
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, Check, CircleCheck, Clipboard, FileText, Mail, MapPin, MessageCircle, ScanSearch, ShieldCheck, TriangleAlert } from "lucide-react";
 import { stageSchema, type Opportunity, type Stage } from "../core/model.ts";
-import { Avatar, FitLabel, Save, Section, date, day, pay, stageLabel, useKite, useKeepFocus } from "./ui.tsx";
+import { Avatar, FitLabel, Save, Section, date, day, pay, stageLabel, useKite } from "./ui.tsx";
 import { ApplicationDocuments } from "./documents.tsx";
 import { defaultRequest, requests } from "./requests.ts";
 
@@ -202,7 +203,7 @@ export function Detail({ job, back, initialTab }: { job: Opportunity; back: () =
       !await run({ type: "saveBrief", id: job.id, request: defaultRequest })) return;
     setEmail(false);
   }
-  return <div {...useKeepFocus<HTMLDivElement>()}>
+  return <div {...useFocusAfter<HTMLDivElement>(headingOf, true)}>
     <div className="inline wrap detail-bar"><button className="link" onClick={back}><ArrowLeft size={15}/>Back</button><div className="spacer"/>
       <Save job={job}/>
       <StagePicker key={job.stage} job={job} apply={changeStage}/>
