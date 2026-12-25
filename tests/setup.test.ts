@@ -246,6 +246,43 @@ test("only whole examples and bullets survive, including wrapped lines and conta
   assert.equal(proposal.dropped, 12);
 });
 
+test("where the layout shows whose work a line is, no other employer gets it", async t => {
+  const [birch, ash, oak] = ["Designer at Birch 2021–2023", "Lead at Ash 2019–2021", "Intern at Oak 2018"];
+  const [errors, people, tests] = ["Cut errors by 30%.", "Managed a team of 20.", "Ran the tests."];
+  type Answer = Record<string, string[]>;
+  async function read(text: string, answer: Answer) {
+    const app = workspace(t, { ...demoAgent(), async run() {
+      return { ...business, skills: [], cv: { education: [], experience: Object.entries(answer).map(([heading, bullets]) => ({ heading, bullets })) } };
+    } });
+    const { proposal } = await app.act({ type: "readBrief", provider: "demo", text });
+    return { work: Object.fromEntries(proposal!.cv.experience.map(({ heading, bullets }) => [heading, bullets])), dropped: proposal!.dropped };
+  }
+  const swapped = { [birch]: [people], [ash]: [errors] };
+  const rows: [string, Answer, Answer][] = [
+    [`${birch}\n- ${errors}\n${ash}\n- ${people}`, swapped, { [birch]: [], [ash]: [] }],
+    [`${birch}\n${errors}\n\n${ash}\n${people}`, swapped, { [birch]: [], [ash]: [] }],
+    [`Designer at\nBirch 2021–2023\n- ${errors}\n${ash}\n- ${people}`, { [birch]: [errors, people], [ash]: [people] }, { [birch]: [errors], [ash]: [people] }],
+    // Each role got the work of the next one, and nothing of the first came back.
+    [`${birch}\n- ${errors}\n${ash}\n- ${people}\n${oak}\n- ${tests}`, { [birch]: [people], [ash]: [tests], [oak]: [] }, { [birch]: [], [ash]: [], [oak]: [] }],
+    // Two employers can share a sentence, and an early job without details changes nothing for the others.
+    [`${birch}\n- ${errors}\n- ${tests}\n${ash}\n- ${people}\n- ${tests}\n${oak}`, { [birch]: [tests, people], [ash]: [tests], [oak]: [] }, { [birch]: [tests], [ash]: [tests], [oak]: [] }],
+    // A sentence that is whole only under another employer is not a line of this one.
+    [`${birch}\n- Never managed a team of 20.\n${ash}\n- managed a team of 20.`, { [birch]: ["managed a team of 20."], [ash]: [] }, { [birch]: [], [ash]: [] }],
+    // Headings first. A contact in the answer is dropped and does not pass for a line under the first heading.
+    [`${birch}\n| London |\n${ash}\n${errors}\n${people}`, { [birch]: [errors, "[contact omitted]"], [ash]: [people] }, { [birch]: [errors], [ash]: [people] }],
+  ];
+  for (const [text, answer, work] of rows) {
+    const lost = Object.values(answer).flat().length - Object.values(work).flat().length;
+    assert.deepEqual(await read(text, answer), { work, dropped: lost }, text);
+  }
+  const answer = { [birch]: [errors, tests], [ash]: [people] };
+  for (const text of [
+    `${birch}\n${ash}\n- ${errors}\n- ${tests}\n- ${people}`, `${birch}\nLondon\n${ash}\nParis\n${errors}\n${tests}\n${people}`, // Headings first
+    `${birch}\n${ash}\n- ${errors}\n- ${people}\n- ${tests}`, // Two columns, row by row
+    `${ash}\n- ${people}\n- ${errors}\n${birch}\n- ${tests}\n${ash}`, // A heading twice
+  ]) assert.deepEqual(await read(text, answer), { work: answer, dropped: 0 }, text);
+});
+
 test("over-limit answers keep useful fields and count each omitted line", async t => {
   const heading = "Editor\n2018–2021";
   const bullet = "Built\ntools.";
