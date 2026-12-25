@@ -114,7 +114,7 @@ async function watch(t: TestContext, prepare: (file: string) => void = () => {})
     async poll(page: Message[]) { f.page = page; assert.deepEqual(await kite.act({ type: "pollGroup" }), {}); },
     shown: (id: string): string => f.waiting.find(c => c.id === hashed(id))?.request?.fingerprint ?? "0".repeat(64),
     send: (id: string, shown: string = f.shown(id)) => kite.act({ type: "sendReply", id: hashed(id), fingerprint: shown }),
-    end: (id: string) => kite.act({ type: "endConversation", id: hashed(id) }),
+    end: (id: string) => kite.act({ type: "endConversation", id: hashed(id), fingerprint: f.waiting.find(c => c.id === hashed(id))?.request?.fingerprint }),
     watch: (id: string | null = group) => kite.act({ type: "watchGroup", group: id }),
   };
   let kite = f.open();
@@ -295,7 +295,14 @@ test("the group watch keeps an open card up to date, so one click is enough", as
   // The user has read the later messages of a card that is not relevant. Only a newer request makes another one.
   f.now += 10;
   const more = (id: string, at: number) => message(id, { author: "other", at: start + at });
+  await f.poll([more("one", 0)]);
+  const before = f.shown("one");
   await f.poll([more("one", 0), more("two", 5)]);
+  // The second job came in just before the click, so the user has not seen it.
+  for (const shown of [before, undefined]) {
+    assert.match((await f.act({ type: "endConversation", id: hashed("one"), fingerprint: shown })).error ?? "", /wrote something new\. Read it and decide again/);
+    assert.deepEqual(f.waiting.map(c => [c.status, c.request?.later?.map(m => m.id)]), [["open", ["two"]]]);
+  }
   assert.deepEqual(await f.end("one"), {});
   await f.poll([more("one", 0), more("between", 3), more("two", 5)]);
   assert.deepEqual([f.waiting, f.db.list("conversations").some(c => c.request)], [[], false]);
