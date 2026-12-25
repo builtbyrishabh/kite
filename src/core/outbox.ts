@@ -83,7 +83,7 @@ type Options = {
   now: () => number;
   hold: number;
   agents: AgentProvider[];
-  mailbox: () => { mail?: MailAdapter; binding?: string; account?: string | null }; // No account: not asked yet. Null: no answer.
+  mailbox: () => { mail?: MailAdapter; binding?: string };
   valid: (item: Outgoing) => boolean;
   attachments: (item: Outgoing, signal: AbortSignal) => Promise<Mail["attachments"]>;
   reviewContext: (item: Outgoing) => { task: string; evidence: string[] };
@@ -124,6 +124,9 @@ export class Outbox {
   #controller?: AbortController;
   #limitNotice?: number;
   #resumeAt = 0;
+  #lookup?: AbortController;
+  #askAt = 0;
+  account?: string | null; // The address Gmail named last. Undefined: not asked yet. Null: no answer.
 
   constructor(options: Options) {
     this.#db = options.store;
@@ -132,13 +135,34 @@ export class Outbox {
       joinDomains(this.#db);
       for (const item of this.#db.list("outbox")) {
         if (item.unconfirmedAt !== undefined) this.#resumeAt = Math.max(this.#resumeAt, item.unconfirmedAt + 3_600_000);
-        if (item.pending) this.#stop(item, unknown);
       }
+      this.#settle();
     });
   }
 
   get busy() { return !!this.#controller; }
-  cancel() { this.#controller?.abort(); }
+  cancel() { this.#controller?.abort(); this.#lookup?.abort(); this.#askAt = 0; }
+
+  // Only Gmail knows whose mailbox it is. The latest question counts.
+  async findAccount() {
+    const { mail, binding } = this.#options.mailbox();
+    if (!mail || !binding) return;
+    this.#lookup?.abort();
+    const { signal } = this.#lookup = new AbortController();
+    const account = await mail.account(signal).catch(() => null);
+    if (signal.aborted) return;
+    this.account = account;
+    this.#askAt = this.#options.now() + 900_000;
+    this.#options.changed();
+    return account;
+  }
+
+  // Nothing is under way when Kite starts or a check begins. A message still being sent then has lost its receipt.
+  #settle() {
+    const lost = this.#db.list("outbox").filter(item => item.pending);
+    for (const item of lost) this.#stop(item, unknown);
+    return lost.length > 0;
+  }
 
   #get(id: string) {
     const item = this.#db.get("outbox", id);
@@ -157,6 +181,7 @@ export class Outbox {
 
   #stop(item: Outgoing, stopped: string, type: OutboxEvent["type"] = "stopped") {
     if (stopped === unknown) {
+      this.#db.recordDelivery(item.pending!, "unknown");
       item.unconfirmedAt = this.#options.now();
       this.#resumeAt = item.unconfirmedAt + 3_600_000;
     }
@@ -178,10 +203,9 @@ export class Outbox {
 
   // Ends only when Gmail answers or the user connects the other account.
   #wrongAccount(item: Outgoing) {
-    const { binding, account } = this.#options.mailbox();
-    if (item.mailbox && item.mailbox !== binding) return "Reconnect the original Gmail account to use this conversation.";
-    if (account === null) return unnamed;
-    if (item.thread && elsewhere(item, account)) return `This conversation is in ${item.sender}, but Gmail is now connected as ${account}.`;
+    if (item.mailbox && item.mailbox !== this.#options.mailbox().binding) return "Reconnect the original Gmail account to use this conversation.";
+    if (this.account === null) return unnamed;
+    if (elsewhere(item, this.account)) return `This conversation is in ${item.sender}, but Gmail is now connected as ${this.account}.`;
   }
 
   #problem(item: Outgoing, settings?: Settings, valid = this.#options.valid) {
@@ -244,18 +268,21 @@ export class Outbox {
     return { ...item, warning, fingerprint, retryAt, problem: problem ?? item.problem ?? item.stopped, canApprove: waiting && !problem };
   }
 
-  approve(items: { id: string; fingerprint: string }[]) {
+  // Sender: the address on the screen.
+  approve(items: { id: string; fingerprint: string }[], sender?: string) {
     this.#db.atomic(() => {
       const at = this.#options.now();
       const settings = this.#db.settings();
       const history = this.#db.mailHistory();
-      const { binding, account } = this.#options.mailbox();
+      const { binding } = this.#options.mailbox();
       for (const { id, fingerprint } of items) {
         const item = this.#get(id);
         const current = this.snapshot(item, settings, history);
-        if (!current.canApprove || current.fingerprint !== fingerprint) throw new Error("Check the latest message and mailbox before approving.");
-        if (!account) throw new Error("Kite is still asking Gmail which address this goes out from. Try again in a moment.");
-        this.#save({ ...item, state: "approved", mailbox: binding, sender: account, problem: undefined, approval: { fingerprint, at, sendAt: at + this.#options.hold } });
+        if (!current.canApprove || current.fingerprint !== fingerprint || (this.account && this.account !== sender)) {
+          throw new Error("Check the latest message and mailbox before approving.");
+        }
+        if (!this.account) throw new Error("Kite is still asking Gmail which address this goes out from. Try again in a moment.");
+        this.#save({ ...item, state: "approved", mailbox: binding, sender, problem: undefined, approval: { fingerprint, at, sendAt: at + this.#options.hold } });
       }
     });
   }
@@ -320,35 +347,27 @@ export class Outbox {
     });
   }
 
-  // An approval covers one connection and the address behind it. Earlier versions didn't record the address.
-  #checkApprovals(binding: string, account?: string | null) {
-    for (const item of this.#db.list("outbox")) {
-      if (item.pending || !item.approval || (item.state !== "approved" && !due(item, this.#options.now()))) continue;
-      if (item.mailbox && item.mailbox !== binding) this.#db.atomic(() => this.#stop(item, "Your mailbox changed.", "outdated"));
-      else if (account && item.sender !== account) this.#db.atomic(() => this.#withdraw(item, item.sender
-        ? `You approved this to go out from ${item.sender}, but Gmail was connected as ${account}. Check the sender and approve it again.`
-        : "Kite now ties each approval to the address it goes out from. Check the sender and approve this again."));
-      else continue;
-      this.#options.changed();
-    }
-  }
-
   async sendDue() {
     if (this.busy) return;
-    const { mail, binding, account } = this.#options.mailbox();
-    if (!mail || !binding) return;
-    this.#checkApprovals(binding, account);
     const { now, changed, event } = this.#options;
+    if (this.#db.atomic(() => this.#settle())) changed();
+    const { mail, binding } = this.#options.mailbox();
+    if (!mail || !binding) return;
     const { signal } = this.#controller = new AbortController();
     const stopped = () => signal.aborted || this.#db.outreach().paused;
     try {
+      // The account of a blocked conversation can come back at any time.
+      if (this.account ? this.#db.list("outbox").some(item => item.state !== "stopped" && item.state !== "done" && elsewhere(item, this.account))
+        : now() >= this.#askAt) await this.findAccount();
       const items = this.#db.list("outbox").reverse();
       const ready = inOrder(items.filter(item => due(item, now())));
       const checked = new Set<string>();
       for (const item of ready) {
         if (stopped()) return;
-        if (now() < this.#resumeAt || !account) break;
-        const slot = nextSlot(this.#db.latestOutreach(dailySends));
+        if (!this.account) break;
+        const waits = item.sender === this.account; // Approved for another sender, it needs no place: the claim withdraws it.
+        if (waits && now() < this.#resumeAt) break;
+        const slot = waits ? nextSlot(this.#db.latestOutreach(dailySends)) : 0;
         if (slot > now()) {
           if (this.#limitNotice !== slot) {
             this.#limitNotice = slot;
@@ -357,16 +376,13 @@ export class Outbox {
           }
           break;
         }
-        if (item.thread) {
-          checked.add(item.id);
-          const clear = await readConversation(this.#db, item, mail, signal, now, event);
-          if (!clear) continue;
-        }
-        const proceed = await this.#send(item, mail, binding, signal);
+        if (item.thread) checked.add(item.id);
+        const clear = !item.thread || (!this.#wrongAccount(item) && await readConversation(this.#db, item, mail, signal, now, event));
+        const proceed = await this.#send(item, clear, mail, binding, signal);
         changed();
         if (!proceed) return;
       }
-      for (const item of checks(items.filter(i => !checked.has(i.id)), now(), binding, account)) {
+      for (const item of checks(items.filter(i => !checked.has(i.id)), now(), binding, this.account)) {
         if (stopped()) return;
         checked.add(item.id);
         await readConversation(this.#db, item, mail, signal, now, event);
@@ -377,19 +393,25 @@ export class Outbox {
     }
   }
 
-  #claim(item: Outgoing, signal: AbortSignal) {
+  // The one place that decides whether a message may leave. Clear: its conversation allows it.
+  #claim(item: Outgoing, account: string, clear: boolean, signal: AbortSignal) {
     const current = this.#get(item.id);
     const at = this.#options.now();
-    const { account } = this.#options.mailbox();
-    if (signal.aborted || this.#db.outreach().paused || !due(current, at) || current.version !== item.version) return;
-    if (!account || current.sender !== account) return; // Gmail named another one since this check began. The next one withdraws it.
+    const { binding } = this.#options.mailbox();
+    if (signal.aborted || this.#db.outreach().paused || current.version !== item.version || current.state !== item.state) return;
+    // An approval covers one connection and the address behind it. Another mailbox can't read the conversation, so this comes first.
+    if (current.mailbox && current.mailbox !== binding) return this.#stop(current, "Your mailbox changed.", "outdated");
+    if (current.sender !== account) return this.#withdraw(current, current.sender
+      ? `You approved this to go out from ${current.sender}, but Gmail was connected as ${account}. Check the sender and approve it again.`
+      : "Kite now ties each approval to the address it goes out from. Check the sender and approve this again.");
+    if (!clear || !due(current, at) || at < this.#resumeAt) return;
     const settings = this.#db.settings();
     const problem = this.#problem(current, settings);
     if (problem) return this.#stop(current, problem);
     const text = settings && textProblem(current, settings);
     if (text) return current.sent.length ? this.#stop(current, text) : this.#withdraw(current, text);
     const warning = warningFor(current, this.#db.mailHistory());
-    if (current.approval?.fingerprint !== outgoingFingerprint({ ...current, warning }, this.#options.mailbox().binding)) {
+    if (current.approval?.fingerprint !== outgoingFingerprint({ ...current, warning }, binding)) {
       return this.#withdraw(current, "Check the earlier delivery in your Sent folder before approving again.");
     }
     const [address, domain] = recipientKeys(current.to);
@@ -410,10 +432,7 @@ export class Outbox {
   #failed(item: Outgoing, error: unknown) {
     const current = this.#get(item.id);
     if (current.pending) {
-      if (!(error instanceof MailNotSent)) {
-        this.#db.recordDelivery(current.pending, "unknown");
-        return this.#stop(current, unknown);
-      }
+      if (!(error instanceof MailNotSent)) return this.#stop(current, unknown);
       this.#db.releaseDelivery(current.pending, current.thread ? undefined : recipientKeys(current.to)[1]);
     } else if (current.version !== item.version || !due(current, this.#options.now())) return;
     const released = { ...current, pending: undefined };
@@ -444,7 +463,7 @@ export class Outbox {
     else if (!next.thread) this.#stop(next, "Gmail did not return a thread for follow-ups.");
   }
 
-  async #send(item: Outgoing, mail: MailAdapter, binding: string, signal: AbortSignal) {
+  async #send(item: Outgoing, clear: boolean, mail: MailAdapter, binding: string, signal: AbortSignal) {
     let attachments: Mail["attachments"];
     if (item.attachments) {
       try {
@@ -462,7 +481,9 @@ export class Outbox {
         return false;
       }
     }
-    const current = this.#db.atomic(() => this.#claim(item, signal));
+    // Asked right before each send, after everything that takes time.
+    const account = signal.aborted ? undefined : await this.findAccount();
+    const current = account && this.#db.atomic(() => this.#claim(item, account, clear, signal));
     if (!current) return true;
     this.#options.changed(); // From here on, Undo is too late.
     const { subject, body } = current.messages[current.sent.length]!;

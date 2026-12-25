@@ -95,7 +95,7 @@ function setup(t: TestContext, { leads = [lead()], pages = {}, settings }: {
     async send() {
       await app.checkProviders();
       const items = app.snapshot().outbox.filter(item => item.canApprove).map(({ id, fingerprint }) => ({ id, fingerprint }));
-      assert.deepEqual(await app.act({ type: "approve", items }), {});
+      assert.deepEqual(await app.act({ type: "approve", sender: app.snapshot().mail.account, items }), {});
       now += 600_000;
       await app.tick();
     },
@@ -139,7 +139,7 @@ test("the sample goes from public leads to an answered reply without an account 
   assert.deepEqual(await app.act({ type: "prospect", id: "duneledger.example.test", stage: "contacted" }), {});
   assert.equal(stages()["Dune Ledger"], "contacted");
 
-  await app.act({ type: "approve", items: outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
+  await app.act({ type: "approve", sender: app.snapshot().mail.account, items: outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
   await minuteLater();
   assert.equal(stages()["Trellis Bay"], "contacted");
   await minuteLater();
@@ -154,7 +154,7 @@ test("the sample goes from public leads to an answered reply without an account 
     assert.ok(app.snapshot().outbox.find(({ id }) => id === answer)?.canApprove);
   }
   const { id, fingerprint } = app.snapshot().outbox.find(({ kind }) => kind === "reply")!;
-  await app.act({ type: "approve", items: [{ id, fingerprint }] });
+  await app.act({ type: "approve", sender: app.snapshot().mail.account, items: [{ id, fingerprint }] });
   await minuteLater();
   assert.equal(app.snapshot().outbox.find(item => item.id === id)?.state, "done");
   assert.match((await app.act({ type: "openProspect", id: "trellisbay.example.test", target: "website" })).error ?? "", /Sample links stay offline/);
@@ -1153,7 +1153,7 @@ test("no further company is started while five emails are unsent, and Kite says 
   const [first, second] = unsent();
   f.advance(day);
   await f.app.checkProviders();
-  await f.app.act({ type: "approve", items: [{ id: first!.id, fingerprint: first!.fingerprint }] });
+  await f.app.act({ type: "approve", sender: f.app.snapshot().mail.account, items: [{ id: first!.id, fingerprint: first!.fingerprint }] });
   await f.find();
   assert.deepEqual([unsent().length, notes(), f.asked("client-research")], [5, 1, 5], "An approved email is still unsent.");
   await f.app.act({ type: "stopOutgoing", id: second!.id });
@@ -1183,7 +1183,7 @@ test("answers to outside or public addresses name both mailboxes and require the
     assert.ok(item.warning?.includes(from) && item.warning.includes("hello@quillharbor.example"));
     const withoutWarning = item.review!.fingerprint;
     assert.notEqual(item.fingerprint, withoutWarning);
-    assert.ok((await f.app.act({ type: "approve", items: [{ id: item.id, fingerprint: withoutWarning }] })).error);
+    assert.ok((await f.app.act({ type: "approve", sender: f.app.snapshot().mail.account, items: [{ id: item.id, fingerprint: withoutWarning }] })).error);
     await f.send();
     assert.equal(f.sent[1]?.to, from);
   }
@@ -1269,7 +1269,7 @@ test("a later post that refuses sales messages stops everything Kite wants to se
   const approved = setup(t);
   await approved.find();
   await approved.app.checkProviders();
-  await approved.app.act({ type: "approve", items: approved.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
+  await approved.app.act({ type: "approve", sender: approved.app.snapshot().mail.account, items: approved.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
   const byHand = setup(t, { pages: byForm });
   await byHand.find();
   const failed = setup(t);
@@ -1293,7 +1293,7 @@ test("a later post that refuses sales messages stops everything Kite wants to se
     const open = setup(t);
     await open.find();
     await open.app.checkProviders();
-    await open.app.act({ type: "approve", items: open.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
+    await open.app.act({ type: "approve", sender: open.app.snapshot().mail.account, items: open.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
     open.leads.push(lead(undefined, undefined, text));
     await open.find();
     assert.equal(open.app.snapshot().outbox[0]?.state, "approved", text);

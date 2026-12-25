@@ -254,7 +254,8 @@ export class Store {
   recordDelivery(key: string, status: "confirmed" | "simulated" | "unknown" | "failed", receipt?: string) {
     const { changes } = this.#db.prepare("UPDATE deliveries SET status=?,receipt=? WHERE key=? AND status='pending'")
       .run(status, receipt ?? null, key);
-    if (changes !== 1) throw new Error("Kite has no open delivery to record this result for.");
+    // A lost result can already be on record.
+    if (changes !== 1 && status !== "unknown") throw new Error("Kite has no open delivery to record this result for.");
   }
 
   deliveries() {

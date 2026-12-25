@@ -209,7 +209,7 @@ test(`completed changes agree with a fresh database reader (seed ${seed})`, asyn
     await tick(); // Kite asks Gmail for the sender before anyone can approve
     const items = app.snapshot().outbox.filter(item => item.canApprove).map(({ id, fingerprint }) => ({ id, fingerprint }));
     assert.ok(items.length > 1);
-    await act({ type: "approve", items });
+    await act({ type: "approve", sender: app.snapshot().mail.account ?? undefined, items });
     const undone = items[pick(items.length)]!.id;
     await act({ type: "undo", id: undone });
     await tick();

@@ -7,7 +7,7 @@ const publicMail = /^(?:gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|ic
 const regionalMail = new Set([
   "orange.fr", "free.fr", "laposte.net", "wanadoo.fr", "sfr.fr", "web.de", "t-online.de", "freenet.de",
   "comcast.net", "att.net", "verizon.net", "sbcglobal.net", "bellsouth.net", "cox.net", "earthlink.net",
-  "btinternet.com", "sky.com", "virginmedia.com", "zoho.com", "pm.me", "qq.com", "163.com",
+  "btinternet.com", "sky.com", "virginmedia.com", "rediffmail.com", "zoho.com", "pm.me", "qq.com", "163.com",
 ]);
 
 // The address and the company behind it. At a public mail provider, there is no company.
@@ -38,8 +38,8 @@ const reasons = {
 };
 
 // The conversation is in a mailbox that isn't connected now.
-export function elsewhere({ sender }: Outgoing, account?: string | null) {
-  return !!sender && !!account && sender !== account;
+export function elsewhere({ sender, thread }: Outgoing, account?: string | null) {
+  return !!thread && !!sender && !!account && sender !== account;
 }
 
 export function checks(items: Outgoing[], now: number, binding: string, account?: string | null) {

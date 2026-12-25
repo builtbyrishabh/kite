@@ -152,6 +152,7 @@ export function Approvals({ items, noun, approved, children }: {
   items: OutboxItem[]; noun: Noun; approved: (ids: string[]) => void; children: ReactNode;
 }) {
   const { run } = useActions();
+  const sender = useData(data => data.mail.account) ?? undefined;
   const held = choices.useAll();
   const editing = edits.useAll();
   const [sending, setSending] = useState(false);
@@ -166,9 +167,9 @@ export function Approvals({ items, noun, approved, children }: {
   async function approve() {
     if (idle) return;
     setSending(true);
-    // The versions drawn on screen, not whatever the workspace holds by now.
+    // The versions and the sender drawn on screen, not whatever the workspace holds by now.
     const sent = ticked.map(({ id, fingerprint }) => ({ id, fingerprint }));
-    if (await run({ type: "approve", items: sent }, `${counted(sent.length, noun)} approved`)) {
+    if (await run({ type: "approve", sender, items: sent }, `${counted(sent.length, noun)} approved`)) {
       // After Undo, an email waits for a new tick.
       for (const { id, fingerprint } of sent) choices.hold(id, { fingerprint, ticked: false });
       approved(sent.map(({ id }) => id));

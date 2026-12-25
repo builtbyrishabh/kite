@@ -70,7 +70,7 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
     const item = app.snapshot().outbox.find(i => i.owner.id === job().id);
     assert.ok(item?.canApprove);
     const { id, fingerprint } = item;
-    assert.deepEqual(await app.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+    assert.deepEqual(await app.act({ type: "approve", sender: app.snapshot().mail.account, items: [{ id, fingerprint }] }), {});
     now += 600_000;
   }
   async function sendDue() {
@@ -329,7 +329,7 @@ test("a public invitation only prepares one confirmed example, with a ten-minute
   assert.deepEqual(f.sent, []);
   const { id, fingerprint } = item;
   await f.app.checkProviders();
-  assert.deepEqual(await f.app.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+  assert.deepEqual(await f.app.act({ type: "approve", sender: f.app.snapshot().mail.account, items: [{ id, fingerprint }] }), {});
   f.advance(599_999 / 3_600_000);
   await f.app.tick();
   assert.deepEqual(f.sent, []);
@@ -419,7 +419,7 @@ test("a changed warning invalidates both a stale approval request and an approve
   }
   previous("Orbit Workshop", 1, "archived@other.test");
   await f.app.checkProviders();
-  assert.ok((await f.app.act({ type: "approve", items: [{ id, fingerprint: original }] })).error);
+  assert.ok((await f.app.act({ type: "approve", sender: f.app.snapshot().mail.account, items: [{ id, fingerprint: original }] })).error);
   await f.approve();
   previous("Other label", 86_400_001, "jobs@example.org");
   await f.app.tick();

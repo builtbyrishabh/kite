@@ -243,7 +243,7 @@ test("cancelling a manual introduction protects the opening and a renamed repost
   assert.deepEqual(queue.map(item => item.to), ["pine@example.test"]);
   const approval = queue[0]!;
   await app.checkProviders();
-  await run({ type: "approve", items: [{ id: approval.id, fingerprint: approval.fingerprint }] });
+  await run({ type: "approve", sender: app.snapshot().mail.account ?? undefined, items: [{ id: approval.id, fingerprint: approval.fingerprint }] });
   advance(600_000);
   await app.tick();
   assert.deepEqual(sent, ["pine@example.test"]);
