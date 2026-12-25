@@ -44,7 +44,7 @@
   },
   "productName": "Kite",
   "version": "0.1.0",
-  "description": "A local desktop recruiter for jobs and freelance work",
+  "description": "A desktop app that finds clients and jobs and prepares the outreach",
   "main": "dist/main.mjs",
   "pnpm": {
     "onlyBuiltDependencies": [

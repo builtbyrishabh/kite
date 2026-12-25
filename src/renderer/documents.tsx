@@ -211,7 +211,7 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
         <p><strong>Reviewer</strong> {automatic ? "checks the drafts independently before download." : agents.reviewer.autonomy === "off" ? "is off. Turn it on before downloading." : "will wait for you to request a review."}</p>
         {cv && (!profile.cv?.experience.length || !profile.cv.contact) && <div className="warning">
           <div>Your CV will omit {!profile.cv?.experience.length && !profile.cv?.contact ? "work history and contact details" : !profile.cv?.experience.length ? "work history" : "contact details"}.
-            <br/><button className="link" disabled={!!data.busy || invalid} onClick={() => void saveBrief(() => go("You", "business"))}>Save brief and open Profile</button></div>
+            <br/><button className="link" disabled={!!data.busy || invalid} onClick={() => void saveBrief(() => go("You", "business"))}>Save brief and open Business</button></div>
         </div>}
         <small>{data.demo ? "Sample responses illustrate the workflow." : "Your selected providers receive the listing, instructions and permitted facts. Keep private details out of this brief."}</small>
         <AgentBrief job={job} request={fields.request} disabled={invalid || !!data.busy}/>
