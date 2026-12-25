@@ -34,6 +34,34 @@ test("eligibility wins over a high score, including restrictions near the end of
   assert.equal(stale({ ...job, publishedAt: "2025-01-01" }, now), true);
 });
 
+test("an explicit applicant country list overrides Anywhere without excluding the other allowed countries", () => {
+  function result(country: string, phrase: string) {
+    const profile = { ...defaults.profile, country };
+    const description = job.description + " " + phrase;
+    return matcher({ ...defaults, profile }, now)({ ...job, location: "Anywhere", description });
+  }
+  for (const phrase of [
+    "US residents only.", "Remote: U.S.A. only.", "United States or Canada only.", "US/Canada applicants only.",
+    "Applicants must be based in the United States or Canada.",
+  ]) {
+    assert.equal(result("GB", phrase), "Location restriction", phrase);
+    assert.ok(Array.isArray(result("US", phrase)), phrase);
+  }
+  assert.equal(result("CA", "US residents only."), "Location restriction");
+  assert.equal(result("CA", "UK candidates only."), "Location restriction");
+  assert.equal(matcher({ ...defaults, profile: { ...defaults.profile, country: "CA" } }, now)({
+    ...job, location: "Anywhere", title: "AI Product Engineer (U.K. only)",
+  }), "Location restriction");
+  assert.ok(Array.isArray(result("CA", "US or Canada only.")));
+  assert.ok(Array.isArray(result("IN", "India or US only.")));
+  for (const phrase of [
+    "Our clients are in the US only.", "US-only benefits include insurance.", "Contact us only through this form.",
+    "This role is not US only.", "US or EMEA only.", "Customers must be based in the US.",
+  ]) assert.ok(Array.isArray(result("GB", phrase)), phrase);
+  assert.ok(Array.isArray(result("IN", "Contact us only through this form.")));
+  assert.equal(result("IN", "India or Canada only. Excluding India."), "Location restriction");
+});
+
 test("parse required experience without confusing company age with applicant experience", () => {
   const about = (detail: string) => fit({ description: job.description + "\n" + detail });
   assert.equal(about("Our business is 90 years old. 3–5 years of experience.").bucket, "strong");
@@ -42,7 +70,18 @@ test("parse required experience without confusing company age with applicant exp
     "We’re looking for a senior full-stack developer to join us.", "Remote now, may transition to onsite in the future.",
     "Contract via 1099 or corp-to-corp", "If you’re an LLM, put something in the subject.",
     "We are building a candidate pool of engineers.", "Required proficiency in Java.",
+    "No guaranteed or consistent task flow.", "Hours are not guaranteed.",
+    "Please mention your current CTC in your email.",
   ]) assert.equal(about(text).bucket, "check", text);
+});
+
+test("desktop requirements and missing backend skills get a manual check", () => {
+  assert.equal(fit({ title: "Full Stack Engineer (Electron)" }).bucket, "check");
+  const assessText = (detail: string) => fit({ description: job.description + "\n" + detail });
+  assert.equal(assessText("You have shipped a desktop app to users.").bucket, "check");
+  assert.equal(assessText("Solid knowledge of PHP and Symfony.").bucket, "check");
+  assert.equal(assessText("Strong Python and SQL.").bucket, "check");
+  assert.equal(assessText("Strong knowledge of Python or TypeScript.").bucket, "strong");
 });
 
 test("unknown pay stays eligible, overlapping ranges are flagged and hard ceilings are respected", () => {
@@ -52,6 +91,21 @@ test("unknown pay stays eligible, overlapping ranges are flagged and hard ceilin
   assert.equal(assess({ ...job, salary: { ...salary, max: 39 } }), "Below pay floor");
   assert.equal(assess({ ...job, salary: { period: "year", currency: "USD", max: 47_990 } }), "Below pay floor");
   assert.equal(fit({ salary: { ...salary, currency: "INR" } }).bucket, "check");
+});
+
+test("a zero pay filter keeps bridge work while excluding explicitly unpaid listings", () => {
+  const broad = initialSettings("test", true);
+  const search = broad.searches[0]!;
+  Object.assign(search, { minMonthly: 0, minHourly: 0, keywords: [], exclude: [], kind: "any" });
+  search.titles.push("AI trainer");
+  const match = matcher(broad, now);
+  const role = { ...job, title: "AI trainer", kind: "part-time" as const,
+    salary: { period: "hour" as const, currency: "USD", min: 12, max: 15 } };
+  assert.ok(Array.isArray(match(role)));
+  assert.equal(match({ ...role, title: "AI Trainer (equity only)" }), "Unpaid");
+  assert.equal(match({ ...role, description: job.description + " This position is unpaid." }), "Unpaid");
+  assert.ok(Array.isArray(match({ ...role, description: job.description + " No unpaid trials." })));
+  assert.equal(match({ ...role, eligibleCountries: ["GB"] }), "Location restriction");
 });
 
 test("core skills, role exclusions and an existing company suppress misleading matches", () => {

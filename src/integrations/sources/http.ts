@@ -4,6 +4,7 @@ export type Transport = (url: string, options: RequestInit) => Promise<Response>
 export type GetJson = (url: string) => Promise<unknown>;
 export interface Feed extends Omit<JobSource, "fetch" | "verify"> {
   cacheHours?: number;
+  pollTimeoutMs?: number;
   read(get: GetJson): Promise<Listing[]>;
   lookup?(externalId: string, get: GetJson): Promise<Listing | null>;
 }
@@ -11,14 +12,16 @@ export interface Feed extends Omit<JobSource, "fetch" | "verify"> {
 const hour = 60 * 60_000;
 const byteLimit = 8 * 1024 * 1024;
 
+export function retryAfter(headers: Headers, now: number) {
+  const retry = headers.get("retry-after") ?? "";
+  const date = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry);
+  return Number.isFinite(date) && date > now ? date : now + 60_000;
+}
+
 // Count decoded bytes too, since Content-Length may refer to compressed data.
-async function readJson(response: Response): Promise<unknown> {
-  if (!response.body || !response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
-    await response.body?.cancel();
-    throw new Error("Expected a JSON job feed.");
-  }
+export async function readBoundedText(body: NonNullable<Response["body"]>) {
   const decoder = new TextDecoder();
-  const reader = response.body.getReader();
+  const reader = body.getReader();
   let size = 0;
   let text = "";
   for (;;) {
@@ -31,8 +34,17 @@ async function readJson(response: Response): Promise<unknown> {
     }
     text += decoder.decode(value, { stream: true });
   }
+  return text + decoder.decode();
+}
+
+export async function readJson(response: Response): Promise<unknown> {
+  if (!response.body || !response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    await response.body?.cancel();
+    throw new Error("Expected a JSON job feed.");
+  }
+  const text = await readBoundedText(response.body);
   try {
-    return JSON.parse(text + decoder.decode());
+    return JSON.parse(text);
   } catch {
     throw new Error("The job feed contained malformed JSON.");
   }
@@ -56,9 +68,7 @@ export function jobSource(feed: Feed, transport: Transport, now = Date.now): Job
       });
       if (!response.ok) {
         if (response.status === 429 || response.status === 503) {
-          const retry = response.headers.get("retry-after") ?? "";
-          const date = /^\d+$/.test(retry) ? now() + Number(retry) * 1000 : Date.parse(retry);
-          retryAt = Number.isFinite(date) && date > now() ? date : now() + 60_000;
+          retryAt = retryAfter(response.headers, now());
         }
         await response.body?.cancel();
         if (single && (response.status === 410 || response.status === 404)) return null;
@@ -69,7 +79,7 @@ export function jobSource(feed: Feed, transport: Transport, now = Date.now): Job
   }
 
   async function poll(signal: AbortSignal) {
-    const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+    const timeout = AbortSignal.any([signal, AbortSignal.timeout(feed.pollTimeoutMs ?? 15_000)]);
     const rows = await feed.read(client(timeout));
     timeout.throwIfAborted();
     cached = { rows, until: now() + (feed.cacheHours ?? 1) * hour };
@@ -89,7 +99,7 @@ export function jobSource(feed: Feed, transport: Transport, now = Date.now): Job
       checks.set(id, { value, until: now() + 15 * 60_000 });
       return structuredClone(value);
     }),
-    id: feed.id, name: feed.name, website: feed.website,
+    id: feed.id, name: feed.name, website: feed.website, complete: feed.complete,
     async fetch(signal) {
       signal.throwIfAborted();
       if (retryAt > now()) throw new Error(`${feed.name} requested a pause before the next poll.`);

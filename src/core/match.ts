@@ -2,17 +2,13 @@ import type { Listing } from "./ports.ts";
 import type { Fit, Opportunity, Profile, Search, Settings } from "./model.ts";
 import { stale } from "./freshness.ts";
 import { fingerprint } from "./review.ts";
+import { applicationLimit, isProject } from "./approach.ts";
+import { clean, companyKey } from "./opening-key.ts";
+import { skillAliases } from "./skill-terms.ts";
+export { companyKey, roleKey } from "./opening-key.ts";
 
 const day = 86_400_000;
 const countries = new Intl.DisplayNames("en", { type: "region" });
-
-function clean(s: string) {
-  return s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\d+#]+/gu, " ").trim();
-}
-
-export function companyKey(company: string) {
-  return clean(company).replace(/(?:\s+(?:inc|ltd|llc|limited|gmbh|pvt|corp|technologies|private))+$/, "");
-}
 
 export function identity(job: Listing) {
   // Listings returned by several searches share the origin and provider ID.
@@ -32,16 +28,17 @@ export function safeLink(raw: string) {
 const synonyms: Record<string, string[]> = {
   "typescript": ["typescript", "ts"],
   "javascript": ["javascript", "js"],
-  "node js": ["nodejs", "node js", "node"],
-  "react": ["react", "reactjs", "react js"],
-  "next js": ["nextjs", "next js"],
-  "postgresql": ["postgres", "postgresql"],
-  "ai agents": ["ai agents", "agentic", "ai agent", "llm agent", "agent workflows"],
-  "rag": ["rag", "retrieval augmented generation"],
+  "node js": ["node js", "node"],
+  "ai agents": ["ai agents", "agentic", "llm agent", "agent workflows"],
   "full stack": ["full stack", "fullstack"],
   "frontend": ["front end", "frontend"],
   "backend": ["back end", "backend"],
 };
+for (const [alias, skill] of Object.entries(skillAliases)) {
+  const key = clean(skill);
+  (synonyms[key] ??= [key]).push(clean(alias));
+}
+
 function contains(normalized: string, term: string) {
   const key = clean(term);
   return (Object.hasOwn(synonyms, key) ? synonyms[key]! : [key]).some(alias => alias && normalized.includes(` ${alias} `));
@@ -53,15 +50,39 @@ function requiredYears(text: string) {
   return Math.max(0, ...[...years, ...explicit].map(m => Number(m[1])));
 }
 
+const countryNames = new Map([["us", "US"], ["usa", "US"], ["united states of america", "US"], ["uk", "GB"], ["gb", "GB"]]);
+for (const code of ["US", "GB", "CA", "IN", "AU", "NZ", "IE", "DE", "FR", "ES", "NL", "SG", "BR", "MX"]) {
+  countryNames.set(countries.of(code)!.toLowerCase(), code);
+}
+
+// Only trust a standalone restriction when we understand its entire list.
+// “US or Canada only” includes both. “Our customers are in the US only” is unrelated.
+function countryList(text: string) {
+  if (!/\b(?:only|must (?:be based|be located|reside|live))\b/i.test(text)) return;
+  const normalized = text.toLowerCase().replace(/\bu\.(?:s(?:\.a)?|k)\.?/g, name => name.replaceAll(".", ""));
+  for (const clause of normalized.split(/[.!?;\n|•]|\s[-–—]\s/)) {
+    const line = clause.trim();
+    const list = /^(?:(?:you|applicants?|candidates?|contractors?) )?must (?:be based|be located|reside|live) (?:in|within) (.{2,100}?)(?: only)?$/.exec(line)
+      ?? /^(?:(?:remote|location|based in|open to)\s*[:–-]?\s*)?\(?(.{2,100}?)(?:[- ](?:based )?(?:applicants?|candidates?|residents?|contractors?|freelancers?))?[- ]only\)?$/.exec(line);
+    if (!list) continue;
+    const names = list[1]!.split(/,\s*(?:or |and )?|\b(?:or|and)\b|[&/]/);
+    const codes = names.map(name => countryNames.get(name.trim().replace(/^the /, "")));
+    if (codes.every(Boolean)) return codes;
+  }
+}
+
 function locationFit(job: Listing, profile: Profile): "yes" | "no" | "unknown" {
   const country = countries.of(profile.country) || profile.country;
   const location = ` ${clean(job.location)} `;
   const local = contains(location, country) || job.location.trim() === profile.country
     || (profile.country === "IN" && /\b(bengaluru|bangalore|mumbai|hyderabad|pune|chennai|delhi|gurugram|noida)\b/i.test(location));
   if (job.eligibleCountries?.length && !job.eligibleCountries.includes(profile.country)) return "no";
+  const title = job.title.replace(/^.*[(\[](.+)[)\]]$/, "$1");
+  const exclusive = countryList([job.location, title, job.description].join("\n"));
+  if (exclusive && !exclusive.includes(profile.country)) return "no";
   if (profile.country === "IN") {
     if (job.utcOffsets?.length && !job.utcOffsets.includes(5.5)) return "no";
-    const restrictions = /\b(?:(?:must|need to|required to) (?:be )?(?:located|based|reside|live|work|authorized to work|eligible to work) (?:within|in|from)|(?:open|available) only to (?:applicants|candidates) (?:based |located )?in|remote\s*[:–-]?)\s*(?:the )?(?:u\.?s\.?a?|united states|uk|united kingdom|canada|europe|eu|emea|latam|north america|australia)\b(?!\s*(?:or|and|,|\/)\s*(?:india|asia|apac))|\b(?:u\.?s\.?a?|uk|united states|europe|north america|eu|emea|latam|canada|australia)[- ]+(?:residents? |candidates? |citizens? |remote )?only\b|\b(?:not (?:open|available) (?:in|to)|excluding|except)\s+india\b/i;
+    const restrictions = /\b(?:(?:must|need to|required to) (?:be )?(?:located|based|reside|live|work|authorized to work|eligible to work) (?:within|in|from)|(?:open|available) only to (?:applicants|candidates) (?:based |located )?in|remote\s*[:–-]?)\s*(?:the )?(?:u\.?s\.?a?|united states|uk|united kingdom|canada|europe|eu|emea|latam|north america|australia)\b(?!\s*(?:or|and|,|\/)\s*(?:india|asia|apac))|\b(?:europe|north america|eu|emea|latam)[- ]+(?:residents? |candidates? |citizens? |remote )?only\b|\b(?:not (?:open|available) (?:in|to)|excluding|except)\s+india\b/i;
     if (/(?:\(|\s[-–—|]\s|,\s*)(?:remote[ ,-]*)?(?:china|canada|united states|usa?|u\.s\.|uk|united kingdom|europe|emea|latam|australia|brazil|germany|poland|france|singapore)(?: only)?\)?\s*$/i.test(job.title)
       || (!local && /\b(us|usa|united states|u s|united kingdom|uk|canada|europe|eu|emea|americas?|latam|australia|germany|london|brazil|singapore|ireland|france|poland|japan|china)\b/.test(location))
       || restrictions.test(job.description)) return "no";
@@ -88,12 +109,14 @@ function optionalStack(job: Listing, terms: string[]) {
 }
 
 function unfamiliarBackend(description: string, profile: Profile) {
-  const imperative = /(?:strong (?:fundamentals in our stack|experience (?:in|with))|(?:must|need to|comfortable) (?:be )?(?:working )?(?:in|with)|(?:our|primary) (?:back[- ]?end|language|stack)|back[- ]?end\s*[:-]|(?:required|proficient|expertise|proficiency|programming experience) (?:in|with))[^;\n]{0,100}$/i;
-  for (const match of description.matchAll(/\b(?:rust|ruby|java|golang|python)\b|c#|\.net/gi)) {
+  const imperative = /(?:(?:solid|strong) (?:knowledge of|fundamentals in our stack|experience (?:in|with))|(?:must|need to|comfortable) (?:be )?(?:working )?(?:in|with)|(?:our|primary) (?:back[- ]?end|language|stack)|back[- ]?end\s*[:-]|(?:required|proficient|expertise|proficiency|programming experience) (?:in|with))[^;\n]{0,100}$|\bstrong\s+$/i;
+  for (const match of description.matchAll(/\b(?:rust|ruby|java|golang|python|php)\b|c#|\.net/gi)) {
     const language = match[0];
     if (profile.skills.some(skill => clean(skill) === clean(language))) continue;
     const before = description.slice(Math.max(0, match.index - 150), match.index);
     const after = description.slice(match.index + language.length, match.index + language.length + 50);
+    const alternative = /^\s+(?:and\/or|or)\s+([\w.+#]+)/i.exec(after)?.[1];
+    if (alternative && profile.skills.some(s => contains(" " + clean(alternative) + " ", s))) continue;
     if (imperative.test(before) || /^\s+(?:services?|back[- ]?end|apis?|codebase|is required)\b/i.test(after)) return language;
   }
 }
@@ -101,7 +124,7 @@ function unfamiliarBackend(description: string, profile: Profile) {
 function assess(job: Listing, search: Search, profile: Profile, now: number, location: string): Assessment {
   const title = ` ${clean(job.title)} `;
   const full = `${title} ${clean(job.skills.join(" ") + " " + job.description)} `;
-  const project = ["contract", "part-time"].includes(job.kind) || (job.kind === "unknown" && /\b(freelance|contract|contractor|part.time|consultant)\b/i.test(title));
+  const project = isProject(job);
   if ((search.kind === "jobs" && project) || (search.kind === "projects" && !project)) return "Work type";
   if (search.remoteOnly && (job.workMode === "hybrid" || job.workMode === "onsite")) return "On-site or hybrid";
   const titleTerm = search.titles.find(term => contains(title, term));
@@ -113,6 +136,13 @@ function assess(job: Listing, search: Search, profile: Profile, now: number, loc
   if (!skills.length) return "No matching skills";
   const reasons = [`Matches “${titleTerm}”`, `Lists ${skills.slice(0, 4).join(", ")}`];
   const concerns: string[] = [];
+  if (/\bcommission[- ]only\b/i.test(job.title + " " + job.description)) concerns.push("Confirm whether any pay is guaranteed.");
+  if (/\b(?:no guaranteed (?:or consistent )?(?:task flow|hours|assignments|work|projects)|(?:hours|tasks|work) (?:are|is) not guaranteed)\b/i.test(job.description)) {
+    concerns.push("Work volume is not guaranteed. Check how often paid tasks are available.");
+  }
+  if (/\b(?:provide|include|share|mention|disclose) (?:your )?(?:current|previous|last drawn) (?:ctc|salary|compensation|pay)\b/i.test(job.description)) {
+    concerns.push("The employer asks for salary history. Check whether disclosure is required.");
+  }
   const credential = /\b(?:certifications?|security clearance)\s+(?:(?:is|are)\s+)?(?:required|mandatory|a must)\b|\b(?:must (?:hold|have|possess)|required to hold) [^.;\n]{0,60}\b(?:certifications?|security clearance)\b/i.test(job.description);
   if (credential) concerns.push("Confirm the required certification or clearance.");
   const bonusOnly = optionalStack(job, search.coreSkills);
@@ -132,6 +162,9 @@ function assess(job: Listing, search: Search, profile: Profile, now: number, loc
   if (addressedToBot) {
     concerns.push("This post addresses automated tools. Read the instructions yourself.");
   }
+  const limit = applicationLimit(job.title + "\n" + job.description);
+  if (limit === "personal") concerns.push("The employer asks you to write the application yourself.");
+  if (limit === "manual") concerns.push("The employer rules out automated applications.");
   if (search.remoteOnly && job.workMode === "unknown") concerns.push("Confirm remote work.");
   if (location === "unknown") concerns.push(`Confirm eligibility in ${countries.of(profile.country)}.`);
   else reasons.push(`Location includes ${countries.of(profile.country)}`);
@@ -139,6 +172,10 @@ function assess(job: Listing, search: Search, profile: Profile, now: number, loc
   if (years > profile.years) concerns.push(`Asks for ${years}+ years. You listed ${profile.years}.`);
   const backend = unfamiliarBackend(job.description, profile);
   if (backend) concerns.push("Check the backend requirements for " + backend + ".");
+  if (!profile.skills.some(s => /\b(?:electron|desktop)\b/i.test(s)) &&
+      (contains(title, "Electron") || /\b(?:shipped|built|released)\b[^.\n]{0,60}\b(?:Electron|desktop app)\b/i.test(job.description))) {
+    concerns.push("Confirm shipped desktop app experience.");
+  }
   const senior = /\b(senior|sr|principal|staff|lead|head of|director)\b/i.test(title)
     || /\b(?:looking for|hiring|seeking|we need) (?:an? )?(?:senior|staff|lead|principal)\b/i.test(job.description);
   if (profile.years < 5 && senior) {
@@ -174,6 +211,10 @@ export function matcher(settings: Settings, now: number) {
     if (!job.title.trim() || !job.company.trim() || !job.description.trim() || !safeLink(job.url)
       || (job.applyUrl && !safeLink(job.applyUrl))) return "Incomplete source";
     if (excluded.has(companyKey(job.company))) return "Excluded company";
+    if (/\b(?:unpaid|equity[- ]only|volunteer)\b/i.test(job.title) ||
+        /\b(?:this (?:role|position|job|project|internship) is (?:an? )?|compensation\s*:\s*|pay\s*:\s*)(?:unpaid|equity[- ]only|volunteer)\b/i.test(job.description)) {
+      return "Unpaid";
+    }
     if (stale(job, now)) return "Expired or stale";
     const location = locationFit(job, profile);
     if (location === "no") return "Location restriction";

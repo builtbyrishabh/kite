@@ -1,4 +1,6 @@
+import { skillAliases } from "../core/skill-terms.ts";
 import type { TextContent } from "pdfjs-dist/types/src/display/api.js";
+import type { MailPdf } from "../core/ports.ts";
 
 const maxText = 30_000;
 const maxXml = 2 * 1024 * 1024;
@@ -8,18 +10,23 @@ function checkLength(text: string) {
   if (text.length > maxText) throw new ResumeError("Choose a résumé under 30,000 characters.");
 }
 
-async function pdfText(data: Uint8Array): Promise<string> {
+async function openPDF(data: Uint8Array) {
   const [pdf, worker] = await Promise.all([
     import("pdfjs-dist"),
     import("pdfjs-dist/build/pdf.worker.min.mjs?url"),
   ]);
   pdf.GlobalWorkerOptions.workerSrc = worker.default;
-  // Only stream text. No PDF viewer, scripting manager, URL or external resources.
+  // No PDF viewer, scripting manager, URL or external resources.
   const task = pdf.getDocument({
     data, enableXfa: false, disableFontFace: true, useSystemFonts: true,
     useWorkerFetch: false, useWasm: false, disableWorkerRendering: true, maxImageSize: 0,
     verbosity: pdf.VerbosityLevel.ERRORS,
   });
+  return { task, PasswordException: pdf.PasswordException };
+}
+
+async function pdfText(data: Uint8Array): Promise<string> {
+  const { task, PasswordException } = await openPDF(data);
   try {
     const document = await task.promise;
     if (document.numPages > 20) throw new ResumeError("Choose a PDF with at most 20 pages.");
@@ -40,8 +47,40 @@ async function pdfText(data: Uint8Array): Promise<string> {
     }
     return text;
   } catch (error) {
-    if (error instanceof pdf.PasswordException) throw new ResumeError("Choose a PDF without password protection.");
+    if (error instanceof PasswordException) throw new ResumeError("Choose a PDF without password protection.");
     throw error;
+  } finally {
+    await task.destroy();
+  }
+}
+
+function download(name: string, bytes: Uint8Array, type: string) {
+  const url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+export function downloadDocument(file: MailPdf) {
+  download(file.name, file.bytes, "application/pdf");
+}
+
+export async function downloadApplication([resume, letter]: [MailPdf, MailPdf], company: string, letterFirst = false) {
+  const { zipSync } = await import("fflate");
+  const [first, second] = letterFirst ? [letter, resume] : [resume, letter];
+  // PDF.js can transfer the buffers to its worker. Keep the original attachments intact.
+  const { task } = await openPDF(first.bytes.slice());
+  try {
+    const doc = await task.promise;
+    const combined = await doc.extractPages([{ document: null }, { document: second.bytes.slice() }]);
+    const name = resume.name.replace(/-(?:Resume|CV)\.pdf$/i, "") + "-" +
+      (company.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "Application");
+    const conflict = [resume, letter].some(file => file.name.toLowerCase() === name.toLowerCase() + ".pdf");
+    const combinedName = name + (conflict ? "-Combined.pdf" : ".pdf");
+    const files = zipSync({ [resume.name]: resume.bytes, [letter.name]: letter.bytes, [combinedName]: combined });
+    download(name + ".zip", files, "application/zip");
   } finally {
     await task.destroy();
   }
@@ -120,14 +159,7 @@ const names = [
   "WordPress", "Shopify", "Webflow", "Video editing", "Motion graphics", "Blender", "Premiere Pro",
 ];
 const skills = new Map(names.map(name => [name.toLowerCase(), name]));
-for (const [alias, name] of Object.entries({
-  nodejs: "Node.js", nextjs: "Next.js", reactjs: "React", "react.js": "React", vuejs: "Vue.js",
-  expressjs: "Express.js", tailwind: "Tailwind CSS", postgres: "PostgreSQL", golang: "Go", k8s: "Kubernetes",
-  "amazon web services": "AWS", gcp: "Google Cloud", "ai agent": "AI agents", llm: "LLMs",
-  "large language models": "LLMs", "retrieval-augmented generation": "RAG", "ms excel": "Excel",
-  "model context protocol": "MCP", "agentic ai": "AI agents", ml: "Machine learning",
-  "search engine optimization": "SEO", recruitment: "Recruiting",
-})) skills.set(alias, name);
+for (const [alias, name] of Object.entries(skillAliases)) skills.set(alias, name);
 
 // Match the longest complete term first, including punctuation in C++, C# and .NET.
 const terms = [...skills.keys()].sort((a, b) => b.length - a.length).map(key => key.replace(/[.+]/g, "\\$&"));
@@ -144,4 +176,27 @@ export function suggestSkills(text: string): string[] {
     if (found.size === 24) break;
   }
   return [...found];
+}
+
+// Suggest a short role line. Never derive a public search from prose, links or contact information.
+export function suggestHeadline(text: string) {
+  return text.split("\n", 5).map(line => line.trim().replace(/^#+\s*/, "")).find(line =>
+    line.length <= 60 && line.split(/\s+/).length <= 6 &&
+    /^[\p{L}\p{M} .+#&/-]+$/u.test(line) &&
+    /\b(?:engineer|designer|consultant|specialist|manager|analyst|developer|architect|scientist|writer|copywriter|marketer|editor|recruiter|accountant|illustrator|translator|researcher|artist|animator|videographer|representative|coordinator|strategist|producer|director)$/i.test(line) &&
+    !/https?|www\.|\b(?:seeking|hiring|looking|need|hire|about|for)\b/i.test(line));
+}
+
+// Suggest intact lines so the applicant can check every claim against the preview.
+export function suggestExamples(text: string) {
+  const actions = /^(?:I )?(?:built|created|delivered|designed|developed|grew|improved|increased|launched|led|managed|produced|reduced|shipped|wrote)\b/i;
+  const examples = new Set<string>();
+  for (const line of text.split("\n")) {
+    const example = line.trim().replace(/^[-*•]\s+/, "");
+    if (example.length < 30 || example.length > 500 || !actions.test(example) ||
+      /@|https?:|www\.|\d{7}|(?:\d[\s().+-]*){10}/i.test(example)) continue;
+    examples.add(example);
+    if (examples.size === 3) break;
+  }
+  return [...examples];
 }

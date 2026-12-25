@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Listing } from "../../core/ports.ts";
 import type { Feed } from "./http.ts";
-import { field, isoDate, plainText, salary } from "./normalize.ts";
+import { applicationAddress, field, isoDate, plainText, salary } from "./normalize.ts";
 
 const api = "https://hn.algolia.com/api/v1";
 const website = "https://news.ycombinator.com";
@@ -48,7 +48,8 @@ function headerSalary(header: string, country: string) {
 }
 
 function listing(post: z.infer<typeof comment>, freelance: boolean, country: string): Listing | undefined {
-  const description = plainText(post.text).replace(/\S+/g, word =>
+  const text = plainText(post.text);
+  const description = text.replace(/\S+/g, word =>
     word.includes("@") && word.includes(".") ? "[contact in original post]" : word);
   const [header = ""] = description.split("\n");
   if (!header || header.length > 500 || /^seeking work\b/i.test(header)) return;
@@ -66,6 +67,7 @@ function listing(post: z.infer<typeof comment>, freelance: boolean, country: str
   const remote = !noRemote && /\b(remote|worldwide|anywhere)\b/i.test(header);
   const hybrid = /\bhybrid\b/i.test(header) || (onsite && remote && !/\bor\s+(remote|onsite)\b/i.test(header));
   return {
+    invitation: applicationAddress(text),
     externalId: String(post.id), company: freelance ? "Hacker News client #" + post.id : first, title,
     url: `${website}/item?id=${post.id}`, description, skills: [], publishedAt: isoDate(post.created_at),
     location: location || "Not specified", salary: headerSalary(header, country),
@@ -86,6 +88,13 @@ export function hackerNews(countryCode: string, freelance: boolean): Feed {
   return {
     id: freelance ? "hn-freelance" : "hn-hiring",
     name: "Hacker News · " + (freelance ? "Freelance" : "Hiring"), website,
+    async lookup(id, get) {
+      if (!/^\d+$/.test(id)) throw new Error("Invalid post identifier.");
+      const raw = await get(`${api}/items/${id}`);
+      if (!raw) return null;
+      const current = comment.parse(raw);
+      return listing(current, freelance, country) ?? null;
+    },
     async read(get) {
       const stories = threads.parse(await get(`${api}/search_by_date?${params}`));
       // The freelance thread is community-run. Never fall back to a stale hiring month.

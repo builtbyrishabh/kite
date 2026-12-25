@@ -1,0 +1,61 @@
+# Running outreach in Kite
+
+Keep the desktop app running. Closing the window on macOS keeps the scheduler alive. Quitting, sleeping or switching to the sample workspace suspends it. No live channel is active by default.
+
+## One-time setup
+
+1. Confirm your profile, evidence, locations and pay filters. Mark previous submissions on existing openings. Under **Opportunities → Pipeline → Track an application**, log any applications found elsewhere. Enter a public listing URL. Keep private invitation links out of this field. Kite holds automatic emails when the same company and title are already in the pipeline. Treat different titles and different employer names as separate leads when checking for duplicates.
+2. Under Specialists, enable automatic Scout, Writer and Reviewer. Give Writer and Reviewer listing and evidence access. Set a daily writing budget above zero. Public posts share that budget with applications. A failed attempt still uses a slot.
+3. Under Connections, enable the channels you want. Email and group outreach share a save button. LinkedIn has its own permission. Saving a permission authorizes future messages without a per-message prompt.
+4. Check Activity for source results and agent decisions. Connections shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Reconcile them at the provider.
+
+## Client work and follow-ups
+
+Open **Contact** to see the original application route, any explicit hiring contact and the evidence behind it. Use **Find team pages** to look for a public source. Include the role title for a narrower search if you want to share it. Verify the person’s role in this opening before saving them. A founder title alone is insufficient. Kite never constructs an email address from a name or domain. When an updated listing names someone else, check the warning on **Contact** before using an earlier saved contact.
+
+For a project, offer a specific first deliverable and ask about scope. For a job, introduce one relevant contribution. **Draft pitch** and **Draft introduction** start separate, reviewable drafts. Copy appears after a pass. Use the invited channel yourself. If a post restricts direct contact, follow the listed route. When a follow-up is due, check for a reply first. Drafting and recording a follow-up are separate actions.
+
+Select **Client pitch** when recording a proposal to an agency or a prospective customer. It starts as **Pitch sent**. Offers, replies and screenings show up on Today. Applications and pitches awaiting a reply surface after six days. Use **Filter by stage → Delivery failed** to investigate bounced addresses separately. Dismissed roles also block automatic emails to matching company and title pairs.
+
+Mark **Payment received** yourself when the money arrives. Kite counts paid records by source. It does not infer payment from an offer or a message.
+
+## Gmail
+
+[Connect Composio](composio.md) and choose a searchable résumé PDF under Connections. Check the file before enabling automatic applications. Replacing or removing the PDF pauses sending. The profile importer never selects a file for employers.
+
+Every scan checks for a strong match first seen after activation. The listing must be from Hacker News or Himalayas, published or updated within seven days and confirmed through its detail endpoint. Only one explicit invitation to email an application qualifies. The address stays out of the agent request. Special subject lines, additional materials and web forms need manual handling. If Kite detects a ban on automated submissions, the opening goes to **Worth checking** and you can still request a draft. If the instructions require your own words or reject AI-written applications, Kite also pauses the application writers. Always check the original wording because the rules recognize only common phrases.
+
+Writer drafts against one confirmed example. Reviewer must pass the exact draft. Kite signs the note with the profile name and renders the same text as a cover letter in a hidden view. Both the résumé and cover letter go with each live draft or application. Kite attempts each address once and records Applied when Gmail accepts a send. Changing accounts clears permission.
+
+While the permission is active, scans check pending threads for up to 30 days. Automatic receipts leave an application open. A screening request can surface later. Likely declines and failed deliveries have their own stages. Kite also searches for separate Google failure notices naming the recipient after the attempt. These checks use message metadata and snippets. Verify the result in Gmail, especially for archived replies, other languages, new threads or missing thread IDs. Kite never follows up on an email or submits a web form automatically.
+
+## Employer forms
+
+On supported Greenhouse openings, Kite reads the public form details. Check the listed résumé and letter requirements. **Add employer questions** copies eligible work prompts and known character limits into the editable brief. Unspecified limits start at 500. If a prompt disappears or a cap gets shorter, review the latest form and choose **Update employer questions**. Kite keeps your own questions and instructions. The live form is authoritative. Names, contact details, compensation, authorization and other declarations belong on the employer’s form.
+
+Use **Add opening** for a posting you found elsewhere. A pending handoff from Recruiter, a manual brief or existing application documents hold automatic email for the opening and recognized reposts. A failed or cancelled request stays on hold. Use **Opportunities → Drafts** to resume.
+
+On **Application**, choose a cover letter, tailored CV, form answers or a combination. After review, download individual PDFs or choose **Download PDF bundle** for a ZIP that includes both files and a combined copy in either order. Paste the answers separately. The short email path still offers **Download application PDFs** using the PDF from Connections and the reviewed note, with the résumé first. Neither download needs Gmail or changes the stage.
+
+Check every answer and handle declarations yourself. Set the stage after you see the employer’s confirmation. Use **Talent network** when a recruiter is collecting profiles for future work. **Screening** is for an action such as recording a video. Notes and existing drafts stay available when the listing expires.
+
+## WhatsApp
+
+Kite uses the optional third-party [wacli](https://github.com/openclaw/wacli) linked-device client. Check its account and storage implications before linking. Its local sync can contain other chats. Kite requests the selected group only and does not forward conversations to a model.
+
+1. Install a compatible wacli on the desktop PATH. Run `wacli auth` and link the intended account. Keep `wacli sync --follow` running independently.
+2. Use `wacli groups list --json` to identify a group that allows automated replies. Paste its numeric ID ending in `@g.us` under Connections. Saving binds the permission to the linked account.
+3. Each minute when idle Kite checks the latest 100 messages. Only text from the last hour after activation qualifies. Paid requests need a matching profile skill. Kite skips its own messages, forwards, edits, deleted messages and common job-seeking posts. A matching request for private contact appears on Today for you to review. Kite sends no DM or group response to that request.
+4. Kite identifies itself publicly as an assistant and asks about scope. It follows a quoted reply from the same author with a timing question. Questions, pricing, deadlines and subsequent replies go to a human. It never accepts contracts, requests payment or promises delivery. Unquoted answers require a manual check. Each author has one conversation per group. Stop replies in Connections to retire one or clear the group ID to disable all.
+
+The app retains the group ID, hashed participant identifiers, timestamps, message references, matched skill and state. A read or account error pauses the group. Check sync before re-enabling it.
+
+## LinkedIn
+
+Launch with `KITE_LINKEDIN_MEMBER` set to the member ID without the URN prefix and `KITE_LINKEDIN_TOKEN` set to a [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) OAuth token with `w_member_social`. Do not put tokens in source files or agent instructions. The app reads these at launch.
+
+Choose only public examples and save publishing permissions. Kite attempts one post per selected example, with at least 72 hours between publication attempts. Writer and Reviewer work from that example only. Posts go to the public feed. Deselect everything and save to stop. A failed check holds that example. Changing the member clears the grant.
+
+## Limits
+
+All three channels together allow at most five outbound attempts per rolling 24 hours. A full budget can leave an application or post as a manual task. No backlog is bulk-sent. WhatsApp uses fixed questions outside the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.

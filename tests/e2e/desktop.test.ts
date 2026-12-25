@@ -1,17 +1,20 @@
+import { samplePDF } from "../pdf.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { _electron as electron, type Page } from "playwright";
-import { zipSync, strToU8 } from "fflate";
+import { unzipSync, zipSync, strToU8 } from "fflate";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import { agentBriefSchema } from "../../src/core/brief.ts";
 
 const executablePath = process.env.KITE_TEST_APP;
 
 function workspace(t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), "kite-desktop-"));
   const errors: string[] = [];
-  const env: Record<string, string> = { KITE_DATA_DIR: directory };
+  const env: Record<string, string> = { KITE_HIDDEN_TEST: "1", KITE_DATA_DIR: directory };
   for (const key of ["HOME", "USER", "PATH", "LANG", "TEMP", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
     const value = process.env[key];
     if (value) env[key] = value;
@@ -22,11 +25,12 @@ function workspace(t: TestContext) {
     assert.equal(leaked, false, "The demo touched the live database");
     assert.deepEqual(errors, []);
   });
-  return async (use: (page: Page) => Promise<void>) => {
+  return async (use: (page: Page, archive: string) => Promise<void>) => {
     const args = executablePath ? ["--demo"] : [".", "--demo"];
     const app = await electron.launch({ executablePath, args, env, timeout: 30_000 });
     try {
       const page = await app.firstWindow();
+      assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
       page.setDefaultTimeout(12000);
       if (executablePath) assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
       page.on("pageerror", error => errors.push(error.message));
@@ -34,7 +38,12 @@ function workspace(t: TestContext) {
         if (/^https?:/.test(request.url())) errors.push("Unexpected network request");
       });
       await page.getByRole("heading", { name: "Top matches" }).waitFor();
-      await use(page);
+      const archive = join(directory, "application.zip");
+      await app.evaluate(({ session }, path) => {
+        session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path));
+      }, archive);
+      await use(page, archive);
+      assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
     } finally {
       await app.close();
     }
@@ -43,9 +52,306 @@ function workspace(t: TestContext) {
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
-test("scan, assess, draft, review, simulate Gmail, and resume the same application after quitting", async t => {
+test("a confirmed Jobicy keyword adds a contract to the usual scan and can be removed", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Discover").click();
+    await button(page, "Sources").click();
+    const keyword = page.getByLabel("Public keyword or role");
+    await keyword.fill("do-not-share@example.test");
+    assert.equal(await button(page, "Add to scans").isEnabled(), false);
+    await keyword.fill("TypeScript");
+    await button(page, "Add to scans").click();
+    await button(page, "Remove keyword").waitFor();
+    const last = () => page.evaluate(async () => (await window.kite.snapshot()).scans[0]?.sources.find(s => s.id === "demo-jobicy-mcp"));
+    assert.equal(await last(), undefined);
+    await button(page, "Scan now").click();
+    await button(page, "Matches").click();
+    await page.getByText("Fieldstone Studio", { exact: true }).waitFor();
+    assert.equal((await last())?.count, 1);
+    await button(page, "Sources").click();
+    await button(page, "Remove keyword").click();
+    await button(page, "Add to scans").waitFor();
+    await button(page, "Scan now").click();
+    await page.waitForFunction(async () => !(await window.kite.snapshot()).scans[0]?.sources.some(s => s.id === "demo-jobicy-mcp"));
+    assert.equal(await last(), undefined);
+  });
+});
+
+test("a connected agent’s results need a separate save before a project can be pitched", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Discover").click();
+    await button(page, "From an agent").click();
+    await page.getByLabel("Agent results file").setInputFiles({
+      name: "listings.json", mimeType: "application/json", buffer: Buffer.from('[{"unsupported":true}]'),
+    });
+    await button(page, "Check results").click();
+    await page.getByText(/Row 1 · Check the five fields/).waitFor();
+    await button(page, "Check another set").click();
+    await button(page, "Use sample results").click();
+    await button(page, "Check results").click();
+    await button(page, "Review opening").waitFor();
+    const saved = async () => page.evaluate(async () => (await window.kite.snapshot()).jobs.filter(j => j.company === "Finch Studio"));
+    assert.deepEqual(await saved(), []);
+    await button(page, "Review opening").click();
+    assert.equal(await page.getByLabel("Client project or contract").isChecked(), true);
+    await button(page, "Save opening").click();
+    await button(page, "Contact").click();
+    await page.getByRole("heading", { name: "Drew Chen" }).waitFor();
+    await button(page, "Draft pitch").click();
+    await button(page, "Copy message").waitFor();
+    await button(page, "Back").click();
+    await button(page, "Open existing").waitFor();
+    await button(page, "Clear results").click();
+    assert.equal((await saved()).length, 1);
+  });
+});
+
+test("a recruiter search becomes a verified board application with a separate introduction", async t => {
   const launch = workspace(t);
   await launch(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await page.getByLabel("Ask Kite").fill("Find more jobs for my profile.");
+    await button(page, "Send question").click();
+    await button(page, "Find openings").click();
+    assert.equal(await button(page, "Follow board").count(), 0);
+    await button(page, "Search the web").click();
+    await button(page, "Follow board").waitFor();
+    await button(page, "Client briefs").click();
+    assert.equal(await button(page, "Follow board").count(), 0);
+    await button(page, "Employer boards").click();
+    await button(page, "Follow board").click();
+    await button(page, "Follow and scan").click();
+    await page.getByText("Cedar Works", { exact: true }).waitFor();
+    await button(page, "Web search").click();
+    await button(page, "Search the web").click();
+    await button(page, "Open existing").click();
+    await button(page, "Prepare application").click();
+    await page.getByText("CV required · Cover letter optional").waitFor();
+    await page.getByText(/Complete 2 other fields/).waitFor();
+    await page.getByLabel("Also draft an introduction").check();
+    await button(page, "Add employer questions").click();
+    assert.equal(await page.getByLabel("Character limit").inputValue(), "450");
+    assert.match(await page.getByLabel("Question 1").inputValue(), /helped operators recover/);
+    assert.equal(await page.getByLabel("Question 2").count(), 0);
+    await page.getByLabel("Character limit").fill("500");
+    assert.equal(await button(page, "Prepare documents").isEnabled(), false);
+    await button(page, "Update employer questions").click();
+    assert.equal(await page.getByLabel("Character limit").inputValue(), "450");
+    await button(page, "Prepare documents").click();
+    await button(page, "View introduction").waitFor();
+    assert.equal(await button(page, "Download PDF bundle").isEnabled(), true);
+    await button(page, "Form answers").click();
+    await page.getByText(/\/ 450 characters/).waitFor();
+    await button(page, "View introduction").click();
+    await button(page, "Copy message").waitFor();
+    await page.getByRole("heading", { name: "Mira Vale" }).waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector("main")!.scrollWidth <= document.querySelector("main")!.clientWidth), true);
+  });
+  await launch(async page => {
+    const { jobs, deliveries, discovery } = await page.evaluate(() => window.kite.snapshot());
+    assert.equal(discovery.results, undefined);
+    const [cedar, duplicate] = jobs.filter(job => job.company === "Cedar Works");
+    assert.equal(duplicate, undefined);
+    assert.equal(cedar?.materials?.review?.verdict, "pass");
+    assert.equal(cedar?.introduction?.review?.verdict, "pass");
+    assert.equal(cedar?.stage, "new");
+    assert.deepEqual(deliveries, []);
+  });
+});
+
+test("a recruiter handoff stays editable, then exports only the reviewed CV and letter", async t => {
+  await workspace(t)(async (page, archive) => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    const question = "What similar workflow have you shipped?";
+    const message = 'Prepare a cover letter and CV for Cirrus Studio and answer "' + question + '" within 200 characters.';
+    await page.getByLabel("Ask Kite").fill(message);
+    await button(page, "Send question").click();
+    await button(page, "Check brief for Cirrus Studio").click();
+    assert.doesNotMatch(await page.getByLabel("Instructions for this job").inputValue(), /similar workflow/);
+    assert.equal(await page.getByLabel("Character limit").inputValue(), "200");
+    assert.equal(await page.getByLabel("Question 1").inputValue(), question);
+    await page.getByLabel("Character limit").fill("175");
+    await button(page, "Overview").click();
+    await button(page, "Application").click();
+    assert.equal(await page.getByLabel("Character limit").inputValue(), "175");
+    assert.equal(await button(page, "Download PDF bundle").count(), 0);
+    const prepare = button(page, "Prepare documents");
+    const box = await prepare.boundingBox();
+    assert.ok(box && box.y >= 0 && box.y + box.height <= 620);
+    await prepare.click();
+    await page.getByText("Documents reviewed", { exact: true }).waitFor();
+    assert.match(await page.getByLabel("Letter body").inputValue(), /retry individual tasks/);
+    await page.setViewportSize({ width: 1320, height: 890 });
+    await button(page, "CV").click();
+    await page.getByText("Software Engineer · Northwind Labs · 2024–present").waitFor();
+    await button(page, "Form answers").click();
+    await page.getByText(/\/ 175 characters/).waitFor();
+    assert.match(await page.getByLabel(question).inputValue(), /Next.js dashboard/);
+    await page.getByLabel("Combined PDF order").selectOption("letter");
+    await button(page, "Download PDF bundle").click();
+    const files = await t.waitFor(() => unzipSync(readFileSync(archive)), { timeout: 5000 });
+    assert.deepEqual(Object.keys(files).sort(), ["Alex-CV.pdf", "Alex-Cirrus-Studio.pdf", "Alex-Cover-Letter.pdf"]);
+    const task = getDocument({ data: files["Alex-Cirrus-Studio.pdf"]!, verbosity: 0 });
+    try {
+      const doc = await task.promise;
+      assert.equal(doc.numPages, 2);
+      const text = async (n: number) => (await (await doc.getPage(n)).getTextContent()).items
+        .map(item => "str" in item ? item.str : "").join(" ");
+      const first = await text(1);
+      const second = await text(2);
+      assert.match(first, /Cirrus Studio/);
+      assert.doesNotMatch(first, /alex@example|Northwind|What similar|Prepare a cover/);
+      assert.match(second, /alex@example.test/);
+      assert.match(second, /Northwind Labs/);
+      assert.doesNotMatch(second, /What similar|Prepare a cover/);
+      assert.ok((await (await doc.getPage(2)).getAnnotations()).some(item => item.url === "https://example.test/work"));
+    } finally { await task.destroy(); }
+    rmSync(archive);
+    await button(page, "Download CV").click();
+    const standalone = await t.waitFor(() => readFileSync(archive), { timeout: 5000 });
+    const cv = getDocument({ data: new Uint8Array(standalone), verbosity: 0 });
+    try {
+      const doc = await cv.promise;
+      assert.equal(doc.numPages, 1);
+      const content = await (await doc.getPage(1)).getTextContent();
+      assert.ok(content.items.some(item => "str" in item && item.str.includes("Northwind Labs")));
+    } finally { await cv.destroy(); }
+    await page.getByLabel(question).fill("I did this for 220 customers.");
+    await button(page, "Save edits").click();
+    await button(page, "Review documents").click();
+    await page.getByText("Needs edits", { exact: true }).waitFor();
+    assert.equal(await button(page, "Download CV").count(), 0);
+    assert.equal(await page.getByLabel("Application stage").inputValue(), "new");
+  });
+});
+
+test("resume a paused brief after relaunch and keep the clarification out of Profile", async t => {
+  const launch = workspace(t);
+  await launch(async page => {
+    await button(page, "Open Northstar Labs opportunity").click();
+    await button(page, "Prepare application").click();
+    await button(page, "Prepare documents").click();
+    await page.getByText("Writing paused").waitFor();
+    assert.ok(await button(page, "Prepare documents").isDisabled());
+  });
+  await launch(async page => {
+    await button(page, "Resume your application for Northstar Labs").click();
+    const fact = "I checked the answer against its source and found a missing exception.";
+    await page.getByLabel("Confirmed fact for this opening").fill(fact);
+    await button(page, "Prepare documents").click();
+    await page.getByText("Documents reviewed", { exact: true }).waitFor();
+    assert.ok((await page.getByLabel("Letter body").inputValue()).includes(fact));
+    await button(page, "Today").click();
+    assert.equal(await button(page, "Resume your application for Northstar Labs").count(), 0);
+    await button(page, "Alex").click();
+    assert.equal(await page.evaluate(() => [...document.querySelectorAll("textarea")].some(row => row.value.includes("missing exception"))), false);
+  });
+});
+
+test("a letter-only chat follow-up preserves the current CV, form limits and job-specific confirmation", async t => {
+  await workspace(t)(async page => {
+    await button(page, "Open Cirrus Studio opportunity").click();
+    await button(page, "Prepare application").click();
+    await button(page, "Add a fact for this job").click();
+    const fact = "I tested timeouts before release.";
+    await page.getByLabel("Confirmed fact for this opening").fill(fact);
+    await button(page, "Add a form question").click();
+    await page.getByLabel("Question 1").fill("What workflow did you ship?");
+    await page.getByLabel("Character limit").fill("210");
+    await button(page, "Save brief").click();
+    await page.getByText("Brief saved in Opportunities → Drafts").waitFor();
+    await button(page, "Today").click();
+    await button(page, "Resume your application for Cirrus Studio").click();
+    await button(page, "Prepare documents").click();
+    await button(page, "Download CV").waitFor();
+    const original = await page.getByLabel("Letter body").inputValue();
+    await button(page, "CV").click();
+    const summary = await page.getByLabel("CV summary").inputValue();
+    await page.getByLabel("Ask Kite").fill("Shorten this cover letter.");
+    await button(page, "Send question").click();
+    await button(page, "Check brief for Cirrus Studio").click();
+    assert.equal(await page.getByLabel("Confirmed fact for this opening").inputValue(), fact);
+    assert.equal(await page.getByLabel("Keep my current CV and form answers unchanged").isChecked(), true);
+    await button(page, "Rewrite documents").click();
+    await button(page, "Confirm rewrite").click();
+    await button(page, "Download PDF bundle").waitFor();
+    assert.ok((await page.getByLabel("Letter body").inputValue()).length < original.length);
+    await button(page, "CV").click();
+    assert.equal(await page.getByLabel("CV summary").inputValue(), summary);
+    await button(page, "Form answers").click();
+    await page.getByText(/\/ 210 characters/).waitFor();
+  });
+});
+
+test("a pasted opening supports a CV on its own and resolves a duplicate to the original", async t => {
+  await workspace(t)(async page => {
+    const url = "https://example.org/jobs/approvals";
+    await button(page, "Add opening").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Company").fill("Tern Studio");
+    await dialog.getByLabel("Job title").fill("Workflow developer");
+    await dialog.getByLabel("Public listing URL").fill(url);
+    await dialog.getByLabel("Job description").fill("Build a dashboard for operators to retry a failed approval.");
+    await button(page, "Save opening").click();
+    await page.getByLabel("Cover letter", { exact: true }).uncheck();
+    await button(page, "Prepare CV").click();
+    await button(page, "Download CV").waitFor();
+    assert.equal(await button(page, "Download cover letter").count(), 0);
+    assert.equal(await button(page, "Prepare draft").count(), 0);
+    await button(page, "Opportunities").click();
+    await button(page, "Add opening").click();
+    await dialog.getByLabel("Public listing URL").fill(url + "?utm_source=feed");
+    await button(page, "Open existing").click();
+    await button(page, "View application").click();
+    await button(page, "Download CV").waitFor();
+    assert.equal(await page.getByLabel("Application stage").inputValue(), "new");
+  });
+});
+
+test("the agent brief shares only selected examples and the exact preview can be used by the CLI", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Open Cirrus Studio opportunity").click();
+    await button(page, "Prepare application").click();
+    await button(page, "Preview brief for another agent").click();
+    const dialog = page.getByRole("dialog");
+    const preview = dialog.getByLabel("Copy preview");
+    assert.match(await preview.inputValue(), /Never send/);
+    assert.doesNotMatch(await preview.inputValue(), /Alex|alex@example|Northwind|search assistant|I shipped/);
+    await dialog.getByLabel(/I shipped a Next.js/).check();
+    await dialog.getByLabel("Include work history and education").check();
+    await dialog.getByLabel("Format").selectOption("json");
+    const text = await preview.inputValue();
+    const input = agentBriefSchema.parse(JSON.parse(text));
+    assert.equal(input.job.company, "Cirrus Studio");
+    assert.equal(input.candidate.evidence.length, 1);
+    assert.match(input.candidate.evidence[0]!, /Next.js/);
+    assert.match(input.candidate.experience[0]!.heading, /Northwind/);
+    assert.doesNotMatch(text, /Alex|alex@example|search assistant|resumeName|excludedCompanies/);
+    // Exercise the copy action without changing the machine's clipboard.
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (value: string) => { document.body.dataset.copied = value; } },
+    }));
+    await button(page, "Copy JSON").click();
+    assert.equal(await page.evaluate(() => document.body.dataset.copied), text);
+    await button(page, "Close preview").click();
+    const snapshot = await page.evaluate(() => window.kite.snapshot());
+    assert.ok(snapshot.jobs.every(j => !j.materials && !j.draft));
+    assert.deepEqual(snapshot.deliveries, []);
+  });
+});
+
+test("scan, assess, draft, review, simulate Gmail, and resume the same application after quitting", async t => {
+  const launch = workspace(t);
+  await launch(async (page, archive) => {
+    await button(page, "Connections").click();
+    await page.getByLabel("Application résumé PDF").setInputFiles({
+      name: "candidate.pdf", mimeType: "application/pdf", buffer: samplePDF(),
+    });
+    await page.getByText("candidate.pdf", { exact: true }).waitFor();
+    await button(page, "Today").click();
     await button(page, "Scan now").click();
     await page.getByText("Scan finished", { exact: true }).waitFor();
     await button(page, "Open Cirrus Studio opportunity").click();
@@ -58,6 +364,22 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     await page.getByRole("heading", { name: "Review passed" }).waitFor();
     const text = page.getByLabel("Your message");
     assert.match(await text.inputValue(), /Cirrus Studio/);
+    await button(page, "Download application PDFs").click();
+    const files = await t.waitFor(() => unzipSync(readFileSync(archive)), { timeout: 5000 });
+    assert.equal(Object.keys(files).length, 3);
+    const attachment = (suffix: string) => files[Object.keys(files).find(name => name.endsWith(suffix))!]!;
+    assert.deepEqual(attachment("-Resume.pdf"), new Uint8Array(samplePDF()));
+    assert.ok(attachment("-Cover-Letter.pdf").length);
+    const task = getDocument({ data: attachment("-Cirrus-Studio.pdf"), verbosity: 0 });
+    try {
+      const doc = await task.promise;
+      assert.equal(doc.numPages, 2);
+      for (const [pageNo, expected] of [[1, "Kite PDF fixture"], [2, "Cirrus Studio"]] as const) {
+        const content = await (await doc.getPage(pageNo)).getTextContent();
+        assert.ok(content.items.some(item => "str" in item && item.str.includes(expected)));
+      }
+    } finally { await task.destroy(); }
+    await page.getByText("candidate.pdf and a PDF cover letter", { exact: false }).waitFor();
     await page.getByLabel("Recipient email").fill("person@example.test");
     await button(page, "Simulate draft").click();
     await page.getByText("Draft simulated. Nothing sent.").waitFor();
@@ -109,24 +431,6 @@ test("pause scheduled scans, customize the scout and speak to the recruiter", as
 });
 
 // A tiny real, text-selectable PDF exercises the bundled worker under the desktop CSP.
-function samplePDF() {
-  const line = "BT /F1 12 Tf 40 750 Td (Kite PDF fixture TypeScript) Tj ET";
-  const objects = [
-    "<< /Type /Catalog /Pages 2 0 R >>",
-    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
-    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    `<< /Length ${line.length} >>\nstream\n${line}\nendstream`,
-  ];
-  let text = "%PDF-1.4\n";
-  const xref = ["0000000000 65535 f "];
-  objects.forEach((body, i) => {
-    xref.push(String(text.length).padStart(10, "0") + " 00000 n ");
-    text += `${i + 1} 0 obj\n${body}\nendobj\n`;
-  });
-  return Buffer.from(text + `xref\n0 6\n${xref.join("\n")}\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${text.length}\n%%EOF\n`);
-}
-
 test("import real PDF and DOCX containers offline and keep their raw text out of the workspace", async t => {
   const launch = workspace(t);
   await launch(async page => {
@@ -140,28 +444,47 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
     await upload.setInputFiles({ name: "sample.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: doc });
     await page.getByText("sample.docx", { exact: true }).waitFor();
     assert.match(await preview.inputValue(), /local-only fixture/);
+    await page.getByLabel("CV destination").selectOption({ index: 1 });
+    // Read-only textareas ignore arrow keys. Narrow the selection before React's next keyup.
+    await preview.press("ControlOrMeta+a");
+    await preview.evaluate(el => {
+      if (!(el instanceof HTMLTextAreaElement)) throw new Error("Missing preview");
+      el.setSelectionRange(el.value.indexOf("React"), el.value.length);
+    });
+    await preview.press("Shift");
+    await button(page, "Add selection to CV").click();
     await button(page, "Save profile").click();
     await page.getByText("Profile saved", { exact: true }).waitFor();
     const snapshot = await page.evaluate(() => window.kite.snapshot());
     assert.ok(snapshot.settings.profile.skills.includes("React"));
+    assert.equal(snapshot.settings.profile.cv?.experience[0]?.bullets.at(-1), "React and TypeScript");
     assert.doesNotMatch(JSON.stringify(snapshot), /local-only fixture|PDF fixture/);
   });
 });
 
-test("a new user can try the sample and return to a clean workspace without real accounts", { skip: !!executablePath }, async t => {
+test("a new user can leave the sample, confirm a résumé and find a first client without accounts", { skip: !!executablePath }, async t => {
   const directory = mkdtempSync(join(tmpdir(), "kite-first-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   for (const name of ["claude", "codex"]) {
     writeFileSync(join(directory, name), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   }
-  const env: Record<string, string> = { HOME: directory, KITE_DATA_DIR: directory, PATH: directory + ":/usr/bin:/bin" };
+  const env: Record<string, string> = { HOME: directory, KITE_HIDDEN_TEST: "1", KITE_DATA_DIR: directory, PATH: directory + ":/usr/bin:/bin" };
   for (const key of ["USER", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
     if (process.env[key]) env[key] = process.env[key];
   }
   const app = await electron.launch({ args: ["."], env, timeout: 20_000 });
   try {
     const page = await app.firstWindow();
+    assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
     page.setDefaultTimeout(7000);
+    const skills = page.getByPlaceholder("e.g. Figma, UX research, Webflow");
+    await skills.fill("Design systems, Figma");
+    await button(page, "Paste résumé text").click();
+    await page.getByLabel("Résumé text", { exact: true }).fill("Taylor Lake\nUser Experience Designer\nFigma, UX research");
+    await button(page, "Preview résumé").click();
+    await page.getByLabel("Résumé preview", { exact: true }).waitFor();
+    assert.equal(await page.getByLabel("How you describe your work").inputValue(), "User Experience Designer");
+    assert.equal(await skills.inputValue(), "Design systems, Figma, UX research");
     await button(page, "Explore with sample data").click();
     await page.getByRole("heading", { name: "Top matches" }).waitFor();
     await button(page, "Open Cirrus Studio opportunity").click();
@@ -176,5 +499,158 @@ test("a new user can try the sample and return to a clean workspace without real
     assert.equal(state.inbox.length, 0);
     assert.equal(state.mail.mode, "emulator");
     assert.ok(state.providers.every(p => !p.ready));
+
+    // Exercise the real first-run scan with fictional responses for every network request.
+    await app.evaluate(() => {
+      globalThis.fetch = async resource => {
+        const url = new URL(resource instanceof Request ? resource.url : String(resource));
+        if (url.host === "jobicy.com" && url.pathname === "/api/jobs") return Response.json({ jobs: [{
+          id: 42, url: "https://jobicy.com/jobs/example-42", companyName: "Bluebird Studio", jobGeo: "Worldwide",
+          jobTitle: "Freelance Product Designer", jobTypeSlugs: ["contract"], pubDate: new Date().toISOString(),
+          jobDescription: "Prototype the checkout in Figma and test it with UX research. Project owner: Ada Lane.",
+        }] });
+        return Response.json(url.host === "mastodon.social" ? [] : { jobs: [], hits: [] });
+      };
+    });
+    await button(page, "Paste résumé text").click();
+    await page.getByLabel("Résumé text", { exact: true }).fill("Taylor Lake\nUser Experience Designer\nFigma, UX research\nUnselected private paragraph");
+    await button(page, "Preview résumé").click();
+    await page.getByLabel("Résumé preview", { exact: true }).waitFor();
+    await page.getByLabel("Years of experience").fill("3");
+    await page.getByLabel("Country code").fill("UK");
+    await button(page, "Clients").click();
+    await button(page, "Confirm and search").click();
+    await button(page, "Plan pitch").click();
+    await page.getByRole("heading", { name: "Ada Lane" }).waitFor();
+    const live = await page.evaluate(() => window.kite.snapshot());
+    assert.equal(live.settings.profile.country, "GB");
+    assert.equal(live.settings.dailyDrafts, 0);
+    assert.deepEqual(live.settings.searches.map(s => s.kind), ["projects"]);
+    assert.deepEqual(live.jobs.map(j => j.company), ["Bluebird Studio"]);
+    assert.doesNotMatch(JSON.stringify(live), /Unselected private paragraph/);
+    assert.deepEqual(live.deliveries, []);
   } finally { await app.close(); }
+});
+
+test("sample outreach is isolated at minimum and desktop window sizes", async t => {
+  await workspace(t)(async page => {
+    await button(page, "Connections").click();
+    for (const [width, height] of [[820,620], [1320,890]] as const) {
+      await page.setViewportSize({ width, height });
+      await page.getByText("Automatic outreach", { exact: true }).waitFor();
+      assert.equal(await button(page, "Save outreach").isDisabled(), true);
+      assert.equal(await page.getByLabel("WhatsApp group ID").isDisabled(), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }
+    await button(page, "Activity").click();
+    await page.getByText("Outreach by source", { exact: true }).waitFor();
+  });
+});
+
+test("outside applications stay in the pipeline without offering to apply again", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Opportunities").click();
+    await button(page, "Pipeline").click();
+    await button(page, "Track an application").click();
+    const form = page.getByRole("dialog");
+    await form.getByLabel("Company").fill("Sample Agency");
+    await form.getByLabel("Role").fill("Product Engineer");
+    await form.getByLabel("Public listing or employer link").fill("https://example.org/careers");
+    await form.getByLabel("Applied through").selectOption("Freelance network");
+    await form.getByLabel("Notes").fill("Waiting for a project");
+    await button(page, "Add to pipeline").click();
+    await page.getByRole("button", { name: /Sample Agency.*Talent network/ }).click();
+    await page.setViewportSize({ width: 1320, height: 890 });
+    await page.getByText("Waiting for a project").waitFor();
+    assert.equal(await button(page, "Prepare application").count(), 0);
+    await page.getByLabel("Application stage").selectOption("screening");
+    await page.getByText("Stage updated", { exact: true }).waitFor();
+    await button(page, "Today").click();
+    await page.getByRole("button", { name: /Sample Agency.*Review screening/ }).waitFor();
+  });
+});
+
+test("a client pitch stays distinct from a payment until manually updated", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Opportunities").click();
+    await button(page, "Pipeline").click();
+    await button(page, "Track an application").click();
+    const form = page.getByRole("dialog");
+    await form.getByLabel("Company").fill("Sample Press");
+    await form.getByLabel("Role or project").fill("Search evaluation");
+    await form.getByLabel("Public listing or employer link").fill("https://example.org/contact");
+    await form.getByLabel("Applied through").selectOption("Client pitch");
+    await button(page, "Add to pipeline").click();
+    const stages = page.getByLabel("Filter by stage");
+    await page.getByRole("button", { name: /Sample Press.*Pitch sent/ }).waitFor();
+    await stages.selectOption("paid");
+    await page.getByText("No matching records").waitFor();
+    await stages.selectOption("pitch");
+    await page.getByRole("button", { name: /Sample Press.*Pitch sent/ }).click();
+    await page.getByLabel("Application stage").selectOption("paid");
+    await page.getByText("Stage updated", { exact: true }).waitFor();
+    await button(page, "Back").click();
+    await button(page, "Pipeline").click();
+    await stages.selectOption("paid");
+    await page.getByRole("button", { name: /Sample Press.*Payment received/ }).waitFor();
+    assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
+  });
+});
+
+test("Discover separates Reddit requests and keeps a reviewed client pitch manual", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Discover").click();
+    await button(page, "Review 2 recent requests from Reddit").click();
+    await page.getByText("3 public posts checked").waitFor();
+    const requests = page.getByRole("article");
+    assert.equal(await requests.count(), 2);
+    await requests.filter({ hasText: "Client request" }).getByText("r/forhire", { exact: true }).waitFor();
+    await requests.filter({ hasText: "Job opening" }).getByText("r/remotejobs", { exact: true }).waitFor();
+    assert.ok(await button(page, "Open original post").first().isDisabled());
+    for (const [kind, channel] of [["Client request", "Client pitch"], ["Job opening", "Community reply"]] as const) {
+      await requests.filter({ hasText: kind }).getByRole("button", { name: "Track my response" }).click();
+      const sheet = page.getByRole("dialog");
+      assert.equal(await sheet.getByLabel("Applied through").inputValue(), channel);
+      for (const field of ["Company", "Role or project", "Public listing or employer link", "Notes"]) {
+        assert.equal(await sheet.getByLabel(field, { exact: true }).inputValue(), "");
+      }
+      await sheet.getByRole("button", { name: "Close" }).click();
+    }
+
+    await button(page, "Matches").click();
+    await page.getByRole("button", { name: /Cirrus Studio.*Plan pitch/ }).click();
+    await page.getByLabel(/Include “AI Workflow Developer” in the public search/).check();
+    await button(page, "Find team pages").click();
+    await page.getByText("Verify Jo Silva").waitFor();
+    await button(page, "Confirm a contact").click();
+    const form = page.getByRole("dialog");
+    assert.equal(await form.getByLabel("Public source link").inputValue(), "https://studio.example.org/team");
+    assert.equal(await form.getByLabel("Name", { exact: true }).inputValue(), "Jo Silva");
+    assert.equal(await form.getByLabel("Role at Cirrus Studio").inputValue(), "Project owner");
+    assert.ok(await button(page, "Save contact").isDisabled());
+    await form.getByRole("checkbox").check();
+    await form.getByLabel("Role at Cirrus Studio").fill("Project owner for the dashboard");
+    assert.ok(await button(page, "Save contact").isDisabled());
+    await form.getByRole("checkbox").check();
+    await button(page, "Save contact").click();
+    await page.getByText("Project owner for the dashboard", { exact: true }).waitFor();
+
+    await page.setViewportSize({ width: 1320, height: 890 });
+    await button(page, "Draft pitch").click();
+    await button(page, "Copy message").waitFor();
+    const body = page.getByLabel("Message body");
+    await body.fill((await body.inputValue()).replace("first demo", "first prototype"));
+    assert.equal(await button(page, "Copy message").count(), 0);
+    await button(page, "Save message").click();
+    await button(page, "Review message").waitFor();
+    assert.equal(await button(page, "Mark pitch sent").count(), 0);
+    await button(page, "Review message").click();
+    await button(page, "Mark pitch sent").click();
+    await page.getByText(/Check for a reply before following up/).waitFor();
+    assert.equal(await page.getByLabel("Application stage").inputValue(), "pitch");
+    assert.deepEqual(await page.evaluate(async () => (await window.kite.snapshot()).deliveries), []);
+  });
 });

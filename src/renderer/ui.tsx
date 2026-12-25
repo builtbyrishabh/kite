@@ -7,12 +7,12 @@ import kite from "./assets/kite.svg";
 
 declare global { interface Window { kite: API } }
 
-export type Page = "Today" | "Inbox" | "Opportunities" | "Saved" | "Searches" | "Activity" | "Specialists" | "Connections" | "Profile";
+export type Page = "Today" | "Discover" | "Inbox" | "Opportunities" | "Saved" | "Searches" | "Activity" | "Specialists" | "Connections" | "Profile";
 export type Desk = {
   data: Snapshot;
   run: (command: Command, success?: string) => Promise<boolean>;
   go: (page: Page, search?: string) => void;
-  show: (job: Opportunity, draft?: boolean) => void;
+  show: (job: Opportunity, tab?: "Application" | "Contact") => void;
   toast: (text: string, error?: boolean) => void;
   error?: string;
   chat: (question?: string) => void;
@@ -25,7 +25,9 @@ export function useKite() {
 }
 
 export const stageLabel: Record<Stage, string> = {
-  new: "New", applied: "Applied", reply: "Replied", interview: "Interview", offer: "Offer", closed: "Dismissed",
+  new: "New", applied: "Applied", pitch: "Pitch sent", network: "Talent network", screening: "Screening",
+  reply: "Replied", interview: "Interview", offer: "Offer", paid: "Payment received",
+  bounced: "Delivery failed", declined: "Declined", closed: "Dismissed",
 };
 export function date(when: number) {
   return new Date(when).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -57,6 +59,7 @@ export function Avatar({ company }: { company: string }) {
 }
 export function FitLabel({ job }: { job: Opportunity }) {
   const fit = job.matches[0];
+  if (job.source.id === "manual-opening") return <span className="muted">Added by you</span>;
   if (stale(job, Date.now())) return <span className="muted">{job.withdrawn ? "Closed" : "Expired"}</span>;
   if (!fit) return <span className="muted">Outside filters</span>;
   return <span className={`fit ${fit.bucket}`} title={fit.reasons.join(". ")}><ChartNoAxesColumnIncreasing size={16} />{fit.bucket === "check" ? "Worth checking" : "Strong match"}</span>;
@@ -97,10 +100,15 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
     {children}{error && <p className="warning" role="alert">{error}</p>}</div>
   </dialog>;
 }
+export function sourceLabel(job: Opportunity) {
+  const parts = job.source.name.split(" · ");
+  return ["Ashby", "Greenhouse"].includes(parts.at(-1)!) ? parts.at(-1) : parts[0];
+}
+
 export function Row({ job, subtitle, label, action }: { job: Opportunity; subtitle?: string; label?: string; action?: () => void }) {
   const { show } = useKite();
   return <button className="job-row" onClick={action ?? (() => show(job))}><Avatar company={job.company}/>
-    <span className="grow"><strong>{job.company}</strong><span className="origin">{job.source.name.split(" · ")[0]}</span>
+    <span className="grow"><strong>{job.company}</strong><span className="origin">{sourceLabel(job)}</span>
       <span className="secondary">{subtitle ?? job.title}</span></span>
     {label ? <span className="mini-action">{label}<ChevronRight size={14}/></span> :
       <><span className="row-pay">{pay(job)}</span>

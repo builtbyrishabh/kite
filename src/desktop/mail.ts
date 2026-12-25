@@ -1,6 +1,6 @@
 import { fingerprint } from "../core/review.ts";
-import { safeStorage } from "electron";
-import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { loadSecret, saveSecret } from "./vault.ts";
 import { z } from "zod";
 import { createComposio } from "../integrations/composio/index.ts";
 import type { MailSettings } from "../core/commands.ts";
@@ -27,8 +27,7 @@ export async function loadMail(file: string, demo: boolean) {
       digestRecipient: process.env.KITE_DIGEST_RECIPIENT,
     }) };
     if (!existsSync(file)) return { mail: createComposio() };
-    const secret = await safeStorage.decryptStringAsync(readFileSync(file));
-    return connect(JSON.parse(secret.result));
+    return connect(await loadSecret(file));
   } catch {
     // Never expose decryption errors, paths or invalid configuration to the renderer.
     return { managedMail: isManagedMail() };
@@ -37,18 +36,12 @@ export async function loadMail(file: string, demo: boolean) {
 
 export async function saveMail(file: string, input: MailSettings | null) {
   if (input === null) {
-    rmSync(file, { force: true });
+    await saveSecret(file, null);
     return { mail: createComposio(), recipient: undefined, mailboxId: undefined };
   }
   const options = config.safeParse(input);
   if (!options.success) throw new Error("Check your Composio IDs, key and email.");
   const connection = connect(options.data);
-  if (!await safeStorage.isAsyncEncryptionAvailable() ||
-    (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
-    throw new Error("Encrypted storage unavailable.");
-  }
-  const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(options.data));
-  writeFileSync(file + ".tmp", encrypted, { mode: 0o600 });
-  renameSync(file + ".tmp", file);
+  await saveSecret(file, options.data);
   return connection;
 }

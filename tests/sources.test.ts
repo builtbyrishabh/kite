@@ -36,7 +36,7 @@ test("Himalayas uses anonymous contract search, preserves the apply URL and maps
     const request = new URL(url);
     assert.equal(request.origin + request.pathname, "https://himalayas.app/jobs/api/search");
     assert.deepEqual(Object.fromEntries(request.searchParams), {
-      country: "IN", q: "TypeScript", sort: "recent", ai_training: "hide", employment_type: "Contractor",
+      country: "IN", q: "TypeScript", sort: "recent", employment_type: "Contractor",
     });
     assert.equal(options.credentials, "omit");
     assert.equal(options.redirect, "error");
@@ -58,6 +58,19 @@ test("Himalayas uses anonymous contract search, preserves the apply URL and maps
     salary: { currency: "USD", min: 45, max: 65, period: "hour" },
   });
   assert.equal(rows[1]?.salary, undefined);
+});
+
+test("the part-time feed includes evaluation contracts without exposing private criteria", async () => {
+  const sources = createSources({ country: "IN", transport: async url => {
+    assert.deepEqual(Object.fromEntries(new URL(url).searchParams), {
+      country: "IN", q: "React", sort: "recent", employment_type: "Part Time",
+    });
+    return Response.json({ jobs: [{ ...job, employmentType: "Part Time", title: "AI Trainer" }] });
+  } });
+  const source = sources.find(s => s.id === "himalayas-react-part-time");
+  assert.ok(source);
+  const [offer] = await source.fetch(signal);
+  assert.equal(offer?.kind, "part-time");
 });
 
 test("repeated scans share requests, expire cached offers and honor Retry-After without retrying", async () => {
@@ -141,7 +154,7 @@ test("Remotive parses explicit monthly pay and avoids refetching for six hours",
   };
   const source = jobSource(remotive, async request => {
     calls++;
-    assert.equal(request, "https://remotive.com/api/remote-jobs?category=software-dev&limit=300");
+    assert.equal(request, "https://remotive.com/api/remote-jobs?limit=300");
     return Response.json({ jobs: [offer, { ...offer, id: 124, salary: "$40,000 - $50,000" }] });
   }, () => now);
   const rows = await source.fetch(signal);

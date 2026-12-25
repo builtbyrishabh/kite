@@ -4,16 +4,22 @@ import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Kite } from "../core/kite.ts";
+import { renderCv, renderLetter } from "./letter.ts";
 import { Store } from "../storage/store.ts";
 import { createAgents } from "../integrations/agents/index.ts";
 import { demoAgent } from "../integrations/agents/demo.ts";
-import { createSources } from "../integrations/sources/index.ts";
+import { whatsapp } from "../integrations/whatsapp.ts";
+import { linkedIn } from "../integrations/linkedin.ts";
+import { createSources, exploration } from "../integrations/sources/index.ts";
 import { isManagedMail, loadMail, saveMail } from "./mail.ts";
+import { loadSources, saveSource } from "./sources.ts";
 import type { JobSource } from "../core/ports.ts";
 
 process.umask(0o077);
 app.setName("Kite");
 const demoOnly = process.argv.includes("--demo");
+const hiddenTest = process.env.KITE_HIDDEN_TEST === "1" && !!process.env.KITE_DATA_DIR && (!app.isPackaged || demoOnly);
+if (hiddenTest && process.platform === "darwin") app.setActivationPolicy("prohibited");
 const home = (!app.isPackaged || demoOnly) && process.env.KITE_DATA_DIR
   ? resolve(process.env.KITE_DATA_DIR) : join(app.getPath("appData"), "Kite");
 mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -35,6 +41,7 @@ let demo = demoOnly;
 let switching = false;
 
 function show() {
+  if (hiddenTest) return;
   if (!window || window.isDestroyed()) {
     if (engine && app.isReady()) createWindow();
     return;
@@ -50,16 +57,21 @@ function update() {
 
 async function workspace(sample: boolean) {
   const connection = await loadMail(vault, sample);
+  const connections = await loadSources(home, sample);
   const db = new Store(join(home, sample ? "sample.sqlite" : "kite.sqlite"));
   const boards = new Map<string, JobSource>();
   const next = new Kite({
+    renderLetter, renderCv, connections,
+    publisher: sample ? undefined : linkedIn(process.env.KITE_LINKEDIN_MEMBER, process.env.KITE_LINKEDIN_TOKEN),
+    chat: sample ? undefined : whatsapp(),
     store: db, demo: sample, agents: sample ? [demoAgent()] : createAgents(), ...connection,
     now: Date.now, changed: update, open: url => shell.openExternal(url),
-    sources(country, publicQueries) {
-      return createSources({ country, demo: sample, publicQueries, cache: boards });
+    sources(plan) {
+      return createSources({ ...plan, demo: sample, cache: boards,
+        explore: sample ? [] : exploration(db.list("scans", 20), db.list("opportunities")) });
     },
     notify(title, body) {
-      if (sample || !Notification.isSupported()) return;
+      if (hiddenTest || sample || !Notification.isSupported()) return;
       const notification = new Notification({ title, body, silent: true });
       notification.on("click", show);
       notification.show();
@@ -118,6 +130,20 @@ function bindIPC() {
       switching = false;
     }
   });
+  ipcMain.handle("kite:discovery", async (event, value) => {
+    trusted(event);
+    if (demo) return { error: "Sample sources stay offline." };
+    if (switching || engine.busy) return { error: "Finish the current task first." };
+    switching = true;
+    try {
+      engine.changeSources(await saveSource(home, value));
+      return {};
+    } catch {
+      return { error: "Could not update this source. Check the credentials and OS keychain." };
+    } finally {
+      switching = false;
+    }
+  });
 }
 
 function createWindow() {
@@ -134,7 +160,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", event => event.preventDefault());
   win.webContents.on("will-attach-webview", event => event.preventDefault());
-  win.once("ready-to-show", () => win.show());
+  if (!hiddenTest) win.once("ready-to-show", () => win.show());
   win.on("closed", () => { window = undefined; });
   void win.loadFile(page);
 }

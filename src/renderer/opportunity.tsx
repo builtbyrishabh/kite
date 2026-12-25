@@ -1,10 +1,15 @@
-import { stale } from "../core/freshness.ts";
+import { canPrepare, stale } from "../core/freshness.ts";
+import { Contact } from "./contact.tsx";
+import { approach } from "../core/approach.ts";
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, Check, CircleCheck, Clipboard, FileText, Mail, MapPin, MessageCircle, ScanSearch, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { Opportunity, Stage } from "../core/model.ts";
 import { Avatar, FitLabel, Save, Section, date, pay, stageLabel, useKite } from "./ui.tsx";
+import { ApplicationDocuments, defaultRequest, type Brief } from "./documents.tsx";
 
-function Overview({ job }: { job: Opportunity }) {
+function Overview({ job, contact }: { job: Opportunity; contact: () => void }) {
+  const plan = approach(job);
+  const person = job.contact ?? plan.person;
   const { data, run, chat } = useKite();
   const fit = job.matches[0];
   const { scout, researcher } = data.settings.agents;
@@ -14,6 +19,11 @@ function Overview({ job }: { job: Opportunity }) {
         <ul className="reasons">{fit.reasons.map(reason => <li key={reason}><Check size={16}/>{reason}</li>)}</ul>
         {fit.concerns.map(c => <p className="warning" key={c}><TriangleAlert size={15}/>{c}</p>)}
       </Section>}
+      {job.source.id !== "application-record" && <Section title={plan.project ? "How to approach the client" : "How to apply"}>
+        <p>{person && <strong>{person.name} · {person.role}<br/></strong>}{plan.instruction}</p>
+        {plan.evidence && <blockquote>{plan.evidence}</blockquote>}
+        <button className="link" onClick={contact}>{plan.directAllowed && plan.limit !== "personal" ? plan.project ? "Plan a pitch" : "Contact and introduction" : "See contact instructions"}</button>
+      </Section>}
       {(["scout", "researcher"] as const).map(role => {
         const insight = job.insights?.[role];
         return insight && <Section key={role} title={role === "scout" ? "Qualification" : "Research brief"}>
@@ -21,7 +31,7 @@ function Overview({ job }: { job: Opportunity }) {
           <ul className="bullets">{insight.questions.map((q, i) => <li key={i}>{q}</li>)}</ul>
         </Section>;
       })}
-      <Section title="Original listing" action={<button className="link" disabled={data.demo} onClick={() => void run({ type: "open", id: job.id, target: "listing" })}>{job.source.name}<ArrowUpRight size={14}/></button>}>
+      <Section title={job.source.id === "application-record" ? "Application record" : "Original listing"} action={<button className="link" disabled={data.demo} onClick={() => void run({ type: "open", id: job.id, target: "listing" })}>{job.source.name}<ArrowUpRight size={14}/></button>}>
         <p className="listing">{job.description}</p>
       </Section>
     </div>
@@ -41,13 +51,13 @@ function Overview({ job }: { job: Opportunity }) {
         {fit && <div className="tags">{fit.skills.map(skill => <span key={skill}>{skill}</span>)}</div>}
         {job.matches.map(match => <div key={match.searchId} className="muted">{data.settings.searches.find(s => s.id === match.searchId)?.name} · {match.score}/100</div>)}
       </div>
-      <div className="panel stack">
+      {job.source.id !== "application-record" && <div className="panel stack">
         <h3>Ask your specialists</h3>
         <button className="button" disabled={!!data.busy || scout.autonomy === "off"} onClick={() => void run({ type: "analyze", role: "scout", id: job.id }, "Qualification ready")}><CircleCheck size={16}/>Check fit</button>
         <button className="button" disabled={!!data.busy || researcher.autonomy === "off"} onClick={() => void run({ type: "analyze", role: "researcher", id: job.id }, "Research brief ready")}><ScanSearch size={16}/>Research this role</button>
         <button className="button" onClick={() => chat()}><MessageCircle size={16}/>Ask about this job</button>
         <small>{data.demo ? "Simulated responses in this workspace." : "Each request uses your selected CLI. No employer is contacted."}</small>
-      </div>
+      </div>}
     </aside>
   </div>;
 }
@@ -55,12 +65,12 @@ function Overview({ job }: { job: Opportunity }) {
 function DraftPanel({ job }: { job: Opportunity }) {
   const { data, run, toast, go } = useKite();
   const [to, setTo] = useState("");
-  const { settings, mail } = data;
+  const { settings, mail, applicationResume } = data;
   const { id, draft, review } = job;
   const [body, setBody] = useState(draft?.body ?? "");
   const [subject, setSubject] = useState(draft?.subject ?? "");
   const disabled = Boolean(data.busy);
-  const active = job.stage !== "closed" && !!job.matches.length && !stale(job, Date.now());
+  const active = canPrepare(job, Date.now());
   const canWrite = active && settings.agents.writer.autonomy !== "off";
   if (!draft) return <div className="draft-intro panel">
     <FileText size={28}/><h2>Write a note for {job.company}</h2>
@@ -79,10 +89,10 @@ function DraftPanel({ job }: { job: Opportunity }) {
   return <div className="two-pane draft-view">
     <div className="stack">
       <div className="section-title"><h2>Application note</h2><span className="spacer"/><span className="muted">{body.trim().split(/\s+/).filter(Boolean).length} words</span></div>
-      <label>Subject<input value={subject} maxLength={180} onChange={e => setSubject(e.target.value)}/></label>
-      <label>Your message<textarea rows={10} value={body} maxLength={5000} onChange={e => setBody(e.target.value)}/></label>
+      <label>Subject<input value={subject} readOnly={job.stage !== "new"} maxLength={180} onChange={e => setSubject(e.target.value)}/></label>
+      <label>Your message<textarea rows={10} value={body} readOnly={job.stage !== "new"} maxLength={5000} onChange={e => setBody(e.target.value)}/></label>
       <div className="inline wrap">
-        {dirty && <button className="primary" disabled={disabled || !body.trim() || !subject.trim()} onClick={() => void save()}>Save changes</button>}
+        {dirty && job.stage === "new" && <button className="primary" disabled={disabled || !body.trim() || !subject.trim()} onClick={() => void save()}>Save changes</button>}
         {!dirty && <button className="primary" disabled={!active || disabled || settings.agents.reviewer.autonomy === "off"} onClick={() => void run({ type: "review", id })}><ShieldCheck size={16}/>Run review</button>}
         <button className="button" onClick={async () => {
           try { await navigator.clipboard.writeText(body); toast("Message copied"); }
@@ -95,19 +105,29 @@ function DraftPanel({ job }: { job: Opportunity }) {
           }
         }}>{verdict && verdict.verdict === "revise" ? "Revise with feedback" : "Rewrite"}</button>
       </div>
-      <div className="panel stack">
+      {applicationResume && active && <div className="panel stack">
+        <h3><FileText size={16}/>Employer forms</h3>
+        <small>One ZIP with separate PDFs and a combined copy, résumé first. Review the files before uploading.</small>
+        <button className="button" disabled={disabled || !pass} onClick={() => {
+          if (pass) void run({ type: "applicationFiles", id, resumeId: applicationResume.id, fingerprint: verdict.fingerprint });
+        }}>Download application PDFs</button>
+      </div>}
+      {approach(job).directAllowed ? <div className="panel stack">
         <h3><Mail size={16}/>{mail.mode === "emulator" ? "Try a Gmail draft" : "Save to Gmail"}</h3>
+        {applicationResume
+          ? <small>{applicationResume.name} and a PDF cover letter using the reviewed note</small>
+          : <button className="link" onClick={() => go("Connections")}>Choose an application résumé in Connections</button>}
         <small>{!pass ? "Pass review on this version to create a Gmail draft." : mail.mode === "emulator" ? "Runs locally with a simulated Gmail response. Nothing is sent." : "Saves an unsent draft in your connected mailbox. You send it yourself."}</small>
         <form className="inline wrap" onSubmit={e => {
           e.preventDefault();
           if (!pass) return;
-          if (mail.mode === "live" && !confirm(`Create an unsent draft in your connected Gmail account addressed to ${to}?`)) return;
-          void run({ type: "mailDraft", to, id, fingerprint: verdict.fingerprint }, mail.mode === "live" ? "Gmail draft created" : "Draft simulated. Nothing sent.");
+          if (mail.mode === "live" && (!applicationResume || !confirm(`Create an unsent Gmail draft to ${to} with ${applicationResume.name} and your cover letter through Composio?`))) return;
+          void run({ type: "mailDraft", to, id, fingerprint: verdict.fingerprint, resumeId: applicationResume?.id }, mail.mode === "live" ? "Gmail draft created" : "Draft simulated. Nothing sent.");
         }}>
           <input type="email" className="grow" placeholder="Recipient email" aria-label="Recipient email" value={to} required disabled={!pass || disabled} onChange={e => setTo(e.target.value)}/>
-          <button className="button" disabled={!pass || disabled || !to || mail.mode === "unavailable"}>{mail.mode === "emulator" ? "Simulate draft" : "Create Gmail draft"}</button>
+          <button className="button" disabled={!pass || disabled || !to || mail.mode === "unavailable" || (mail.mode === "live" && !applicationResume)}>{mail.mode === "emulator" ? "Simulate draft" : "Create Gmail draft"}</button>
         </form>
-      </div>
+      </div> : <p className="warning">This listing restricts direct contact. Use the employer’s application route.</p>}
     </div>
     <aside className="aside">
       {job.matches[0]?.concerns.map(c => <p className="warning" key={c}><TriangleAlert size={15}/>{c}</p>)}
@@ -134,31 +154,59 @@ function Notes({ job }: { job: Opportunity }) {
   </section>;
 }
 
-export function Detail({ job, back, draft }: { job: Opportunity; back: () => void; draft: boolean }) {
+export function Detail({ job, back, initialTab, brief }: { job: Opportunity; back: () => void; initialTab?: "Application" | "Contact"; brief?: Brief }) {
   const { data, run } = useKite();
-  const [tab, setTab] = useState(draft ? "Application" : "Overview");
+  const [selected, setTab] = useState<string>(initialTab ?? "Overview");
+  const pending = job.stage === "new";
+  const [email, setEmail] = useState(Boolean(job.draft && !job.materials && !job.hold && !brief));
+  const [handoff, setHandoff] = useState(brief);
+  const hasWork = job.draft || job.materials || job.hold;
+  const manual = job.source.id === "manual-opening";
+  const canApply = (hasWork || pending) && approach(job).limit !== "personal";
+  const tabs = canApply ? ["Overview", "Contact", "Application", "Notes"] : ["Overview", "Contact", "Notes"];
+  const tab = tabs.includes(selected) ? selected : "Overview";
   const disabled = Boolean(data.busy);
   const expired = stale(job, Date.now());
+  async function select(next: string) {
+    if (next === "Application" && pending && !hasWork && !manual && canPrepare(job, Date.now())) {
+      if (!await run({ type: "saveBrief", id: job.id, request: defaultRequest })) return;
+      if (job.source.checkable && !job.verifiedAt && !await run({ type: "recheck", id: job.id })) return;
+    }
+    setTab(next);
+  }
+  async function openDocuments() {
+    if (job.automaticDraft && !job.hold && !job.materials && canPrepare(job, Date.now()) &&
+      !await run({ type: "saveBrief", id: job.id, request: defaultRequest })) return;
+    setEmail(false);
+  }
   return <>
     <div className="inline detail-bar"><button className="link" onClick={back}><ArrowLeft size={15}/>Back</button><div className="spacer"/>
       <Save job={job}/>
       <select aria-label="Application stage" className="compact" disabled={disabled} value={job.stage} onChange={e => void run({ type: "stage", id: job.id, stage: e.target.value as Stage }, "Stage updated")}>
-        {Object.entries(stageLabel).map(([id, value]) => <option key={id} value={id}>{value}</option>)}
+        {Object.entries(stageLabel).map(([id, value]) => id === "new" && job.source.id === "application-record" ? null : <option key={id} value={id}>{value}</option>)}
       </select>
-      <button className="button" disabled={data.demo || expired} title={data.demo ? "Sample job" : new URL(job.applyUrl ?? job.url).hostname} onClick={() => void run({ type: "open", id: job.id, target: "apply" })}>Open listing<ArrowUpRight size={15}/></button>
+      <button className="button" disabled={data.demo || (pending && expired)} title={data.demo ? "Sample job" : new URL(pending ? job.applyUrl ?? job.url : job.url).hostname} onClick={() => void run({ type: "open", id: job.id, target: pending ? "apply" : "listing" })}>Open listing<ArrowUpRight size={15}/></button>
     </div>
-    <div className="detail-head">
+    <div className={tab === "Application" ? "detail-head preparing" : "detail-head"}>
       <Avatar company={job.company}/>
       <div className="grow"><strong>{job.company}</strong><h1>{job.title}</h1>
-        <div className="inline wrap subfacts"><span><MapPin size={14}/>{job.location}</span><span>{pay(job)}</span><FitLabel job={job}/></div>
+        <div className="inline wrap subfacts"><span><MapPin size={14}/>{job.location}</span><span>{pay(job)}</span>{pending ? <FitLabel job={job}/> : <span className="state">{stageLabel[job.stage]}</span>}</div>
       </div>
-      {tab !== "Application" && <button className="primary" disabled={disabled || expired || job.stage === "closed"} onClick={() => setTab("Application")}>{job.draft ? "Read draft" : "Prepare application"}</button>}
+      {tab !== "Application" && canApply && <button className="primary" disabled={disabled || (!hasWork && !canPrepare(job, Date.now()))} onClick={() => void select("Application")}>{hasWork ? "View application" : "Prepare application"}</button>}
     </div>
-    {(expired || !job.matches.length || job.stage === "closed") && <p className="warning">{job.withdrawn ? "The source closed this opening." : expired ? "This listing is stale or expired." : job.stage === "closed" ? "This opening is dismissed." : "This opening no longer matches your filters."} Your notes and drafts are kept for reference.</p>}
+    {((pending && (expired || !job.matches.length && !manual)) || job.stage === "closed") && <p className="warning">{job.withdrawn ? "The source closed this opening." : expired ? "This listing is stale or expired." : job.stage === "closed" ? "This opening is dismissed." : "This opening no longer matches your filters."} Your notes and drafts are kept for reference.</p>}
+    {manual && pending && <p className="muted">You added this listing. Check that it’s still open and that you’re eligible before applying.</p>}
     {job.notes && tab !== "Notes" && <button className="job-note" onClick={() => setTab("Notes")}><FileText size={15}/>{job.notes.split("\n")[0]}</button>}
-    <div className="tabs">{["Overview", "Application", "Notes"].map(t => <button key={t} aria-pressed={tab === t} onClick={() => setTab(t)}>{t}</button>)}</div>
-    {tab === "Overview" && <Overview job={job}/>}
-    {tab === "Application" && <DraftPanel key={JSON.stringify(job.draft)} job={job}/>}
+    <div className="tabs">{tabs.map(t => <button key={t} aria-pressed={tab === t} onClick={() => void select(t)}>{t}</button>)}</div>
+    {tab === "Overview" && <Overview job={job} contact={() => setTab("Contact")}/>}
+    <div hidden={tab !== "Contact"}><Contact job={job} prepare={() => void select("Application")}/></div>
+    <div hidden={tab !== "Application"}>
+    {email ? <div className="stack">
+      {(pending || job.materials) && <button className="link self" onClick={() => void openDocuments()}><ArrowLeft size={15}/>CV, letter and form answers</button>}
+      <DraftPanel key={JSON.stringify(job.draft)} job={job}/>
+    </div> : <ApplicationDocuments job={job} key={job.materials?.version ?? "first"} brief={handoff}
+      clearBrief={() => setHandoff(undefined)} contact={() => setTab("Contact")} email={manual ? undefined : () => setEmail(true)}/>}
+    </div>
     {tab === "Notes" && <Notes job={job}/>}
   </>;
 }

@@ -13,3 +13,5 @@ release/
 .kite/
 *.private.json
 mail.enc*
+reddit.enc*
+web.enc*

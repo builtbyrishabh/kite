@@ -1,6 +1,21 @@
 # How Kite works
 
-Kite has one local workspace, five configurable roles and no background service. The desktop decides when a specific task is due. The selected CLI decides how to perform that task. Each role has its own provider, optional model, instructions, skills and access settings.
+Kite has one local workspace, six configurable roles and no background service. The desktop decides when a specific task is due. The selected CLI decides how to perform that task. Each role has its own provider, optional model, instructions, skills and access settings. Existing workspaces inherit the Writer’s selected provider, model and access for the CV writer. It starts in manual mode or stays off if the Writer was off.
+
+## Review the product in order
+
+Run `pnpm demo` to use the fictional workspace. For an empty demo, launch with `KITE_DATA_DIR="$(mktemp -d)" pnpm demo`. No subscription or platform login is needed. The offline [desktop journeys](../tests/e2e/desktop.test.ts) exercise the same renderer, validated commands, store and adapter parsers.
+
+| What to try | Where to read | Decision to check |
+| --- | --- | --- |
+| Confirm a role, skills and a work example | [Profile](../src/renderer/profile.tsx), [résumé reader](../src/renderer/resume.ts), [search plan](../src/core/search-plan.ts) | Use local suggestions and show filters before saving. Only the optional public phrase goes to the board as a custom query. A narrower query can find more relevant posts but discloses that term. |
+| Ask for jobs, follow Cedar Works, then check Today and Activity | [Source adapters](../src/integrations/sources/index.ts), [discovery](../src/core/discovery.ts), [matching](../src/core/match.ts) | Board-specific adapters isolate failures. Deterministic filters make exclusions inspectable. The [shared skill spellings](../src/core/skill-terms.ts) keep recognized terms such as SEO and search engine optimization linked. An unusual title or missing skill can still hide a relevant role. Individual checks add requests and protect against closed listings. |
+| Add a Jobicy keyword and scan | [Jobicy MCP](../src/integrations/sources/jobicy-mcp.ts), [Jobicy listings](../src/integrations/sources/jobicy.ts), [contract tests](../tests/jobicy-mcp.test.ts) | One fixed read-only tool accepts one confirmed phrase. A narrow integration keeps secrets, tool selection and untrusted instructions out of the request. Other MCP tools need their own integration or a user-reviewed import. |
+| Compare a client brief, a Reddit request and an agent result | [Source session](../src/core/source-session.ts), [buyer requests](../src/core/leads.ts), [agent listings](../src/core/agent-leads.ts) | Short-lived results are separate from persistent opportunities. Raw community content is kept out of the writers. A user can save a public employer or project listing after checking the original. |
+| Open **Contact** for Cirrus Studio | [Approach](../src/core/approach.ts), [contact panel](../src/renderer/contact.tsx), [introduction](../src/core/introduction.ts) | A person needs a named responsibility or an explicit user confirmation with a public source. There may be no name. A direct-contact restriction blocks drafting. The listed application channel still governs. |
+| Prepare Cedar Works documents and an introduction | [Greenhouse](../src/integrations/sources/greenhouse.ts), [brief](../src/renderer/documents.tsx), [materials](../src/core/materials.ts) | An explicit choice can request both. The specialist calls are separate. A known character cap can be imported. Unusual or sensitive questions stay on the form. A changed form invalidates the review. A removed question or an excessive limit stops both writers until you update the brief. |
+| Edit a reviewed draft, stop a rewrite and run a scan | [Commands](../src/core/commands.ts), [Kite](../src/core/kite.ts), [review](../src/core/review.ts), [manual outreach tests](../tests/manual-outreach.test.ts) | The current version needs its own pass. Manual work protects the opening and recognizable reposts against automatic email even after cancellation. No review grants permission to send. |
+| Record a pitch, then inspect the pipeline | [Follow-up rule](../src/core/freshness.ts), [store](../src/storage/store.ts), [contact tests](../tests/contact-workflow.test.ts) | Applied and pitch stages prompt one follow-up after six days. Recording an action is separate from performing it. Manually recorded work relies on the user to update replies and outcomes. |
 
 ## Follow one opening
 
@@ -8,17 +23,36 @@ Kite has one local workspace, five configurable roles and no background service.
 2. Scout runs a deterministic [discovery pass](../src/core/discovery.ts). Public feeds normalize postings to [Listing](../src/core/ports.ts). Local rules compare the openings with the active searches. An origin and a provider ID identify a posting. Separate posts with the same title keep separate histories. Cross-posts with different identifiers may remain.
 3. Eligibility checks run before scoring. A high score cannot override a hiring restriction. Remote uncertainty, experience gaps and other risks go to **Worth checking**. A missing salary remains visible as undisclosed. The score is a sorting aid, never a probability of getting hired.
 4. New strong matches enter the Inbox in batches of at most five. Boards that support individual checks must confirm those listings first. SQLite saves the scan, changes and Inbox notice together. System notifications and optional email digests follow the commit.
-5. Scout and Researcher can make separate, requested fit and research checks. Recruiter answers questions using up to eight openings and the last three exchanges in the same context. Changing the recruiter, permissions or profile context isolates prior exchanges. None of these tasks requires writing a draft.
-6. Writer selects one profile example and returns a subject, body and an exact quote from the listing. The core checks that the quote exists and resolves the example by index. Reviewer receives the actual work, brief and evidence in a fresh call. Local checks catch missing evidence, invented numbers, placeholders and unapproved links. A user can request one revision with the current findings. There is no retry loop.
+5. Scout and Researcher can make separate, requested fit and research checks. Recruiter receives a specific opening or up to eight relevant openings and up to three exchanges in the same context. General chat only includes a pasted posting on a recognized company reference such as “for Arc” at the end of a question. Single-word names require matching capitalization. For ambiguous names or instructions, open the specific role first. Changing the recruiter, permissions or profile context isolates prior exchanges. The Recruiter can propose a brief for a supplied opening or a link to a fixed discovery or contact screen. A suggestion cannot supply a URL, run a search, write a pitch or authorize outreach.
+6. For [application documents](#review-the-application-workflow), the applicant chooses which parts to write. For a short email, Writer selects one profile example and returns a subject, body and an exact quote from the listing. The core checks the quote and resolves example indexes. Local checks flag missing evidence, unmatched numbers, placeholders and unapproved links. Reviewer receives the actual work, task and supporting facts in a fresh call. There is no retry loop.
 7. A pass belongs to the SHA-256 fingerprint of the review packet. Editing the draft or changing relevant evidence invalidates it. Creating a Gmail draft requires a current pass, active opening, recipient and explicit action. Email digests have separate consent bound to the connected account and recipient. A delivery claim is persisted before the external call. An interrupted attempt becomes **unknown** and is never replayed automatically.
+8. [Outreach](outreach.md) has its own grants. An automatic application requires a matching account, a newly discovered eligible invitation, a fresh pass and a durable delivery claim. Group qualification uses local rules. LinkedIn uses a separate approved set of public facts.
+9. Email attachments use a reviewed note and the separately selected résumé PDF version. Application documents have their own version and review fingerprint. The renderer receives PDF bytes on a requested download. PDF.js assembles combined files in a worker. Exporting files never advances the application stage.
+10. The pipeline accepts outside applications with public HTTPS links. These entries stay outside search scoring, writing and email polling. An existing company and title match prevents a second manual record or automatic outreach. Distinct source IDs keep their own notes and stages.
+
+## Review the application workflow
+
+Follow a request such as “Shorten this cover letter” from the UI through the stored result.
+
+1. [Recruiter](../src/core/specialists.ts) selects a position in the supplied list. The core resolves the ID and retains only question text present in the user message. The [brief editor](../src/renderer/documents.tsx) exposes the choices, questions, limits, writing direction and optional confirmed fact. A pasted [manual opening](../src/core/manual.ts) remains unranked. Its public link is for the applicant to verify.
+2. [Kite](../src/core/kite.ts) saves a pending brief on a new handoff or when starting manual preparation. It records the request before any cancellable verification or writing call. The scan excludes manual work and matching reposts by public link or normalized company and title. A cancelled or incomplete run leaves the previous set usable and the new brief resumable. A writing failure can never schedule a replacement email.
+3. [Materials](../src/core/materials.ts) checks role access and stops on explicit personal declarations it recognizes. Writer handles a letter and up to six form answers in one request. CV writer handles a CV in another. Its result can select facts and order bullet indexes within each confirmed role. Headings, dates and education come from Profile. The model writes the summary. A narrower rewrite can carry forward untouched text and its original supporting facts. Only selected parts are rewritten.
+4. [Review](../src/core/review.ts) runs separately on the resulting set. It gets the posting, requested work, permitted profile summary and selected evidence, without writer reasoning. Local checks enforce the question lengths and test quotes, links, numbers and provenance. These checks cannot establish that a plausible claim is true. The applicant must still verify the text. A failed review leaves editable drafts. A saved edit changes the version and removes the verdict.
+5. The [desktop PDF renderer](../src/desktop/letter.ts) adds the current name and contact line locally. The contact line only appears on the CV. The main process checks the active opening, source, version and review fingerprint before exporting. The [renderer](../src/renderer/resume.ts) downloads single files or a ZIP with a combined copy. No application command uploads to an employer.
+
+The [standalone command](agent-workflow.md) reuses the same preparation and review functions using the caller's approved input. It has no desktop database, mail adapter or submission command. See the [evidence tests](../tests/materials.test.ts), [outreach scenarios](../tests/manual-outreach.test.ts) and [desktop tests](../tests/e2e/desktop.test.ts).
 
 ## Integration boundaries
 
 | Port | Implementation | Data leaving the machine |
 | --- | --- | --- |
-| [JobSource](../src/core/ports.ts) | [Public sources](sources.md) | Public query, country where supported, lookup identifiers and normal network metadata |
+| [JobSource](../src/core/ports.ts) | [Public sources](sources.md) | Public query, country or region where supported, work type, lookup identifiers and network metadata. Jobicy MCP uses a separately confirmed phrase. |
+| CommunitySource | [Reddit](../src/integrations/sources/reddit.ts) | Configured communities, approved OAuth app credentials at the token endpoint, read token and identifying app user agent. No résumé or search phrases. |
+| WebSearch | [Firecrawl](../src/integrations/sources/web-search.ts) | A query the user can inspect and an optional API key. Team lookup uses the public company name and, if selected, the exact job title. A separate Google action opens the query directly in the default browser. |
 | AgentProvider | [Codex and Claude Code](providers.md) | Task instructions, schema, selected listing fields and permitted evidence. Chat includes the question and scoped history. |
-| MailAdapter | [Composio](composio.md) | Configured account identifiers and plain-text message only for a live mail action |
+| MailAdapter | [Composio](composio.md) | Account, recipient and text for live mail, plus two PDFs for applications and drafts. With permission, thread IDs and scoped delivery failure searches. |
+| GroupChat | Local wacli | One group ID and fixed replies. Raw messages remain outside agent prompts. |
+| Publisher | LinkedIn | Public post text and authorized member ID |
 | Host callbacks | [Electron](../src/desktop/main.ts) | System notifications and HTTPS listings opened in the default browser at the user's request |
 
 Add new transport code under [integrations](../src/integrations/). Adapt provider-specific schemas, authentication, errors and receipts there. Keep provider names and wire formats out of matching, review and scheduling. A new specialist can reuse an existing task contract. A genuinely different task needs its own input permissions, output schema and acceptance test.
@@ -31,19 +65,24 @@ The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commit
 
 | Table | Purpose |
 | --- | --- |
-| `settings` | Singleton containing the confirmed profile, searches, specialist settings and alert preferences |
-| `opportunities` | Listing, source, dates, current fit, application stage, bookmarks, notes, analysis, draft and review |
+| `settings` | Confirmed profile, optional CV contact line, work history and education, searches, followed boards, optional Jobicy keyword and community names, specialist settings and alert preferences |
+| `opportunities` | Listing or outside application, source, dates, fit, stage, bookmarks, notes, analysis, email draft and verdict. Also a pending brief or clarification, job-specific evidence, latest document text, selected facts, version and review. Can include the public form checklist, invited application address, manually verified contact and source, introduction, follow-up, review state, timestamps and manual outreach hold. No generated PDF bytes. |
 | `scans` | Per-feed status, listing counts, exclusion counts, start and finish times |
 | `notices` | Shortlists with the matching opportunity IDs and read state |
 | `activity` | Task summaries and short errors |
-| `chat` | Question and answer pairs with a context fingerprint |
+| `chat` | User questions and replies, context fingerprint, optional opening ID, suggested brief or navigation choice |
 | `automatic_drafts` | A reservation per opening and attempt time for the rolling daily limit |
 | `email_consent` | Account and digest recipient binding |
+| `application_resume` | One optional PDF selected for employers, filename and version ID. Only the name and ID enter workspace snapshots. |
+| `outreach` | Channel permissions and account bindings |
+| `conversations` | Group qualification state and hashed author identities |
 | `deliveries` | Idempotency key, timestamp, action label, state and provider receipt |
 
-The app uses separate records for alerts and writing attempts. A scan announces an opening once. It can later prepare a draft for a previously announced opening if that job still appears in the scan, remains a strong match in the new stage, and has neither a draft nor an automatic attempt. The app checks budget availability before refreshing a deferred listing and reserves the slot atomically just before writing.
+The app uses separate records for alerts and writing attempts. A scan announces an opening once. It can later prepare a draft for a previously announced opening if that job still appears in the scan, remains a strong match in the new stage, and has no manual preparation, draft or automatic attempt. The app checks budget availability before refreshing a deferred listing and reserves the slot atomically just before writing.
 
-The sample database is `sample.sqlite`. Personal data lives in `kite.sqlite`. The optional encrypted Composio connection lives in `mail.enc`. Executables, subscription credentials, raw résumé files and provider logs stay out of SQLite. Text selected and confirmed as evidence becomes part of the profile.
+The sample database is `sample.sqlite`. Personal data lives in `kite.sqlite`. OS-backed [credential storage](../src/desktop/vault.ts) keeps Composio in `mail.enc`, Reddit in `reddit.enc` and Firecrawl in `web.enc`. These files are separate from SQLite, which Kite does not encrypt. Executables, subscription credentials and provider logs stay out of SQLite. The profile importer saves confirmed fields and a filename. Connections separately saves the selected application PDF in the unencrypted workspace. Changing the applicant name clears that PDF. Removing or replacing the file revokes automatic email permission.
+
+The [source session](../src/core/source-session.ts) holds Reddit matches, explicit web and team searches and unsaved agent results in process memory for up to an hour. Replacement, relevant settings changes, connection changes and closing the workspace can clear them sooner. The store has no table for them. Saving a board, confirmed contact or opening is an explicit transition into SQLite. A copied prompt also exists in the system clipboard, and browser searches may remain in browser history.
 
 ## Review another piece of work
 

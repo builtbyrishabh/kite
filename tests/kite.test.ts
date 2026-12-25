@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { samplePDF } from "./pdf.ts";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
 import { Kite, type Dependencies } from "../src/core/kite.ts";
-import { initialSettings } from "../src/core/model.ts";
+import { initialSettings, readSettings } from "../src/core/model.ts";
 import type { AgentProvider, JobSource, Listing, MailAdapter } from "../src/core/ports.ts";
 import { Store } from "../src/storage/store.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
@@ -47,6 +48,131 @@ function setup(t: TestContext, changes: Partial<Dependencies> = {}) {
   };
 }
 
+test("existing workspaces inherit the writer subscription without expanding access or automatic work", () => {
+  const settings = initialSettings("first", false);
+  settings.profile.name = "Morgan";
+  const { cv, ...agents } = settings.agents;
+  agents.writer = { ...agents.writer, provider: "second", access: ["listing"], instructions: "Email only." };
+  assert.deepEqual(readSettings({ ...settings, agents }).agents.cv, {
+    ...agents.writer, autonomy: "manual", instructions: "",
+  });
+  agents.writer.autonomy = "off";
+  assert.equal(readSettings({ ...settings, agents }).agents.cv.autonomy, "off");
+  assert.equal(readSettings(settings).agents.cv.provider, cv.provider);
+});
+
+test("a manual application persists independently of search, email and the base résumé", async t => {
+  const outputs: string[] = [];
+  const f = setup(t, {
+    async renderLetter(letter) { outputs.push(letter.body); return samplePDF(); },
+    async renderCv(cv) { outputs.push(cv.contact, cv.summary); return samplePDF(); },
+  });
+  const input = { type: "addOpening", company: role.company, title: role.title, url: role.url, description: role.description };
+  const { openingId: id } = await f.app.act(input);
+  assert.ok(id);
+  assert.match((await f.app.act(input)).error ?? "", /already/);
+  const question = "What did you ship?";
+  await f.act({ type: "chat", id, question: 'Prepare a CV and cover letter and answer "' + question + '"' });
+  assert.partialDeepStrictEqual(f.state.chat[0]?.suggestion,
+    { id, request: { letter: true, cv: true, questions: [{ text: question, limit: 500 }] } });
+  assert.equal(f.app.snapshot().jobs[0]?.materials, undefined);
+  const request = { letter: true, cv: true, brief: "Use my closest example.", questions: [{ text: question, limit: 400 }] };
+  await f.act({ type: "prepareMaterials", id, request });
+  f.restart();
+  f.advance(200);
+  const saved = f.state.jobs[0]!;
+  const m = saved.materials!;
+  assert.deepEqual(saved.matches, []);
+  assert.equal(m.review?.verdict, "pass");
+  const download = { type: "downloadMaterials", id, version: m.version, fingerprint: m.review.fingerprint, part: "both" };
+  const result = await f.app.act(download);
+  assert.deepEqual(result.documents?.map(file => file.name), ["Alex-CV.pdf", "Alex-Cover-Letter.pdf"]);
+  assert.deepEqual(outputs, [f.state.settings.profile.cv?.contact, m.copy.summary, m.copy.letter]);
+  assert.equal(f.state.applicationResume, undefined);
+  assert.equal(f.state.jobs[0]?.stage, "new");
+  assert.ok((await f.app.act({ type: "write", id })).error);
+  assert.ok((await f.app.act({ type: "mailDraft", id, fingerprint: download.fingerprint, to: "person@example.test" })).error);
+  assert.deepEqual(f.state.deliveries, []);
+
+  const edit = { type: "editMaterials", id, version: m.version,
+    copy: { ...m.copy, answers: ["This took 20 hours."] } };
+  await f.act(edit);
+  const edited = f.state.jobs[0]!.materials!;
+  assert.notEqual(edited.version, m.version);
+  assert.equal(edited.review, undefined);
+  assert.ok((await f.app.act(edit)).error);
+  assert.ok((await f.app.act(download)).error);
+  await f.act({ type: "reviewMaterials", id, version: edited.version });
+  assert.equal(f.state.jobs[0]?.materials?.review?.verdict, "revise");
+  assert.equal(outputs.length, 3);
+});
+
+test("a rewrite leaves the earlier application intact until all requested writers finish", async t => {
+  const f = setup(t);
+  await f.act({ type: "scan" });
+  const id = f.state.jobs[0]!.id;
+  const request = { letter: false, cv: true, brief: "", questions: [] };
+  await f.act({ type: "prepareMaterials", id, request });
+  const original = f.state.jobs[0]!.materials!;
+  assert.equal(original.review?.verdict, "pass");
+  const update = { type: "prepareMaterials", id, version: original.version, request: {
+    ...request, letter: true, questions: [{ text: "Are you authorized to work here?", limit: 150 }],
+  } };
+  await f.act(update);
+  assert.deepEqual(f.state.jobs[0]?.materials, original);
+  assert.match(f.state.jobs[0]?.hold?.question ?? "", /yourself/);
+  const settings = f.state.settings;
+  settings.profile.cv!.contact = "changed@example.test";
+  await f.act({ type: "configure", settings });
+  assert.equal(f.app.snapshot().jobs[0]?.materials?.review, undefined);
+  assert.ok((await f.app.act({ type: "reviewMaterials", id, version: original.version })).error);
+  await f.act({ ...update, request });
+  assert.equal(f.state.jobs[0]?.hold, undefined);
+  assert.equal(f.state.jobs[0]?.materials?.review?.verdict, "pass");
+  await f.act({ type: "stage", id, stage: "applied" });
+  assert.match((await f.app.act({ ...update, version: f.state.jobs[0]?.materials?.version })).error ?? "", /already tracked/);
+});
+
+test("the recruiter cannot reserve manual work on an ambiguous role or an advice question", async t => {
+  const f = setup(t, { agents: [{ ...demoAgent(), async run() {
+    return { answer: "Which opening?", choice: "cv", opening: 0, questions: [] };
+  } }] });
+  f.feed([role, { ...role, externalId: "post-2", title: "Product Engineer", url: "https://jobs.example.org/post-2" }]);
+  await f.act({ type: "scan" });
+  assert.equal(f.state.jobs.length, 2);
+  await f.act({ type: "chat", question: "Prepare a CV for Orbit Workshop." });
+  assert.equal(f.state.chat[0]?.suggestion, undefined);
+  await f.act({ type: "chat", id: f.state.jobs[0]?.id, question: "How should I format my CV?" });
+  assert.equal(f.state.chat[0]?.suggestion, undefined);
+  assert.ok(f.state.jobs.every(job => !job.hold));
+});
+
+test("only an explicit company mention brings a pasted listing into general recruiter chat", async t => {
+  const inputs: string[] = [];
+  const agent = demoAgent();
+  const f = setup(t, { agents: [{ ...agent, async run(r, s) {
+    inputs.push(JSON.stringify(r.input));
+    return agent.run(r, s);
+  } }] });
+  const entry = await f.app.act({ type: "addOpening", company: "Arc", title: role.title, url: role.url, description: role.description });
+  assert.ok(entry.openingId);
+  await f.act({ type: "chat", question: "What other roles should I search for?" });
+  assert.ok(!inputs[0]?.includes(role.description));
+  await f.act({ type: "chat", question: "Prepare a letter for Arc." });
+  assert.ok(inputs[1]?.includes(role.description));
+  assert.equal(f.state.chat[0]?.suggestion?.id, entry.openingId);
+  const remote = await f.app.act({ type: "addOpening", company: "Remote", title: role.title,
+    url: "https://jobs.example.org/remote", description: "Private manual role for a Moonbase." });
+  assert.ok(remote.openingId);
+  for (const question of ["What remote jobs should I focus on?", "What are some tips for remote job applications?",
+    "How do I qualify for a remote job?", "Should I apply for remote?"]) {
+    await f.act({ type: "chat", question });
+    assert.doesNotMatch(inputs.at(-1)!, /Moonbase/);
+  }
+  await f.act({ type: "chat", question: "Help with the job at Remote." });
+  assert.match(inputs.at(-1)!, /Moonbase/);
+});
+
 test("a scheduled scan persists, respects pause, and suppresses repeats across restarts", async t => {
   const f = setup(t);
   f.feed([role, role]);
@@ -68,6 +194,50 @@ test("a scheduled scan persists, respects pause, and suppresses repeats across r
   await f.app.tick();
   assert.equal(f.state.scans.length, 2);
   assert.equal(f.state.inbox.length, 1);
+});
+
+test("recorded applications keep the draft for reference and block another attempt", async t => {
+  const f = setup(t);
+  await f.act({ type: "scan" });
+  const id = f.state.jobs[0]!.id;
+  await f.act({ type: "write", id });
+  const { draft, review } = f.state.jobs[0]!;
+  assert.ok(draft && review);
+  await f.act({ type: "stage", id, stage: "screening" });
+  const message = { type: "mailDraft", id, fingerprint: review.fingerprint, to: "jobs@example.org" };
+  for (const cmd of [message, { type: "write", id }, { type: "edit", id, draft: { ...draft, body: "Another draft" } }]) {
+    assert.match((await f.app.act(cmd)).error ?? "", /already tracked/);
+  }
+  f.restart();
+  assert.deepEqual(f.state.jobs[0]?.draft, draft);
+  assert.equal(f.state.deliveries.length, 0);
+  await f.act({ type: "stage", id, stage: "new" });
+  await f.act({ type: "write", id });
+});
+
+test("an outside application blocks repeat outreach across boards without merging provider listings", async t => {
+  const listing = { ...role, invitation: "careers@example.org", publishedAt: new Date().toISOString() };
+  const source: JobSource = { id: "hn-hiring", name: "Hiring", website: role.url,
+    async fetch() { return [listing]; }, async verify() { return listing; } };
+  const f = setup(t, { mailboxId: "user", recipient: "owner@example.org", sources: () => [source],
+    mail: { ...createComposio(), mode: "live", async sendOutreach() { throw new Error("Unexpected send"); } },
+    async renderLetter() { return samplePDF(); } });
+  const track = { type: "track", company: role.company + " LLC", title: "Full Stack AI Engineer",
+    url: "https://example.org/job", channel: "Employer form", notes: "Sent before joining", stage: "screening", at: Date.now() - 60_000 };
+  assert.ok((await f.app.act({ ...track, url: "file:///tmp/example" })).error);
+  assert.ok((await f.app.act({ ...track, url: "https://example.org/invite?token=sample" })).error);
+  assert.ok((await f.app.act({ ...track, url: "https://example.org/job?session=sample" })).error);
+  assert.ok((await f.app.act({ ...track, at: Date.now() + 60_000 })).error);
+  await f.act(track);
+  assert.match((await f.app.act(track)).error ?? "", /already listed/);
+  await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 2 } });
+  await f.act({ type: "applicationResume", file: { name: "candidate.pdf", bytes: samplePDF() } });
+  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "scan" });
+  assert.equal(f.state.jobs.length, 2);
+  assert.equal(f.state.jobs.find(j => j.stage === "screening")?.notes, track.notes);
+  assert.ok(f.state.activity.some(a => a.title === "Held for review" && a.detail.includes("matching application")));
+  assert.equal(f.state.deliveries.length, 0);
 });
 
 test("two jobs with the same employer and title keep independent stages and notes", async t => {
@@ -188,7 +358,7 @@ test("revoking profile access removes personal context from the next model reque
   let input: unknown;
   const provider: AgentProvider = { ...demoAgent(), async run(request) {
     input = request.input;
-    return { answer: "A private summary of 3 years." };
+    return { answer: "A private summary of 3 years.", choice: "none", opening: -1, questions: [] };
   } };
   const f = setup(t, { agents: [provider] });
   await f.act({ type: "chat", question: "Summarize my background." });
@@ -274,8 +444,8 @@ test("verify the shortlisted role before any notification or automated writing",
 
 test("only enabled, explicit public search phrases leave local filtering", async t => {
   let sent: string[] = [];
-  const f = setup(t, { sources(country, phrases) {
-    sent = [country, ...phrases];
+  const f = setup(t, { sources({country, publicQueries, projectQueries}) {
+    sent = [country, ...publicQueries, ...projectQueries];
     return [{ id: "test", name: "Test", website: role.url, async fetch() { return []; } }];
   } });
   await f.act({ type: "scan" });
@@ -344,4 +514,185 @@ test("automated work spends no model calls when review lacks evidence access", a
   assert.equal(calls, 0);
   assert.equal(f.state.jobs[0]?.draft, undefined);
   assert.ok(f.state.activity.some(entry => entry.title === "Automatic drafts paused"));
+});
+
+test("only authorized, verified invitations send once and a thread response survives rescans", async t => {
+  let sent = 0;
+  let replied = false;
+  const mail: MailAdapter = { ...createComposio(), mode: "live",
+    async sendOutreach(message) {
+      assert.equal(message.to, "jobs@example.test");
+      assert.deepEqual(message.attachments?.[0]?.bytes, new Uint8Array(samplePDF()));
+      assert.match(message.attachments?.[1]?.name ?? "", /-Cover-Letter.pdf$/);
+      sent++;
+      return { id: "d1", threadId: "d2" };
+    },
+    async threadStatus(id) { assert.equal(id, "d2"); return replied ? "reply" : "acknowledged"; },
+    async deliveryFailures(targets) { assert.deepEqual(targets.map(t => t.to), ["jobs@example.test"]); return new Set(); },
+  };
+  const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
+  const source: JobSource = { id: "hn-hiring", name: "Hiring", website: role.url,
+    async fetch() { return [listing]; }, async verify() { return listing; } };
+  const f = setup(t, { mail, mailboxId: "demo-account", recipient: "me@example.test", sources: () => [source],
+    async renderLetter(letter) {
+      assert.equal(letter.company, listing.company);
+      assert.equal(letter.role, listing.title);
+      assert.ok(letter.body.includes(listing.company));
+      return samplePDF();
+    } });
+  await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
+  await f.act({ type: "scan" });
+  assert.equal(sent, 0);
+  const enable = { type: "outreach", email: true, group: "" };
+  assert.match((await f.app.act(enable)).error ?? "", /résumé/);
+  await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
+  await f.act({ ...enable, resumeId: f.state.applicationResume?.id });
+  listing.externalId = "post-2";
+  await f.act({ type: "scan" });
+  assert.equal(sent, 1);
+  f.restart();
+  await f.act({ type: "scan" });
+  const accepted = f.state.jobs.find(j => j.externalId === "post-2");
+  assert.equal(accepted?.stage, "applied");
+  assert.equal(accepted?.sentThread?.acknowledged, true);
+  f.restart();
+  replied = true;
+  listing.externalId = "post-3";
+  await f.act({ type: "scan" });
+  assert.equal(sent, 1);
+  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
+  f.restart({ mailboxId: "different" });
+  assert.equal(f.state.outreach.email, false);
+});
+
+test("a repost cannot trigger email for a role the candidate dismissed", async t => {
+  const listing = { ...role, invitation: "hiring@example.test", publishedAt: new Date().toISOString() };
+  const source: JobSource = { id: "hn-hiring", name: "Hiring", website: role.url,
+    async fetch() { return [listing]; }, async verify() { return listing; } };
+  let sends = 0;
+  const f = setup(t, { sources: () => [source], mailboxId: "account", recipient: "me@example.test",
+    mail: { ...createComposio(), mode: "live", async sendOutreach() { sends++; return { id: "sent" }; } },
+    async renderLetter() { return samplePDF(); },
+  });
+  await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
+  await f.act({ type: "scan" });
+  await f.act({ type: "stage", id: f.state.jobs[0]!.id, stage: "closed" });
+  await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
+  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  listing.externalId = "repost";
+  listing.company += " Inc.";
+  await f.act({ type: "scan" });
+  assert.equal(sends, 0);
+  assert.equal(f.state.jobs.find(j => j.externalId === "repost")?.draft, undefined);
+  assert.ok(f.state.activity.some(a => a.title === "Held for review" && a.detail.includes("dismissed")));
+});
+
+test("a PDF change revokes automatic sending and rejects stale or incomplete live draft packets", async t => {
+  let deliveries = 0;
+  const f = setup(t, { mailboxId: "account", recipient: "me@example.test",
+    mail: { ...createComposio(), mode: "live", async createDraft() { deliveries++; return { id: "test" }; } },
+    async renderLetter() { return new Uint8Array(); },
+  });
+  const file = { name: "candidate.pdf", bytes: samplePDF() };
+  assert.ok((await f.app.act({ type: "applicationResume", file: { ...file, bytes: new Uint8Array() } })).error);
+  await f.act({ type: "applicationResume", file });
+  const resumeId = f.state.applicationResume?.id;
+  assert.ok(resumeId);
+  assert.deepEqual(f.state.applicationResume, { id: resumeId, name: file.name });
+  await f.act({ type: "outreach", email: true, group: "", resumeId });
+  await f.act({ type: "scan" });
+  const id = f.state.jobs[0]!.id;
+  await f.act({ type: "write", id });
+  const save = { type: "mailDraft", id, to: "hr@example.test", fingerprint: f.state.jobs[0]?.review?.fingerprint };
+  assert.match((await f.app.act({ ...save, resumeId })).error ?? "", /Cover letter PDF/);
+  await f.act({ type: "applicationResume", file });
+  f.restart();
+  assert.equal(f.state.outreach.email, false);
+  assert.notEqual(resumeId, f.state.applicationResume?.id);
+  assert.match((await f.app.act({ ...save, resumeId })).error ?? "", /résumé/);
+  assert.match((await f.app.act(save)).error ?? "", /résumé/);
+  assert.equal(deliveries, 0);
+  assert.equal(f.state.deliveries.length, 0);
+});
+
+test("private paid requests surface once without messaging the group or mistaking applicants for buyers", async t => {
+  const at = Date.now() + 10_000;
+  const messages = [
+    { id: "search", author: "applicant", text: "I need a paid TypeScript job.", at },
+    { id: "availability", author: "job-seeker", text: "Anyone hiring? Looking for paid React work.", at },
+    { id: "private", author: "buyer", text: "Need a TypeScript contractor for a paid project. DM me.", at },
+    { id: "scope", author: "owner", text: "Looking for paid help with React.", at },
+    { id: "clarification", author: "owner", text: "Please reply privately.", at: at + 1 },
+    { id: "preference", author: "studio", text: "DMs only please.", at },
+    { id: "brief", author: "studio", text: "Hiring a React developer.", at: at + 1 },
+  ];
+  const replies: string[] = [];
+  const f = setup(t, { chat: {
+    async account() { return "linked"; }, async read() { return messages; },
+    async reply(_group, id) { replies.push(id); return "reply-" + id; },
+  } });
+  await f.act({ type: "outreach", email: false, group: "123456789@g.us" });
+  f.advance(0.1);
+  await f.act({ type: "pollGroup" });
+  f.restart();
+  await f.act({ type: "pollGroup" });
+  assert.deepEqual(replies, []);
+  assert.equal(f.state.deliveries.length, 0);
+  assert.equal(f.alerts, 3);
+  assert.deepEqual(f.state.outreach.conversations.map(c => c.status), ["handoff", "handoff", "handoff"]);
+  assert.doesNotMatch(JSON.stringify(f.state.outreach.conversations), /buyer|owner|DM me/);
+});
+
+test("a group request stays in its own conversation and stops at commercial terms", async t => {
+  let account = "linked";
+  const rows: import("../src/core/ports.ts").GroupMessage[] = [];
+  const responses: string[] = [];
+  const group = "123456789@g.us";
+  const f = setup(t, { chat: {
+    async account() { return account; }, async read() { return rows; },
+    async reply(to, id, body) {
+      assert.equal(to, group);
+      responses.push(body);
+      return "reply-" + id;
+    },
+  } });
+  await f.act({ type: "outreach", email: false, group });
+  const at = Date.now() + 1000;
+  rows.push({ id: "one", author: "buyer", text: "Need paid help with TypeScript.", at });
+  f.advance(0.1);
+  await f.act({ type: "pollGroup" });
+  f.restart();
+  await f.act({ type: "pollGroup" });
+  assert.equal(responses.length, 1);
+  rows.push({ id: "two", author: "reader", quoted: "reply-one", text: "Interested", at: at + 1 });
+  rows.push({ id: "three", author: "buyer", quoted: "reply-one", text: "Add scheduled exports", at: at + 2 });
+  await f.act({ type: "pollGroup" });
+  assert.equal(responses.length, 2);
+  rows.push({ id: "four", author: "buyer", quoted: "reply-three", text: "How much will that cost?", at: at + 3 });
+  await f.act({ type: "pollGroup" });
+  assert.equal(f.state.outreach.conversations[0]?.status, "handoff");
+  assert.equal(responses.length, 2);
+  account = "changed";
+  assert.ok((await f.app.act({ type: "pollGroup" })).error);
+  assert.equal(f.state.outreach.group, undefined);
+});
+
+test("public posts use a selected fact once and wait 72 hours between publications", async t => {
+  const posts: string[] = [];
+  const f = setup(t, { publisher: { member: "demo", async publish(text) { posts.push(text); return "ok"; } },
+    agents: [{ ...demoAgent(), async run(request) {
+      const input = request.input as { role?: string; evidence: string[] };
+      return input.role === "social" ? { body: input.evidence[0] + " Would that help your team?" }
+        : { verdict: "pass", findings: [], summary: "Supported" };
+    } }] });
+  f.feed([]);
+  await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 3 } });
+  await f.act({ type: "publicPosts", examples: f.state.settings.profile.evidence });
+  await f.act({ type: "scan" });
+  f.restart();
+  await f.act({ type: "scan" });
+  assert.equal(posts.length, 1);
+  f.advance(73);
+  await f.act({ type: "scan" });
+  assert.equal(new Set(posts).size, 2);
 });

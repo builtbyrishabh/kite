@@ -1,5 +1,6 @@
 import { decodeHTML } from "entities";
 import { z } from "zod";
+import { applicationLimit } from "../../core/approach.ts";
 import type { Listing } from "../../core/ports.ts";
 
 export const field = z.string().trim().min(1).max(500);
@@ -65,4 +66,35 @@ export function salary(
     case "monthly": case "1 MONTH": return { currency, min, max, period: "month" };
     case "hourly": case "1 HOUR": return { currency, min, max, period: "hour" };
   }
+}
+
+// Only the standard document pair can be supplied without more instructions.
+export function applicationAddress(text: string) {
+  if (applicationLimit(text)) return;
+  const extra = /\b(?:include|provide|submit|send|share)\b[^.!?\n]{0,80}\b(?:portfolio|links?|samples?|examples?|references?|github|videos?|rates?)\b/i;
+  if (/\b(?:no (?:emails?|agencies|bots|automated|attachments?|cover letters?|cvs?)|do not|don['’]t|unsubscribe|attach\w*|subject|referral|only via|apply (?:here|online)|form|without (?:a |your )?(?:cv|cover letter|resume))\b/i.test(text)) return;
+  if (/\b(?:no-reply|noreply|abuse|privacy|support)@/i.test(text)) return;
+  const hits = text.match(/@/g);
+  if (hits?.length !== 1) return;
+  if (/résumé|\b(?:resume|cv|cover letter)\b/i.test(text)) {
+    const line = /(?:^|[.!?\n|]\s*)(?:to apply[, :]*)?(?:please )?(?:send|email) (?:your |a )?(?:cv|résumé|resume)(?: (?:and|&) (?:a |your )?cover letter)? to[: ]+([^\s,;<>]+?)[.!]?\s*$/i.exec(text);
+    if (!line) return;
+    const before = text.slice(0, line.index);
+    if (extra.test(before) || /(?:résumé|\b(?:resume|cv|cover letter|include|provide|submit|video|sample work)\b)/i.test(before)) return;
+    return z.email().safeParse(line[1]).data;
+  }
+  // Match the complete instruction. "Email ... for questions" is not an invitation.
+  const line = /(?:^|[.!?\n|]\s*)(?:(to apply)[, :]+)?(?:please )?(?:(email(?: (?:me|us) at)?)|apply (?:by email |via email )?(?:at|to)|send (?:a |your )?(?:short )?(?:intro|note|introduction|application) to)[: ]+([^\s,;<>]+?)(?:[.!](?=\s|$)|\s*$)/i.exec(text);
+  if (!line) return;
+  const [, apply, email, address] = line;
+  const before = text.slice(0, line.index);
+  const after = text.slice(line.index + line[0].length);
+  if (extra.test(before) || extra.test(after)) return;
+  if (!apply && email) {
+    // A generic "email me" needs an explicitly hiring-related mailbox.
+    if (!address || !/^(?:apply|applications?|jobs?|careers?|hiring|recruiting|recruitment)@/i.test(address)) return;
+    const otherPurpose = /\b(?:questions?|[ei]nquir(?:y|ies)|accessibility|accommodations?|more info(?:rmation)?)\b/i;
+    if (otherPurpose.test(before.slice(-160)) || otherPurpose.test(after.slice(0, 160))) return;
+  }
+  return z.email().safeParse(address).data;
 }

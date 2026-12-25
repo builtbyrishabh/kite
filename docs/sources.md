@@ -1,33 +1,68 @@
 # Opportunity sources
 
-Kite reads public job feeds with anonymous HTTPS GET requests. Discovery runs without a model. A feed sees its fixed search terms, the selected country where applicable and normal network metadata such as the IP address. The optional **Extra board search** phrase goes to Himalayas. Résumé text, saved companies, application history and other keywords stay out of feed requests.
+Start in **Discover → Matches**. Scout needs listing access and an enabled search. [Matching](../src/core/match.ts) runs locally without a model. Scheduled and manual scans honor your [alert, drafting and outreach settings](outreach.md).
 
-The initial feeds focus on software roles and projects. Each distinct public phrase in an enabled search adds up to one page to the shared pool. All enabled searches then filter that pool locally. The result count measures listings scanned before deduplication.
+## What a scan reads
 
-## Coverage
+The [search plan](../src/core/search-plan.ts) selects feeds by work type. **Any work type** includes both groups.
 
-| Source | What Kite reads | Important limits |
-| --- | --- | --- |
-| [Himalayas](https://himalayas.app/api) | TypeScript, two pages of mid-level Next.js roles, TypeScript contracts and full-stack contracts. The country filter includes worldwide roles. | Up to 20 entries per page. Each page is independent. `pubDate` means last update. Country and UTC restrictions remain separate. |
-| [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) | Public listings on the Atlan and Korza boards. | Unlisted jobs are omitted. `workplaceType` distinguishes hybrid from remote. Pay that varies by location is left unquoted. |
-| [Jobicy](https://jobicy.com/jobs-rss-feed) | Up to 100 engineering openings. The India search includes APAC and worldwide entries. | The public feed covers recent posts. An APAC query can return country-specific jobs, so the listed location still matters. |
-| [Remotive](https://github.com/remotive-com/remote-jobs-api) | The software development category, up to 300 jobs. | The public feed has a 24-hour delay. Kite only uses dollar ranges with an explicit pay interval. |
-| [Hacker News](https://hn.algolia.com/api) | Top-level posts from the latest monthly hiring and community freelancer threads. | Free-text posts are best effort. The freelancer feed accepts only posts seeking a freelancer. A month may have no offers. Open the original comment to verify terms. |
+| Enabled searches | Public feeds |
+| --- | --- |
+| All | Up to 100 [Jobicy](https://jobicy.com/jobs-rss-feed) and 300 [Remotive](https://github.com/remotive-com/remote-jobs-api) openings across categories. For India, Jobicy receives a regional filter covering India, APAC and worldwide roles. |
+| Jobs | [Himalayas](https://himalayas.app/api) recent listings across fields, with AI training hidden, and the monthly [Hacker News](https://hn.algolia.com/api) hiring thread. |
+| Contracts and part-time | Himalayas contractor and part-time listings including AI training, Hacker News requests for freelancers and [Mastodon](https://docs.joinmastodon.org/methods/statuses/#get) `#freelance` posts. |
+| Software jobs | Adds TypeScript and two pages of mid-level Next.js openings. |
+| Software projects | Adds TypeScript and full-stack contracts plus part-time React work. |
 
-For [Himalayas](https://himalayas.app/terms), keep the visible source link and use the returned `applicationLink` unchanged for applications. Keep attribution and the original listing links for Jobicy and Remotive. Use these results in the personal workspace. Do not redistribute them to other job boards.
+Kite checks titles and required skills for software terms separately for each group. Either software group adds Atlan and Korza on Ashby.
 
-## Freshness and safety
+Himalayas receives your country, fixed feed terms and any **Extra board search** phrase. A distinct phrase adds up to one page per selected work type. Feed providers see network metadata such as your IP address. Private filters, résumé text and examples stay out of feed requests.
 
-The [shared HTTP adapter](../src/integrations/sources/http.ts) coalesces concurrent reads and caches successful responses in memory for an hour per feed, or six hours for Remotive. Reuse the same sources for a workspace and country. Restarting the app clears the cache. Remotive recommends four reads per day at most. A manual scan can re-evaluate cached posts with new criteria. Expired entries are removed on reads when the provider supplies an expiry date.
+Each live scan [selects two alternatives](../src/integrations/sources/index.ts) from Railway, Supabase, PostHog, Linear, OpenRouter, Replit, Trail and Mastodon tags `#hiring`, `#getfedihired` and `#freelance`. One favors past outcomes such as replies and interviews. The other is the least recently tried across the last 20 scans. Duplicate feeds run once.
 
-Requests reject redirects and accept JSON only. A feed has a 15-second timeout and each response has an 8 MiB decoded size limit. A rate limit or temporary outage with a `Retry-After` header pauses that feed. Other feeds can still finish. A malformed listing is skipped. An unrecognizable jobs array fails the feed so that an integration problem is visible.
+Hacker News uses top-level comments. Mastodon checks up to 40 posts per tag for original public hiring requests from the past week.
 
-Himalayas supports a separate detail check before a new shortlist alert and before writing, reviewing or creating a Gmail draft. A detail response is cached for 15 minutes. A 404 or 410 removes the listing from active matches, even when a cached search page still contains it. A temporary failure puts the listing in **Worth checking**. The detail pane offers an explicit recheck.
+## Search Jobicy through MCP
 
-The local shortlist removes expired posts, posts more than 45 days old and openings unseen for seven days. Notes and application history stay on device. A board update can be newer than the original post. Check the source for current terms, pay, time zone and application instructions. Treat all job content as untrusted text.
+In **Discover → Sources → Jobicy keyword search**, enter a public keyword such as `TypeScript` or `Design`. Choose **Add to scans**, then **Scan now** or wait for the next scheduled scan. Check **Activity** for the Jobicy · MCP row. **Remove keyword** stops that search. The standard Jobicy feed still runs, and your existing openings stay in the workspace.
 
-## Test or add a feed
+The [read-only adapter](../src/integrations/sources/jobicy-mcp.ts) calls only `get_jobs` on [Jobicy’s public MCP endpoint](https://github.com/Jobicy/remote-jobs-mcp-server). It requests up to 25 results with the phrase you approved. India profiles add the same India, APAC and worldwide filter used by the standard feed. Client-only searches request contract and part-time work. The adapter uses no account or API key. The handshake and lookup share a 35-second timeout. A failure leaves the other sources running. Kite reuses results for one hour, merges duplicates with the standard feed and applies the same local filters, alerts and draft settings.
 
-Run `node --test tests/sources.test.ts`. The tests and demo replay fictional provider-shaped responses through the same parsing code as live requests. They need no network credentials or subscriptions.
+Use **Discover → From an agent** for [public listings found by an agent with other connections](agent-workflow.md#bring-in-listings-from-a-connected-agent). That handoff accepts pasted JSON or a JSON file and never gives Kite the agent’s credentials.
 
-To add a feed, implement `Feed.read(get)` under [sources](../src/integrations/sources/), validate the input and map it to [Listing](../src/core/ports.ts). Use a stable source identifier and job identifier, preserve the source URL, and leave uncertain details unknown. Register the feed in [createSources](../src/integrations/sources/index.ts) and test it with a synthetic payload. Keep real listings and candidate data outside the repository.
+## Follow an employer
+
+In **Discover → Sources → Follow board**, paste a public job or board link from `jobs.ashbyhq.com`, `job-boards.greenhouse.io` or `boards.greenhouse.io`. Kite extracts the board ID and reads the whole board through the provider’s API. It saves the platform, ID and company label for up to 12 boards. **Follow and scan** checks all sources.
+
+- [Ashby](https://developers.ashbyhq.com/docs/public-job-posting-api) includes listed jobs with links on that board. Kite leaves pay unknown when salary tiers vary by location.
+- [Greenhouse](https://docs.greenhouse.io/job-board.html#retrieve-a-job) skips prospect pools and links outside the board. A detail check can show CV and letter requirements, suggested work questions and a count of other fields. Select up to six questions in **Application**. Check the live form and complete personal declarations yourself.
+
+## Reddit
+
+Use **Discover → Sources → Connect Reddit** only with a confidential app approved by Reddit for this use. Review the [Responsible Builder Policy](https://support.reddithelp.com/hc/en-us/articles/42728983564564-Responsible-Builder-Policy) and [Data API Wiki](https://support.reddithelp.com/hc/en-us/articles/16160319875092-Reddit-Data-API-Wiki). Commercial use requires Reddit’s written approval. Enter the client ID, secret and owner username without `u/`. Kite checks access on the next request.
+
+Choose up to five public communities. Each scan or **Refresh Reddit** uses [read-only app OAuth](../src/integrations/sources/reddit.ts), identifies the owner in the user agent and requests up to 100 new posts per community. Kite discards author fields, masks common contact links and [matches recent hiring requests](../src/core/leads.ts) locally against enabled searches. Only the past seven days qualify.
+
+**Discover → Reddit** shows matches and errors by community. Open the original to check the rules and respond yourself. Kite never posts or replies on Reddit. After responding, **Track my response** opens an empty form with **Client pitch** or **Community reply** selected. Use the public company link and record only your own action. Kite copies no post text, link or username into the form. Clear the community list to pause or disconnect to remove credentials.
+
+## Web search and contacts
+
+In **Discover → Web search**, choose **Employer boards** or **Client briefs**. For an opening, try **Contact → Find team pages**. These searches run only on request. Check the suggested phrase or company name and [preview the query](../src/core/sourcing.ts) before sharing it. A team search can include the exact role title if you tick that option.
+
+- In-app search requests up to eight web snippets through [Firecrawl](https://docs.firecrawl.dev/features/search). Try it without a key. If denied, add a key in **Sources** to use account credits. Kite filters out Reddit, common social networks, contact directories and suspect links.
+- **Search on Google** opens the same query in your browser without a Firecrawl key. Browser results stay outside Kite. You can paste a board link or add a project yourself.
+
+[Contact](../src/core/approach.ts) looks for explicit hiring responsibilities and restrictions in the listing. Verify responsibility for this opening on the employer’s page before saving a name, role and public link. Saved contact fields stay local and out of writer requests. Saving or removing a contact disables automatic email for that opening.
+
+## Storage, freshness and failures
+
+- [Discovery](../src/core/discovery.ts) counts listings before removing duplicates across feeds. Scan summaries and matching opportunities persist in SQLite. [Listings leave active matches](../src/core/freshness.ts) when expired, withdrawn, older than 45 days or unseen for seven days. Notes and history remain.
+- [Reddit matches and web snippets](../src/core/source-session.ts) stay in memory for up to one hour, outside scan history, alerts and agent requests. Following a board, adding an opening or confirming a contact saves that choice separately. [Encrypted local files](../src/desktop/vault.ts) hold Reddit credentials and the optional Firecrawl key.
+- The [feed adapter](../src/integrations/sources/http.ts) uses anonymous HTTPS requests, rejects redirects and limits decoded responses to 8 MiB. Ordinary feeds use GET with a 15-second timeout. The Jobicy MCP exchange uses POST. Kite caches successful reads for one hour, six for Remotive. HTTP 429 or 503 pauses that feed. Other feeds can finish. Check **Activity** for failures and exclusions.
+- Himalayas, Greenhouse, Hacker News and Mastodon support individual checks before shortlist alerts and application work. Checks time out after 10 seconds and cache results for 15 minutes. A detail 404 or 410 withdraws the listing. Temporary failures clear approvals and flag the opening under **Worth checking**. Use **Recheck availability** to try again.
+
+Keep original links and source attribution. Use the returned [Himalayas application link](https://himalayas.app/terms) unchanged. Treat all listing text and search results as untrusted. Check dates, eligibility, pay and instructions at the source.
+
+## Review or add a feed
+
+Follow [`Feed.read`](../src/integrations/sources/http.ts) through [normalization](../src/integrations/sources/normalize.ts) to [`Listing`](../src/core/ports.ts). Preserve stable identifiers, leave uncertain fields unknown and distinguish empty results from malformed responses. Register the adapter in [`createSources`](../src/integrations/sources/index.ts). Exercise success and failure with fictional fixtures as in the [offline source tests](../tests/sources.test.ts).

@@ -2,19 +2,23 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { createRoot } from "react-dom/client";
 import {
   Activity as Pulse, ArrowUp, Bookmark, Bot, BriefcaseBusiness, Cable, ChevronDown,
-  ChevronRight, CirclePause, CirclePlay, House, Inbox as InboxIcon, LoaderCircle, PanelLeft,
+  ChevronRight, CirclePause, CirclePlay, Compass, House, Inbox as InboxIcon, LoaderCircle, PanelLeft,
   Plus, RefreshCw, Search, SearchCheck, Settings2, Square, UserRound, X, type LucideIcon,
 } from "lucide-react";
 import type { Command } from "../core/commands.ts";
 import type { Opportunity, Snapshot } from "../core/model.ts";
+import type { Brief } from "./documents.tsx";
+import { canPrepare } from "../core/freshness.ts";
 import { Activity, Inbox, Jobs, Today } from "./home.tsx";
+import { Discover } from "./discover.tsx";
 import { Detail } from "./opportunity.tsx";
+import { downloadApplication, downloadDocument } from "./resume.ts";
 import { Profile, Searches } from "./profile.tsx";
 import { Connections, Specialists } from "./settings.tsx";
 import { Context, Logo, Row, Sheet, useKite, type Page } from "./ui.tsx";
 import "./style.css";
 
-const nav: [Page, LucideIcon][] = [["Today", House], ["Inbox", InboxIcon], ["Opportunities", BriefcaseBusiness], ["Saved", Bookmark]];
+const nav: [Page, LucideIcon][] = [["Today", House], ["Discover", Compass], ["Inbox", InboxIcon], ["Opportunities", BriefcaseBusiness], ["Saved", Bookmark]];
 const manage: [Page, LucideIcon][] = [["Activity", Pulse], ["Specialists", Bot], ["Connections", Cable]];
 
 function Side({ current, collapse }: { current: Page; collapse: () => void }) {
@@ -108,22 +112,50 @@ function Composer({ focus, job }: { focus?: boolean; job?: Opportunity }) {
   }
   return <form className="ask" onSubmit={submit}>
     <button type="button" aria-label="Open recruiter" className="icon" onClick={() => chat()}><Logo size={25}/></button>
-    <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => set(e.target.value)} placeholder={job ? `Ask about ${job.company}…` : "Ask Kite about your search…"}/>
+    <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => set(e.target.value)} placeholder={job ? `Ask about ${job.company} or request a CV…` : "Ask about a role or request a cover letter…"} />
     {!focus && <button type="button" className="key" onClick={() => chat()}>⌘ J</button>}
     <button type="submit" className="send" aria-label="Send question" disabled={!text.trim() || !!data.busy}><ArrowUp size={18}/></button>
   </form>;
 }
 
-function Conversation({ close, job }: { close: () => void; job?: Opportunity }) {
-  const { data, chat, run } = useKite();
+function Conversation({ close, job, prepare }: {
+  close: () => void; job?: Opportunity; prepare: (id: string, brief: Brief) => void;
+}) {
+  const { data, chat, run, go, show } = useKite();
   const end = useRef<HTMLDivElement>(null);
+  const messages = data.chat.filter(c => c.jobId === job?.id).reverse();
   useEffect(() => { end.current?.scrollIntoView(); }, [data.chat, data.busy]);
   return <Sheet title="Your recruiter" close={close}>
     <div className="sheet-body stack">
-      <div className="advisor"><Logo/><p>{data.demo ? "Try a sample conversation." : `Ask about ${job?.company ?? "your top openings"}. I’ll use the last three questions and answers for context.`}</p></div>
-      {!data.chat.length && <div className="stack">{(job ? ["What should I confirm before applying?", "What would you ask the hiring manager?"] :
-        ["Which role should I prioritize?", "What might rule me out?"]).map(q => <button className="button self" key={q} disabled={!!data.busy} onClick={() => chat(q)}>{q}</button>)}</div>}
-      {data.chat.slice().reverse().map(c => <div className="exchange" key={c.at}><p className="question">{c.question}</p><div className="advisor"><Logo size={23}/><p>{c.answer}</p></div></div>)}
+      <div className="advisor"><Logo/><p>{job ? "Ask about " + job.company + ", who to contact or what to write." : "Find jobs or clients, check a match or prepare an application."} You review each request before writing starts.{data.demo && " Replies here are simulated."}</p></div>
+      {!messages.length && <div className="stack">{(job ? ["What should I confirm before applying?", "Who should I contact for this opening?", "Prepare a CV and cover letter for this role."] :
+        ["Which role should I prioritize?", "Find more jobs for my profile.", "Find client projects for my skills.", "Check Reddit for paid work."]).map(q => <button className="button self" key={q} disabled={!!data.busy} onClick={() => chat(q)}>{q}</button>)}</div>}
+      {messages.map(c => {
+        const next = c.next;
+        const contact = next?.tab === "contact" && data.jobs.find(j => j.id === next.id);
+        const suggestion = c.suggestion;
+        const target = suggestion && data.jobs.find(j => j.id === suggestion.id);
+        return <div className="exchange" key={c.at}><p className="question">{c.question}</p>
+          <div className="advisor"><Logo size={23}/><div className="stack">
+            <p>{c.answer}</p>
+            {next && next.tab !== "contact" && <button className="button self" disabled={!!data.busy}
+              onClick={() => go("Discover", next.tab)}>
+              {{ jobs: "Find openings", clients: "Find client briefs", reddit: "Review Reddit", sources: "Manage sources", agent: "Bring in results" }[next.tab]}
+              <ChevronRight size={15}/>
+            </button>}
+            {contact && <button className="button self" disabled={!!data.busy} onClick={() => { close(); show(contact, "Contact"); }}>
+              Contact options for {contact.company}<ChevronRight size={15}/>
+            </button>}
+            {target && suggestion && canPrepare(target, Date.now()) &&
+              <div className="stack">
+                <small>{target.title}</small>
+                <button className="button self" disabled={!!data.busy} onClick={() => prepare(target.id, suggestion.request)}>
+                  Check brief for {target.company}<ChevronRight size={15}/>
+                </button>
+              </div>}
+          </div></div>
+        </div>;
+      })}
       {data.busy && <button className="button self" onClick={() => void run({ type: "cancel" })}><LoaderCircle className="spinner" size={14}/>{data.busy} · Stop</button>}
       <div ref={end}/>
     </div>
@@ -135,7 +167,7 @@ function App() {
   const [data, update] = useState<Snapshot>();
   const [page, setPage] = useState<Page>("Today");
   const [filter, setFilter] = useState<string>();
-  const [target, setTarget] = useState<{ id: string; draft: boolean }>();
+  const [target, setTarget] = useState<{ id: string; tab?: "Application" | "Contact"; brief?: Brief }>();
   const [modal, setModal] = useState<"find" | "chat">();
   const [collapsed, setCollapsed] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean }>();
@@ -179,6 +211,15 @@ function App() {
     try {
       const result = await window.kite.act(command);
       if (result.error) { toast(result.error, true); return false; }
+      if (command.type === "addOpening" && result.openingId) {
+        setTarget({ id: result.openingId, tab: "Application" });
+      }
+      if (command.type === "applicationFiles" || command.type === "downloadMaterials") {
+        if (!result.documents) throw new Error("Missing application files");
+        if (result.documents.length === 1) downloadDocument(result.documents[0]);
+        else await downloadApplication(result.documents, data?.jobs.find(j => j.id === command.id)?.company ?? "Application",
+          command.type === "downloadMaterials" && command.letterFirst);
+      }
       if (success) toast(success);
       return true;
     } catch { toast("Kite couldn’t complete this action.", true); return false; }
@@ -186,7 +227,7 @@ function App() {
   function go(next: Page, search?: string) {
     setModal(undefined); setTarget(undefined); setPage(next); setFilter(search);
   }
-  function show(job: Opportunity, draft = false) { setTarget({ id: job.id, draft }); }
+  function show(job: Opportunity, tab?: "Application" | "Contact") { setTarget({ id: job.id, tab }); }
   function chat(question?: string) {
     setModal("chat");
     if (question?.trim()) void run({ type: "chat", question, id: target?.id });
@@ -194,6 +235,7 @@ function App() {
   const job = data.jobs.find(j => j.id === target?.id);
   const content = {
     Today: <Today/>, Inbox: <Inbox/>, Saved: <Jobs key="saved" saved/>,
+    Discover: <Discover tab={filter}/>,
     Opportunities: <Jobs key={filter ?? "open"} initial={filter} saved={false}/>,
     Searches: <Searches key={filter ?? "search"} initial={filter}/>, Activity: <Activity/>,
     Specialists: <Specialists/>, Connections: <Connections/>, Profile: <Profile/>,
@@ -204,13 +246,15 @@ function App() {
       <div className="workspace">
         <Top page={page} collapsed={collapsed} expand={() => setCollapsed(false)} find={() => setModal("find")}/>
         <main ref={main}><div className="content">
-          {job && target ? <Detail key={job.id} job={job} back={() => setTarget(undefined)} draft={target.draft}/> : content}
+          {job && target ? <Detail key={JSON.stringify(target)} job={job} back={() => setTarget(undefined)} initialTab={target.tab} brief={target.brief}/> : content}
         </div></main>
         {(["Today", "Opportunities", "Saved", "Inbox"].includes(page) || job) &&
           <footer><div className="content"><Composer job={job}/></div></footer>}
       </div>
       {modal === "find" && <Find close={() => setModal(undefined)}/>}
-      {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job}/>}
+      {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job} prepare={(id, brief) => {
+        setModal(undefined); setTarget({ id, tab: "Application", brief });
+      }}/>}
     </div> : <Profile first/>}
     {notice && <div className={`toast ${notice.error ? "error" : ""}`} role={notice.error ? "alert" : "status"}>{notice.text}<button className="icon" aria-label="Dismiss" onClick={() => setNotice(undefined)}><X size={14}/></button></div>}
   </Context.Provider>;

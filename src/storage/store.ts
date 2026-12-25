@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
-import type { Activity, Chat, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
-import { settingsSchema } from "../core/model.ts";
+import type { Conversation, Outreach, Activity, Chat, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
+import { readSettings, settingsSchema } from "../core/model.ts";
 
-type Records = { opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat };
+type Records = { conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat };
 type Table = keyof Records;
 
 const availableDraft = `NOT EXISTS (SELECT 1 FROM automatic_drafts WHERE id = ?)
@@ -16,6 +16,9 @@ export class Store {
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS outreach (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS application_resume (id TEXT PRIMARY KEY, name TEXT NOT NULL, pdf BLOB NOT NULL);
+      CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS opportunities (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS scans (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -48,7 +51,7 @@ export class Store {
 
   settings(): Settings | undefined {
     const row = this.#db.prepare("SELECT data FROM settings WHERE id=1").get();
-    return row ? settingsSchema.parse(JSON.parse(String(row.data))) : undefined;
+    return row ? readSettings(JSON.parse(String(row.data))) : undefined;
   }
 
   configure(value: Settings) {
@@ -70,6 +73,42 @@ export class Store {
   list<T extends Table>(table: T, limit = -1): Records[T][] {
     return this.#db.prepare(`SELECT data FROM ${table} ORDER BY rowid DESC LIMIT ?`).all(limit)
       .map(row => JSON.parse(String(row.data)));
+  }
+
+  applicationResume() {
+    const row = this.#db.prepare("SELECT id, name FROM application_resume").get();
+    return row && { id: String(row.id), name: String(row.name) };
+  }
+
+  resumeBytes(id: string) {
+    const row = this.#db.prepare("SELECT pdf FROM application_resume WHERE id=?").get(id);
+    return row?.pdf instanceof Uint8Array ? row.pdf : undefined;
+  }
+
+  // A grant to send one résumé must never carry over to a replacement.
+  setApplicationResume(file: { name: string; bytes: Uint8Array } | null) {
+    this.#db.prepare("DELETE FROM application_resume").run();
+    if (file) this.#db.prepare("INSERT INTO application_resume VALUES(?,?,?)").run(crypto.randomUUID(), file.name, file.bytes);
+    this.allow({ ...this.outreach(), email: undefined });
+  }
+
+  outreach(): Outreach {
+    const row = this.#db.prepare("SELECT data FROM outreach WHERE id=1").get();
+    return row ? JSON.parse(String(row.data)) : {};
+  }
+
+  allow(value: Outreach) {
+    this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
+  }
+
+  lastAttempt(prefix: string) {
+    return Number(this.#db.prepare("SELECT MAX(at) AS at FROM deliveries WHERE key LIKE ?").get(prefix + "%")?.at ?? 0);
+  }
+
+  claimOutreach(key: string, label: string, at: number, limit: number) {
+    return this.#db.prepare(`INSERT OR IGNORE INTO deliveries(key,label,at,status)
+      SELECT ?,?,?,'pending' WHERE (SELECT COUNT(*) FROM deliveries
+      WHERE key LIKE 'outreach-%' AND at > ?) < ?`).run("outreach-" + key, label, at, at - 86_400_000, limit).changes === 1;
   }
 
   consent(): string | undefined {
@@ -99,7 +138,7 @@ export class Store {
       .run(key, label, at).changes === 1;
   }
 
-  recordDelivery(key: string, status: "confirmed" | "simulated" | "unknown", receipt?: string) {
+  recordDelivery(key: string, status: "confirmed" | "simulated" | "unknown" | "failed", receipt?: string) {
     this.#db.prepare("UPDATE deliveries SET status=?,receipt=? WHERE key=? AND status='pending'")
       .run(status, receipt ?? null, key);
   }

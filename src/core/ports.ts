@@ -4,11 +4,18 @@ export interface Listing {
   title: string;
   url: string;
   applyUrl?: string;
+  invitation?: string; // Explicit application address, never included in specialist prompts.
   location: string;
   workMode: "remote" | "hybrid" | "onsite" | "unknown";
   kind: "full-time" | "contract" | "part-time" | "internship" | "unknown";
   description: string;
   skills: string[];
+  form?: {
+    questions: { text: string; required: boolean; limit?: number }[];
+    manual: number;
+    letter?: "required" | "optional";
+    cv?: "required" | "optional";
+  };
   publishedAt?: string; // ISO 8601
   updatedAt?: string;
   expiresAt?: string;
@@ -22,8 +29,37 @@ export interface JobSource {
   name: string;
   website: string;
   fetch(signal: AbortSignal): Promise<Listing[]>;
+  // Restore detail-only fields when a board returns an unchanged summary.
+  complete?(listing: Listing, previous: Pick<Listing, "company" | "publishedAt" | "updatedAt" | "expiresAt" | "form">): Listing;
   // A null response means the provider explicitly removed the listing.
   verify?(externalId: string, signal: AbortSignal): Promise<Listing | null>;
+}
+
+// Community posts stay in memory. They never become saved jobs or agent input.
+export interface CommunityPost {
+  id: string;
+  channel: string;
+  title: string;
+  text: string;
+  url: string;
+  publishedAt: string;
+}
+
+export interface CommunitySource {
+  read(channel: string, signal: AbortSignal): Promise<CommunityPost[]>;
+}
+
+// Only adapter messages explicitly written for the user may leave a connection.
+export class SourceError extends Error {}
+
+export interface WebHit {
+  title: string;
+  url: string;
+  description: string;
+}
+
+export interface WebSearch {
+  search(query: string, signal: AbortSignal): Promise<WebHit[]>;
 }
 
 export interface ProviderStatus {
@@ -46,10 +82,39 @@ export interface AgentProvider {
   run(request: AgentRequest, signal: AbortSignal, onEvent?: (event: AgentEvent) => void): Promise<unknown>;
 }
 
+export interface MailPdf {
+  name: string;
+  bytes: Uint8Array;
+}
+
+// A failure before the provider receives a mail request is distinct from a lost receipt.
+export class AttachmentError extends Error {}
+
+export interface Letter {
+  name: string;
+  headline: string;
+  company: string;
+  role: string;
+  body: string;
+  date: string;
+}
+
+export interface CvDocument {
+  name: string;
+  contact: string;
+  headline: string;
+  summary: string;
+  skills: string[];
+  experience: { heading: string; bullets: string[] }[];
+  projects: string[];
+  education: string[];
+}
+
 export interface Mail {
   to: string;
   subject: string;
   body: string;
+  attachments?: [MailPdf, MailPdf];
 }
 
 export interface MailReceipt {
@@ -57,8 +122,31 @@ export interface MailReceipt {
   threadId?: string;
 }
 
+export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "acknowledged" | "none";
 export interface MailAdapter {
   mode: "emulator" | "live";
+  threadStatus?(thread: string, signal: AbortSignal): Promise<ThreadStatus>;
+  deliveryFailures?(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
+  sendOutreach?(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
   sendDigest(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
   createDraft(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
+}
+
+export interface GroupMessage {
+  id: string;
+  author: string;
+  at: number;
+  text: string;
+  quoted?: string;
+}
+
+export interface GroupChat {
+  account(signal: AbortSignal): Promise<string>;
+  read(group: string, signal: AbortSignal): Promise<GroupMessage[]>;
+  reply(group: string, id: string, text: string, signal: AbortSignal): Promise<string>;
+}
+
+export interface Publisher {
+  member: string;
+  publish(text: string, signal: AbortSignal): Promise<string>;
 }

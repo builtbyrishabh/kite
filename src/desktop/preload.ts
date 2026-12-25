@@ -5,6 +5,7 @@ const api: API = {
   snapshot: () => ipcRenderer.invoke("kite:snapshot"),
   act: command => ipcRenderer.invoke("kite:act", command),
   mail: value => ipcRenderer.invoke("kite:mail", value),
+  discovery: value => ipcRenderer.invoke("kite:discovery", value),
   workspace: demo => ipcRenderer.invoke("kite:workspace", demo),
   onChange(listener) {
     const update = () => listener();

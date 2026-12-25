@@ -1,6 +1,6 @@
 # Gmail through Composio
 
-Kite has two mail operations. A digest goes to one configured address. An employer message can become a Gmail draft when you request it. There is no operation to send the draft, read your inbox or add other recipients.
+Digests go to one configured address. A requested draft stays unsent. A separate [outreach permission](outreach.md) enables sending new reviewed applications with GMAIL_SEND_EMAIL and checking their threads with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. Kite also uses GMAIL_FETCH_EMAILS to look for separate Google failure notifications for those recipients. These checks need Gmail read access in addition to compose access. Kite uses labels, timestamps, headers and snippets locally. It saves status, recipient and thread ID without copying inbound messages to its database.
 
 ## Try it offline
 
@@ -24,6 +24,8 @@ For a managed launch, pass all four environment variables to the desktop process
 | `KITE_DIGEST_RECIPIENT` | `digestRecipient` | Your own email address, exactly as entered for digests |
 
 Live mode forwards the recipient, subject and body to Composio and Gmail. The adapter checks the exact digest address. It cannot verify ownership of that address. Use an account and recipient you control.
+
+For applications and drafts, select a résumé under Connections. Kite generates a cover letter from the reviewed note. For each PDF the adapter requests a [Composio upload URL](https://docs.composio.dev/reference/v3/api-reference/files/postFilesUploadRequest), then uploads to S3 over HTTPS without forwarding the API key. A failed upload can leave a file in provider storage, but Kite submits the Gmail request only after both uploads succeed. Digests have no attachments.
 
 ## Delivery and recovery
 
