@@ -90,7 +90,7 @@ export function fromReading(reading: Omit<Proposal, "dropped">, sources: Source[
   return {
     ...blank, sources, headline, offer, skills: skills.join(", "), keywords: keywords.join(", "),
     resumeName: sources.find(source => source.file)?.name ?? "",
-    name: sources.map(source => suggestName(source.text)).find(Boolean) ?? "",
+    name: sources.toReversed().map(source => suggestName(source.text)).find(Boolean) ?? "", // A résumé names the person, a description perhaps the business
     years: years ? String(years) : "", // Zero means the text gave no dates
     examples: unique(evidence).map(text => ({ id: text, text, use: true, from: locate(text, sources) })),
     jobs: jobRows(cv.experience.filter(job => job.bullets.length)), // A CV role needs at least one fact

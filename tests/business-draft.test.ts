@@ -31,6 +31,11 @@ test("a reading fills the card and says where each example stands", () => {
   ]);
 });
 
+test("the name comes from the résumé before a description that names the business", () => {
+  const about = { name: "Your description", text: "We are Fern & Loop, a small web studio." }, file = { name: "taylor.pdf", text: resume, file: true as const };
+  assert.deepEqual([[about, file], [about]].map(sources => fromReading(summarize(resume), sources).name), ["Taylor Lake", "Fern & Loop"]);
+});
+
 test("unknown years and a missing country are asked for, never guessed", () => {
   const { problems, confirmed } = check({ ...blank, clients: false, name: "Taylor Lake", headline: "Product designer", skills: "Figma" });
   assert.deepEqual(Object.keys(problems).sort(), ["country", "years"]);
