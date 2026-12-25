@@ -22,7 +22,7 @@ export type Proposal = z.infer<typeof proposalSchema>;
 
 const months = "january february march april may june july august september october november december".split(" ");
 const date = String.raw`(?:(?:${months.map(name => name.slice(0, 3)).join("|")})[a-z]*\.? |(?:0?[1-9]|1[012])[./-])?(?:19|20)\d\d(?:[./-](?:0?[1-9]|1[012])\b)?`;
-const period = new RegExp(String.raw`\b(?:(?:since|seit|depuis) (${date})|(${date}) *(?:[-–—]|to|bis|à) *(${date}|present|current|now|today|till date|heute|présent))\b`, "i");
+const period = new RegExp(String.raw`\b(?:(?:since|seit|depuis) (${date})|(${date}) *(?:[-–—]|to|bis|à) *(${date}|present|current|now|today|till date|heute|présent))\b`, "gi");
 
 function monthIndex(value: string, current: number) {
   const year = value.match(/(?:19|20)\d\d/)?.[0];
@@ -33,14 +33,10 @@ function monthIndex(value: string, current: number) {
   return index ? Number(year) * 12 + index - 1 : NaN;
 }
 
-export function historyYears(history: Proposal["cv"]["experience"]) {
+export function historyYears(history: Proposal["cv"]["experience"], now = new Date()) {
   const worked = new Set<number>();
-  const now = new Date();
   const current = now.getFullYear() * 12 + now.getMonth();
-  for (const { heading } of history) {
-    const range = period.exec(heading);
-    if (!range) continue;
-    const [, since, start, finish = ""] = range;
+  for (const { heading } of history) for (const [, since, start, finish = ""] of heading.matchAll(period)) {
     const end = monthIndex(finish, current);
     const precise = finish.length > 4 && /\d/.test(finish);
     if (end > current || (precise && start?.length === 4)) continue;
@@ -68,22 +64,25 @@ export async function readBrief(text: string, settings: Settings, agents: AgentP
   ].join(" "), { role: "recruiter", text }, signal);
 
   const terms = " " + clean(text.replaceAll(omitted, " ")) + " ";
-  const bullet = /^(?:[\p{So}\p{Co}\p{Pd}\p{Po}]+|\d+[.)]) /u;
-  const rows: string[] = [];
-  for (const line of text.replaceAll(omitted, "\n\n").split(/\r?\n/).map(flatten)) {
-    const last = rows.at(-1);
-    const wrapped = last && (bullet.test(last) && /[.!?]$/.test(line) ||
-      /\p{Ll}$/u.test(last) && /^\p{Ll}/u.test(line) || /\b(in|by|to|for|from|with|of)$/.test(last));
-    if (last && wrapped && line && !bullet.test(line) && !/[.!?]$/.test(last)) rows[rows.length - 1] += " " + line;
-    else rows.push(line);
+  const bullet = /^(?!:)(?:[\p{So}\p{Co}\p{Pd}\p{Po}]+|\d+[.)]) /u;
+  const parts = new Set<string>();
+  for (const block of text.split(omitted)) {
+    const rows = block.split("\n").map(flatten).filter(Boolean);
+    for (let i = 0; i < rows.length; i++) {
+      const run = rows.slice(i, i + 4);
+      const boundary = run.findIndex((line, n) => n > 0 && bullet.test(line));
+      if (boundary > 0) run.length = boundary;
+      const stop = bullet.test(run[0]!) ? run.findIndex(line => /[.!?]$/.test(line)) : -1;
+      run[0] = run[0]!.replace(bullet, "");
+      for (let n = Math.max(1, stop + 1); n <= run.length; n++) parts.add(run.slice(0, n).join(" "));
+      if (stop > 0) i += stop;
+    }
   }
-  const parts = rows.flatMap(row => [row, ...row.split(/ ?[•|] ?/)]).map(line => line.replace(bullet, ""));
-  const literal = (value: string) => parts.includes(value) ||
-    rows.some((row, i) => rows[i + 1] && !bullet.test(rows[i + 1]!) && value === row + " " + rows[i + 1]);
-  const excerpts = new Set(parts.flatMap(line => [line, ...line.split(/(?<=[.!?]) /)]));
-  const whole = (value: string) => excerpts.has(value);
+  for (const line of [...parts]) for (const part of line.split(/ ?[•|] ?/)) parts.add(part.replace(bullet, ""));
+  const excerpts = new Set([...parts].flatMap(line => line.split(/(?<=[.!?]) /)));
+  const whole = (value: string) => parts.has(value) || excerpts.has(value);
   let dropped = 0;
-  function keep(values: string[], schema: z.ZodArray<z.ZodString>, limit: number, valid = literal) {
+  function keep(values: string[], schema: z.ZodArray<z.ZodString>, limit: number, valid = (line: string) => parts.has(line)) {
     const result = values.map(flatten).filter(line => schema.element.safeParse(line).success && valid(line)).slice(0, limit);
     dropped += values.length - result.length;
     return result;
@@ -91,7 +90,7 @@ export async function readBrief(text: string, settings: Settings, agents: AgentP
   const experience: Proposal["cv"]["experience"] = [];
   for (const item of answer.cv.experience) {
     const heading = flatten(item.heading);
-    if (experience.length < 8 && job.heading.safeParse(heading).success && literal(heading)) {
+    if (experience.length < 8 && job.heading.safeParse(heading).success && parts.has(heading)) {
       experience.push({ heading, bullets: keep(item.bullets, job.bullets, 8, whole) });
     } else dropped += 1 + item.bullets.length;
   }
