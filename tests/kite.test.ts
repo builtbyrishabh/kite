@@ -37,6 +37,7 @@ function setup(t: TestContext, changes: Partial<Dependencies> = {}) {
   return {
     get app() { return kite; }, get alerts() { return alerts; }, get store() { return deps.store; },
     async approveAndSend() {
+      await kite.checkProviders();
       const latest = kite.snapshot().outbox[0]!;
       assert.ok(latest.canApprove);
       const { id, fingerprint } = latest;

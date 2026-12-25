@@ -90,6 +90,25 @@ test("record updates see current values and roll back with surrounding suppressi
   assert.ok(db.suppressed([item.to, item.owner.id]));
 });
 
+test("a full disk keeps SQLite's own error, and a result without an open delivery is not ignored", t => {
+  const db = new Store(":memory:");
+  t.after(() => db.close());
+  const { exec } = DatabaseSync.prototype;
+  const full = t.mock.method(DatabaseSync.prototype, "exec", function (this: DatabaseSync, sql: string) {
+    if (sql === "BEGIN IMMEDIATE") exec.call(this, "PRAGMA max_page_count = 1");
+    exec.call(this, sql);
+  });
+  assert.throws(() => db.atomic(() => db.put("outbox", { ...item, proof: "a".repeat(1_000_000) })), /disk is full/);
+  full.mock.restore();
+  assert.equal(db.get("outbox", item.id), undefined);
+
+  assert.throws(() => db.recordDelivery("outreach-a", "confirmed"), /no open delivery/);
+  assert.ok(db.claimOutreach("a", "Example", 1, 5));
+  db.recordDelivery("outreach-a", "confirmed");
+  assert.throws(() => db.recordDelivery("outreach-a", "unknown"), /no open delivery/);
+  assert.equal(db.deliveries()[0]?.status, "confirmed");
+});
+
 function workspace(t: TestContext, changes: Partial<Dependencies> = {}) {
   const store = new Store(":memory:");
   t.after(() => store.close());
@@ -187,6 +206,7 @@ test("pause blocks scans, drafting, Gmail drafts, digests and group polls while 
     { type: "mailDraft", id, to: item.to, fingerprint: "a".repeat(64) }, { type: "digest", id }, { type: "pollGroup" }]) {
     assert.match((await kite.act(command)).error ?? "", /paused/, command.type);
   }
+  await kite.checkProviders();
   updates = 0;
   now += 3_600_000;
   await kite.tick();

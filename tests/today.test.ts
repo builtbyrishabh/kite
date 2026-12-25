@@ -162,7 +162,8 @@ test("an email that arrives later never joins the approval by itself", () => {
 
 test("answers and emails with a warning or without approval wait for a tick", () => {
   assert.deepEqual(ticks([email("answer", { kind: "reply" })]).chosen(), []);
-  assert.deepEqual(ticks([email("a"), email("warned", { warning: "Kite wrote to this company before." }), email("unchecked", { canApprove: false })]).chosen(), ["a"]);
+  assert.deepEqual(ticks([email("a"), email("warned", { warning: "Kite wrote to this company before." }), email("unchecked", { canApprove: false }),
+    email("withdrawn", { problem: "Check the sender and approve it again." })]).chosen(), ["a"]);
   const unchecked = email("later", { canApprove: false });
   assert.deepEqual(ticks([unchecked], [{ ...unchecked, canApprove: true }]).chosen(), [], "it passed the check while on screen");
 });

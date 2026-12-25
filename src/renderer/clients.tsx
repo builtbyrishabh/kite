@@ -140,6 +140,8 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
   const ready = stage === "ready" && !!own;
   const recipient = contact && "to" in contact ? contact.to : undefined;
   const messages = useData(data => data.outbox).filter(item => item.owner.type === "prospect" && item.owner.id === id);
+  // A second answer could reach them twice.
+  const unconfirmed = messages.some(item => item.id === client.answer && item.unconfirmedAt !== undefined);
   function link(target: "website" | "signal", label: string) {
     return <button className="link"
       onClick={() => void run({ type: "openProspect", id, target })}>{label}<ArrowUpRight size={14} aria-hidden/></button>;
@@ -172,7 +174,7 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
       <div className="inline wrap">
         <ContactPage prospect={client}/>
         {stage === "held" && <button className="button" onClick={recordContact}>I sent it</button>}
-        {(stage === "held" || stage === "replied") && <button className="button" disabled={!!busy}
+        {(stage === "held" || (stage === "replied" && !unconfirmed)) && <button className="button" disabled={!!busy}
           onClick={() => void run({ type: "prospect", id, stage: "found" }, "Kite will try again on the next search.")}>Try again</button>}
       </div>
     </div>}

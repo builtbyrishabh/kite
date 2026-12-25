@@ -1,4 +1,4 @@
-import { Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
+import { due, Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
 import { selectExample } from "./outgoing-text.ts";
 import { requestLife, sendReply, waiting, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
@@ -123,7 +123,7 @@ export class Kite {
     this.#db = deps.store;
     this.#outbox = new Outbox({
       store: deps.store, now: deps.now, agents: deps.agents, hold: deps.demo ? 0 : 600_000, changed: deps.changed,
-      mailbox: () => ({ mail: deps.mail, binding: this.#sender() }),
+      mailbox: () => ({ mail: deps.mail, binding: this.#sender(), account: this.#account }),
       valid: item => item.owner.type === "opening" ? this.#validApplication(item) : mayWrite(deps.store, item),
       attachments: (item, signal) => this.#applicationFiles(item, signal),
       reviewContext: item => item.owner.type === "opening"
@@ -292,11 +292,13 @@ export class Kite {
     void this.#findAccount();
   }
 
-  // Only the mailbox knows whose it is. The user sees the address before approving an email.
+  // Only the mailbox knows whose it is. The user sees the address before approving an email, and Kite asks again before it sends.
   async #findAccount() {
     const { mail, now, changed } = this.#deps;
-    if (this.#account || !mail || !this.#sender() || now() < this.#nextLookup) return;
+    if (!mail || !this.#sender() || now() < this.#nextLookup) return;
+    if (this.#account && !this.#db.list("outbox").some(item => due(item, now()))) return;
     this.#nextLookup = now() + 900_000;
+    this.#account = undefined;
     await this.#task(async stop => {
       this.#lookup = stop;
       const account = await mail.account(stop.signal).catch(() => undefined);
@@ -309,7 +311,7 @@ export class Kite {
   checkProviders() { return this.#task(check => this.#checkProviders(check)); }
 
   async #checkProviders(check: AbortController) {
-    void this.#findAccount();
+    const account = this.#findAccount();
     for (const running of this.#checks.keys()) running.abort();
     const results = Promise.all(this.#deps.agents.map(async provider =>
       ({ id: provider.id, name: provider.name, checking: false, ...await provider.status(check.signal) })));
@@ -327,6 +329,7 @@ export class Kite {
     }
     // Startup must wait for a replacement check before scheduling work.
     if (check.signal.aborted) await Promise.all(this.#checks.values());
+    await account;
   }
 
   async close() {
@@ -355,7 +358,7 @@ export class Kite {
 
   async #tick(stop: AbortController) {
     if (this.#closing || this.#outbox.busy) return;
-    void this.#findAccount();
+    await this.#findAccount();
     await this.#outbox.sendDue();
     if (this.#closing) return;
     const now = this.#deps.now();

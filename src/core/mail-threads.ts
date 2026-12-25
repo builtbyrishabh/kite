@@ -1,4 +1,5 @@
 import type { Store } from "../storage/store.ts";
+import { companyHost } from "./clients/qualify.ts";
 import type { MailAdapter, ThreadState } from "./ports.ts";
 import type { Outgoing, OutboxEvent } from "./outbox.ts";
 
@@ -9,10 +10,19 @@ const regionalMail = new Set([
   "btinternet.com", "sky.com", "virginmedia.com", "zoho.com", "pm.me", "qq.com", "163.com",
 ]);
 
+// The address and the company behind it. At a public mail provider, there is no company.
 export function recipientKeys(to: string) {
   const address = to.toLowerCase().replace(/\+[^@]*(?=@)/, "");
-  const domain = address.slice(address.lastIndexOf("@") + 1);
+  const domain = companyHost(address.slice(address.lastIndexOf("@") + 1));
   return [address, publicMail.test(domain) || regionalMail.has(domain) ? "" : domain] as const;
+}
+
+// Earlier versions blocked each part of a company's domain on its own.
+export function joinDomains(store: Store) {
+  for (const { key, reason, at } of store.suppressions()) {
+    const [, first = "", host = ""] = /^(first:)?([^@]+)$/.exec(key) ?? [];
+    if (host) store.suppress(first + companyHost(host), reason, at);
+  }
 }
 
 const hour = 3_600_000;
@@ -27,12 +37,17 @@ const reasons = {
   unclear: "Something arrived that doesn't look like a person's answer, so Kite stopped the follow-ups. Check it in Gmail, including Spam.",
 };
 
-export function checks(items: Outgoing[], now: number, binding: string) {
+// The conversation is in a mailbox that isn't connected now.
+export function elsewhere({ sender }: Outgoing, account?: string | null) {
+  return !!sender && !!account && sender !== account;
+}
+
+export function checks(items: Outgoing[], now: number, binding: string, account?: string | null) {
   return items.filter(item => {
     const last = item.sent.at(-1);
-    if (!last || !item.thread || (item.mailbox && item.mailbox !== binding) || now < last.at || now - last.at > 720 * hour) return false;
-    if (item.unreadableSince !== undefined) return now >= (item.retryAt ?? 0);
-    return item.checkedAt === undefined || now - item.checkedAt >= Math.max(hour, (item.checkedAt - last.at) / 12);
+    if (!last || !item.thread || (item.mailbox && item.mailbox !== binding) || elsewhere(item, account) || now < last.at || now - last.at > 720 * hour) return false;
+    return item.checkedAt === undefined ||
+      now - item.checkedAt >= (item.unreadableSince === undefined ? Math.max(hour, (item.checkedAt - last.at) / 12) : hour);
   }).sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0)).slice(0, 10);
 }
 

@@ -66,6 +66,7 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
     return job();
   }
   async function approve() {
+    await app.checkProviders();
     const item = app.snapshot().outbox.find(i => i.owner.id === job().id);
     assert.ok(item?.canApprove);
     const { id, fingerprint } = item;
@@ -327,6 +328,7 @@ test("a public invitation only prepares one confirmed example, with a ten-minute
   await f.app.tick();
   assert.deepEqual(f.sent, []);
   const { id, fingerprint } = item;
+  await f.app.checkProviders();
   assert.deepEqual(await f.app.act({ type: "approve", items: [{ id, fingerprint }] }), {});
   f.advance(599_999 / 3_600_000);
   await f.app.tick();
@@ -416,6 +418,7 @@ test("a changed warning invalidates both a stale approval request and an approve
     f.store.recordDelivery("outreach-" + key, "unknown");
   }
   previous("Orbit Workshop", 1, "archived@other.test");
+  await f.app.checkProviders();
   assert.ok((await f.app.act({ type: "approve", items: [{ id, fingerprint: original }] })).error);
   await f.approve();
   previous("Other label", 86_400_001, "jobs@example.org");

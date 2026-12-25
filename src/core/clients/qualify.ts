@@ -16,11 +16,15 @@ export const signalDays = 45;
 // Usual parts of one company's website. Any other subdomain can belong to a customer of the domain above it.
 const section = /^(?:www\d?|about|app|blog|careers?|demo|docs?|get|help|hire|hiring|home|info|jobs|news|shop|store|support|try|cs|da|de|en|es|fi|fr|it|ja|ko|nb|nl|no|pl|pt|sv|zh|ca|eu|uk|us)\.(?!(?:ac|co|com|edu|gov|ltd|net|or|org|plc)\.[a-z]{2}$)(?=[^.]+\.)/;
 
-// The company's own domain. It identifies the company, and only a mailbox on it counts.
-export function companyDomain(url: string) {
-  let host = new URL(url).hostname.replace(/\.$/, "");
+// The company's own domain. It identifies the company, for its website as well as its mailboxes.
+export function companyHost(host: string) {
+  host = host.replace(/\.$/, "");
   while (section.test(host)) host = host.replace(section, "");
   return host;
+}
+
+export function companyDomain(url: string) {
+  return companyHost(new URL(url).hostname);
 }
 
 const generalWords = new Set(["about", "build", "business", "companies", "company", "create", "services", "teams", "their", "tools", "with", "work"]);

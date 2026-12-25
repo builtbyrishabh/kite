@@ -1,4 +1,4 @@
-import { checks, readConversation, recipientKeys } from "./mail-threads.ts";
+import { checks, elsewhere, joinDomains, readConversation, recipientKeys } from "./mail-threads.ts";
 import { textProblem } from "./outgoing-text.ts";
 import type { Store } from "../storage/store.ts";
 import { companyKey } from "./opening-key.ts";
@@ -30,6 +30,7 @@ export interface Outgoing {
   title?: string;
   listing?: string;
   mailbox?: string;
+  sender?: string; // The address it goes out from. An approval covers no other.
   answering?: string;
   originalTo?: string;
   inbound?: string;
@@ -82,7 +83,7 @@ type Options = {
   now: () => number;
   hold: number;
   agents: AgentProvider[];
-  mailbox: () => { mail?: MailAdapter; binding?: string };
+  mailbox: () => { mail?: MailAdapter; binding?: string; account?: string | null }; // No account: not asked yet. Null: no answer.
   valid: (item: Outgoing) => boolean;
   attachments: (item: Outgoing, signal: AbortSignal) => Promise<Mail["attachments"]>;
   reviewContext: (item: Outgoing) => { task: string; evidence: string[] };
@@ -91,6 +92,7 @@ type Options = {
 };
 
 const unknown = "Gmail didn't confirm this one. Check your Sent folder.";
+const unnamed = "Kite couldn’t check which Gmail address this goes out from. It asks Gmail again every 15 minutes.";
 const day = 86_400_000;
 
 // When the daily limit leaves room again. Sends: newest first.
@@ -127,6 +129,7 @@ export class Outbox {
     this.#db = options.store;
     this.#options = options;
     this.#db.atomic(() => {
+      joinDomains(this.#db);
       for (const item of this.#db.list("outbox")) {
         if (item.unconfirmedAt !== undefined) this.#resumeAt = Math.max(this.#resumeAt, item.unconfirmedAt + 3_600_000);
         if (item.pending) this.#stop(item, unknown);
@@ -157,13 +160,13 @@ export class Outbox {
       item.unconfirmedAt = this.#options.now();
       this.#resumeAt = item.unconfirmedAt + 3_600_000;
     }
-    this.#save({ ...item, state: "stopped", pending: undefined, problem: undefined, retryAt: undefined, stopped,
+    this.#save({ ...item, state: "stopped", pending: undefined, problem: undefined, retryAt: undefined, unreadableSince: undefined, stopped,
       invalidated: type === "outdated" ? stopped : undefined }, type);
     this.#log(item, stopped === unknown ? "Delivery unconfirmed" : "Email stopped", stopped, stopped === unknown);
   }
 
   #withdraw(item: Outgoing, problem?: string) {
-    this.#save({ ...item, state: "waiting", retryAt: undefined, approval: undefined, problem });
+    this.#save({ ...item, state: "waiting", retryAt: undefined, unreadableSince: undefined, approval: undefined, problem });
     if (item.approval) this.#log(item, "Approval withdrawn", problem ?? "Check the message before approving again.");
   }
 
@@ -173,10 +176,19 @@ export class Outbox {
       ((!!domain && this.#db.suppressed(["first:" + domain])) || this.#db.hasDelivery("outreach-email-" + fingerprint(address))));
   }
 
+  // Ends only when Gmail answers or the user connects the other account.
+  #wrongAccount(item: Outgoing) {
+    const { binding, account } = this.#options.mailbox();
+    if (item.mailbox && item.mailbox !== binding) return "Reconnect the original Gmail account to use this conversation.";
+    if (account === null) return unnamed;
+    if (item.thread && elsewhere(item, account)) return `This conversation is in ${item.sender}, but Gmail is now connected as ${account}.`;
+  }
+
   #problem(item: Outgoing, settings?: Settings, valid = this.#options.valid) {
     const { binding, mail } = this.#options.mailbox();
     if (!binding || !mail) return "Connect Gmail before approving this message.";
-    if (item.mailbox && item.mailbox !== binding) return "Reconnect the original Gmail account to use this conversation.";
+    const wrong = this.#wrongAccount(item);
+    if (wrong) return wrong;
     if (this.blocked(item)) return "This address or company was already contacted or asked to stop, so skip this message.";
     if (!settings || !valid(item)) return item.kind === "application"
       ? "The opening or application is no longer eligible, so check its current status."
@@ -219,15 +231,14 @@ export class Outbox {
     if (!item.pending && (item.state === "approved" || item.state === "active")) {
       const now = this.#options.now();
       const start = Math.max(now, planned(item));
-      const { binding } = this.#options.mailbox();
-      const { paused } = this.#db.outreach();
-      if (!binding) problem = "Gmail isn’t connected, so Kite can’t send this message.";
-      else if (paused) problem = "Resume Kite to send this message.";
+      const held = !this.#options.mailbox().binding ? "Gmail isn’t connected, so Kite can’t send this message."
+        : this.#db.outreach().paused ? "Resume Kite to send this message." : this.#wrongAccount(item);
+      if (held) problem = held;
       else if (slot > Math.max(start, this.#resumeAt)) problem = "Held back by the daily outreach limit.";
       else if (this.#resumeAt > start) problem = "Kite waits an hour after an unconfirmed delivery.";
       else if (!item.problem && due(item, now)) problem = "Kite will try to send this message on the next check.";
       const later = Math.max(slot, this.#resumeAt);
-      if (!binding || paused) retryAt = undefined; // Only the user knows when that ends.
+      if (held) retryAt = undefined; // Nobody knows when that ends.
       else if (later > start) retryAt = later;
     }
     return { ...item, warning, fingerprint, retryAt, problem: problem ?? item.problem ?? item.stopped, canApprove: waiting && !problem };
@@ -238,11 +249,13 @@ export class Outbox {
       const at = this.#options.now();
       const settings = this.#db.settings();
       const history = this.#db.mailHistory();
+      const { binding, account } = this.#options.mailbox();
       for (const { id, fingerprint } of items) {
         const item = this.#get(id);
         const current = this.snapshot(item, settings, history);
         if (!current.canApprove || current.fingerprint !== fingerprint) throw new Error("Check the latest message and mailbox before approving.");
-        this.#save({ ...item, state: "approved", mailbox: this.#options.mailbox().binding, problem: undefined, approval: { fingerprint, at, sendAt: at + this.#options.hold } });
+        if (!account) throw new Error("Kite is still asking Gmail which address this goes out from. Try again in a moment.");
+        this.#save({ ...item, state: "approved", mailbox: binding, sender: account, problem: undefined, approval: { fingerprint, at, sendAt: at + this.#options.hold } });
       }
     });
   }
@@ -307,10 +320,24 @@ export class Outbox {
     });
   }
 
+  // An approval covers one connection and the address behind it. Earlier versions didn't record the address.
+  #checkApprovals(binding: string, account?: string | null) {
+    for (const item of this.#db.list("outbox")) {
+      if (item.pending || !item.approval || (item.state !== "approved" && !due(item, this.#options.now()))) continue;
+      if (item.mailbox && item.mailbox !== binding) this.#db.atomic(() => this.#stop(item, "Your mailbox changed.", "outdated"));
+      else if (account && item.sender !== account) this.#db.atomic(() => this.#withdraw(item, item.sender
+        ? `You approved this to go out from ${item.sender}, but Gmail was connected as ${account}. Check the sender and approve it again.`
+        : "Kite now ties each approval to the address it goes out from. Check the sender and approve this again."));
+      else continue;
+      this.#options.changed();
+    }
+  }
+
   async sendDue() {
     if (this.busy) return;
-    const { mail, binding } = this.#options.mailbox();
+    const { mail, binding, account } = this.#options.mailbox();
     if (!mail || !binding) return;
+    this.#checkApprovals(binding, account);
     const { now, changed, event } = this.#options;
     const { signal } = this.#controller = new AbortController();
     const stopped = () => signal.aborted || this.#db.outreach().paused;
@@ -320,7 +347,7 @@ export class Outbox {
       const checked = new Set<string>();
       for (const item of ready) {
         if (stopped()) return;
-        if (now() < this.#resumeAt) break;
+        if (now() < this.#resumeAt || !account) break;
         const slot = nextSlot(this.#db.latestOutreach(dailySends));
         if (slot > now()) {
           if (this.#limitNotice !== slot) {
@@ -329,11 +356,6 @@ export class Outbox {
             changed();
           }
           break;
-        }
-        if (item.mailbox && item.mailbox !== binding) {
-          this.#db.atomic(() => this.#stop(this.#get(item.id), "Your mailbox changed.", "outdated"));
-          changed();
-          continue;
         }
         if (item.thread) {
           checked.add(item.id);
@@ -344,7 +366,7 @@ export class Outbox {
         changed();
         if (!proceed) return;
       }
-      for (const item of checks(items.filter(i => !checked.has(i.id)), now(), binding)) {
+      for (const item of checks(items.filter(i => !checked.has(i.id)), now(), binding, account)) {
         if (stopped()) return;
         checked.add(item.id);
         await readConversation(this.#db, item, mail, signal, now, event);
@@ -358,7 +380,9 @@ export class Outbox {
   #claim(item: Outgoing, signal: AbortSignal) {
     const current = this.#get(item.id);
     const at = this.#options.now();
+    const { account } = this.#options.mailbox();
     if (signal.aborted || this.#db.outreach().paused || !due(current, at) || current.version !== item.version) return;
+    if (!account || current.sender !== account) return; // Gmail named another one since this check began. The next one withdraws it.
     const settings = this.#db.settings();
     const problem = this.#problem(current, settings);
     if (problem) return this.#stop(current, problem);
@@ -370,7 +394,9 @@ export class Outbox {
     }
     const [address, domain] = recipientKeys(current.to);
     const first = !current.thread;
-    const key = first ? "email-" + fingerprint(address) : "reply-" + current.id + "-" + current.sent.length;
+    // An incoming message gets one answer, however often it is drafted.
+    const key = first ? "email-" + fingerprint(address) : "reply-" + (current.answering
+      ? fingerprint([account, current.thread, current.answering]) : current.id + "-" + current.sent.length);
     this.#db.releaseFailed("outreach-" + key);
     if (!this.#db.claimOutreach(key, current.label, at, dailySends)) {
       if (this.#db.hasDelivery("outreach-" + key)) this.#stop(current, "This delivery has already been attempted.");
