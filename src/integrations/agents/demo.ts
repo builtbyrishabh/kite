@@ -1,9 +1,36 @@
 import { z } from "zod";
 import type { AgentProvider } from "../../core/ports.ts";
 import { mentionsCompany } from "../../core/opening-key.ts";
+import type { Proposal } from "../../core/setup.ts";
+
+function demoBrief(text: string) {
+  const lines = text.split("\n").map(line => line.trim().replace(/^[-*•]\s+/, ""))
+    .filter(line => line && !line.includes("[contact omitted]"));
+  const skills = [...new Set(text.match(/\b(?:SEO|TypeScript|Python|React|JavaScript|Figma|Excel|SQL)\b/gi))];
+  const evidence: string[] = [];
+  const experience: Proposal["cv"]["experience"] = [];
+  const education: string[] = [];
+  let role: (typeof experience)[number] | undefined;
+  for (const line of lines) {
+    if (line.length <= 200 && /\b(?:college|university|bsc|msc|phd)\b/i.test(line)) {
+      education.push(line);
+      role = undefined;
+    } else if (line.length <= 200 && /\b(?:engineer|developer|designer|manager|analyst|writer|consultant)\b/i.test(line) &&
+        /\b(?:19|20)\d\d\b/.test(line)) {
+      role = { heading: line, bullets: [] };
+      experience.push(role);
+    } else if (/^(?:Built|Led|Created|Designed|Reduced|Delivered|Managed|Improved) /i.test(line)) {
+      evidence.push(line);
+      role?.bullets.push(line);
+    }
+  }
+  const headline = lines[0]?.slice(0, 140) ?? "";
+  const offer = lines.find(line => /^(?:I|We) /i.test(line)) ?? evidence[0] ?? headline;
+  return { headline, skills, evidence, offer, keywords: skills, cv: { experience, education } };
+}
 
 const packet = z.object({
-  role: z.string().optional(), kind: z.string().optional(), question: z.string().optional(), brief: z.string().optional(),
+  text: z.string().optional(), role: z.string().optional(), kind: z.string().optional(), question: z.string().optional(), brief: z.string().optional(),
   listing: z.object({ company: z.string(), title: z.string(), description: z.string() }).optional(),
   profile: z.object({ skills: z.array(z.string()) }).optional(),
   experience: z.array(z.object({ bullets: z.array(z.string()) })).optional(),
@@ -11,12 +38,44 @@ const packet = z.object({
   evidence: z.array(z.string()).optional(),
   openings: z.array(z.object({ company: z.string(), title: z.string() })).optional(),
   work: z.string().optional(),
+  company: z.string().optional(), example: z.string().optional(), reply: z.string().optional(),
+  pages: z.array(z.object({ text: z.string() })).optional(), quote: z.string().optional(),
 });
 
 const sampleReview = z.object({
   body: z.string().optional(), subject: z.string().optional(), letter: z.string().optional(),
   answers: z.array(z.string()).optional(), cv: z.object({ summary: z.string() }).optional(),
 });
+
+const sampleCountries = Object.entries({ "United States": "US", "United Kingdom": "GB", Canada: "CA", Ireland: "IE", "New Zealand": "NZ" });
+
+// Every sample website names one job that people still do by hand.
+function readSampleSite(company: string, pages: { text: string }[]) {
+  const lines = pages.flatMap(({ text }, page) => text.split("\n").map(line => ({ line, page })));
+  const manual = lines.find(({ line }) => line.includes("by hand"));
+  const [seat] = lines.flatMap(({ line }) =>
+    sampleCountries.filter(([name]) => line.replace(/\.$/, "").endsWith(name)).map(([, code]) => ({ line, code })));
+  return {
+    fit: !!manual, reason: manual ? "They describe manual work that the offer replaces." : "Their website describes no matching work.",
+    need: manual ? company + " still does this work by hand and could hand part of it to software." : "",
+    quote: manual?.line ?? "", page: manual?.page ?? 0,
+    country: seat?.code ?? "", countryQuote: seat?.line ?? "",
+  };
+}
+
+function sampleEmail(company: string, quote: string, example: string) {
+  const retry = /retry/i.test(example);
+  return {
+    subject: retry ? "Failed steps at " + company : "Search at " + company,
+    bodies: [
+      `Hello,\n\nYour website says: “${quote}” I work on this kind of problem. ${example}\n\n`
+        + (retry ? "Which failed step costs your team the most time?" : "Which question does your team look up most often?"),
+      retry ? "One idea that works without new software: note for a week which steps fail and why. The most common reason is usually the best one to fix first."
+        : "One idea that works without new software: note the questions your team looks up for a week. The most common ones are the best place to start.",
+      "If this becomes useful later, a small demo with a few of your own examples would show whether it fits.",
+    ],
+  };
+}
 
 const recoverySummary = "Full-stack engineer building recovery tools for AI workflows. Shipped a Next.js dashboard for operators and wrote TypeScript tests that replayed interrupted runs before release.";
 function supportsRecovery(facts: string[]) {
@@ -32,7 +91,7 @@ export function demoAgent(): AgentProvider {
     async run(request, signal, onEvent) {
       signal.throwIfAborted();
       onEvent?.("started");
-      const { role, kind, listing, evidence, openings, work, question, letter, questions, profile, experience, brief } = packet.parse(request.input);
+      const { text, role, kind, listing, evidence, openings, work, question, letter, questions, profile, experience, brief, company, example, reply, pages, quote: siteQuote } = packet.parse(request.input);
       const description = listing?.description ?? "";
       const firstLine = description.split(/(?<=[.?!])\s+/)[0]!;
       const quote = (firstLine.length >= 12 ? firstLine : description).slice(0, 250).trim();
@@ -46,6 +105,14 @@ export function demoAgent(): AgentProvider {
         ? "I’d help operators see when it’s safe to retry a failed task."
         : "I’d let researchers check an answer against its source without leaving the results page.";
       onEvent?.("completed");
+      if (role === "client-research" && company && pages) return readSampleSite(company, pages);
+      if (role === "pitch" && company && siteQuote && example) return sampleEmail(company, siteQuote, example);
+      if (role === "answer" && reply && example) {
+        return {
+          body: `Thank you for the reply. The closest project I can describe is this one. ${example}\n\nWhat should a first demo show your team?`,
+          decide: /availab/i.test(reply) ? ["When could you start, and how much time do you have each week?"] : [],
+        };
+      }
       if (role === "introduction" && listing) {
         const question = kind === "follow-up" ? "Is there a next step I can help with?"
           : kind === "pitch" ? workflow ? "Which failure should the first demo handle?" : "What should the first demo show?"
@@ -86,6 +153,7 @@ export function demoAgent(): AgentProvider {
           experience: experience.map(role => role.bullets.slice(0, 3).map((_, i) => i)) } };
       }
       if (role === "recruiter") {
+        if (text) return demoBrief(text);
         const query = question?.toLowerCase() ?? "";
         const names = openings?.filter(j => mentionsCompany(query, j.company)) ?? [];
         const named = names.length === 1 ? openings!.indexOf(names[0]!) : -1;
@@ -134,7 +202,7 @@ export function demoAgent(): AgentProvider {
         const summary = copy.cv?.summary;
         const summaryMatches = !summary || (summary === recoverySummary && supportsRecovery(evidence)) ||
           evidence.slice(1).some(fact => fact.includes(summary));
-        if ((copy.body && /^(?:For |I’m following up on my note about )/.test(copy.body) && supported(copy.body)) ||
+        if ((copy.body && /^(?:For |I’m following up on my note about |Hello,|Thank you for the reply\.)/.test(copy.body) && supported(copy.body)) ||
           (copy.answers && (!copy.letter || copy.letter.startsWith("I’d ") && supported(copy.letter)) &&
             copy.answers.every(supported) && summaryMatches)) {
           return { verdict: "pass", summary: "The sample uses a confirmed example to show how the applicant would approach the work.", findings: [] };

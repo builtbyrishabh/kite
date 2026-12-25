@@ -12,15 +12,19 @@ import { initialSettings, readSettings } from "../src/core/model.ts";
 import { outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
 import { Store } from "../src/storage/store.ts";
 
+import { optOutLine } from "../src/core/outgoing-text.ts";
+
+const sample = initialSettings("demo", true);
+const footer = "\n" + sample.clients.address + "\n" + optOutLine;
 const item: Outgoing = {
   id: crypto.randomUUID(), version: crypto.randomUUID(), kind: "pitch",
   owner: { type: "prospect", id: "example.test" }, label: "Cloud Loom",
   to: "hello@example.test", source: "https://example.test/contact",
   messages: [
-    { subject: "Search", body: "Could I help?\nAlex", after: 0 },
-    { subject: "Search demo", body: "Would a demo help?\nAlex", after: 4 },
+    { subject: "Search", body: "Could I help?\nAlex" + footer, after: 0 },
+    { subject: "Search demo", body: "Would a demo help?\nAlex" + footer, after: 4 },
   ],
-  attachments: false, proof: "I built a search assistant.", state: "waiting", sent: [], createdAt: 1,
+  attachments: false, proof: sample.profile.evidence[0]!, state: "waiting", sent: [], createdAt: 1,
 };
 
 test("approval binds the mailbox, recipient, exact sequence, files, thread and version", () => {
@@ -28,7 +32,7 @@ test("approval binds the mailbox, recipient, exact sequence, files, thread and v
   assert.notEqual(outgoingFingerprint(item, "other"), original);
   for (const change of [
     { to: "hi@example.test" }, { attachments: true }, { resumeId: crypto.randomUUID() },
-    { thread: "another" }, { version: crypto.randomUUID() }, { messages: item.messages.slice(0, 1) },
+    { proof: "updated" }, { source: "another" }, { answering: "new" }, { thread: "another" }, { version: crypto.randomUUID() }, { messages: item.messages.slice(0, 1) },
   ]) assert.notEqual(outgoingFingerprint({ ...item, ...change }, "account"), original);
   for (const [index, message] of item.messages.entries()) {
     for (const change of [{ subject: message.subject + " " }, { body: message.body + "\n" }, { after: message.after + 1 }]) {
@@ -54,7 +58,7 @@ test("only bounded messages, approvals and briefs cross the command boundary", (
   const edit = { type: "editOutgoing", id, version, messages };
   const approval = { id, fingerprint: outgoingFingerprint(item, "account") };
   const approve = { type: "approve", items: [approval] };
-  const brief = { type: "readBrief", text: "a".repeat(60_000) };
+  const brief = { type: "readBrief", provider: "demo", text: "a".repeat(60_000) };
   for (const value of [edit, approve, brief, { type: "prospect", id: "example.test", stage: "won" }]) {
     assert.deepEqual(commands.parse(value), value);
     assert.ok(!commands.safeParse({ ...value, extra: true }).success);
