@@ -143,6 +143,7 @@ export function demoAgent(): AgentProvider {
       }
       if (role === "answer" && reply && example) {
         return {
+          leaveAlone: false,
           body: `The closest project is this one. ${example}`
             + (/availab/i.test(reply) ? "\n\nI still have to check my availability and will confirm it separately." : ""),
           decide: /availab/i.test(reply) ? ["When could you start, and how much time do you have each week?"] : [],

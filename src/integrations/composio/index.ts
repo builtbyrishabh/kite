@@ -1,7 +1,6 @@
 import { readJson, ResponseTooLarge } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
-import { optedOut } from "./optout.ts";
-import { messageLimit, replyText } from "./replies.ts";
+import { messageLimit, optedOut, replyText } from "./replies.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { pdfBytes } from "../../core/commands.ts";
@@ -148,7 +147,9 @@ function deliveryStatus(message: Metadata) {
 
 const noReply = /^(?:no-?|donot)reply@/i;
 
-function inbound(text: string, subject: string, automated: boolean): ThreadStatus {
+function inbound(message: Metadata, text: string, subject: string, automated: boolean): ThreadStatus {
+  const answer = text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject);
+  if (optedOut(answer, message.messageText ?? "")) return "optout";
   if (automated) return "acknowledged";
   if (/\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject) ||
       /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
@@ -158,8 +159,8 @@ function inbound(text: string, subject: string, automated: boolean): ThreadStatu
 
 const priority: ThreadStatus[] = ["bounced", "optout", "declined", "reply", "screening", "unclear", "acknowledged", "none"];
 
-// "answerable" is about the latest message, "complete" about every message.
-type ThreadScan = { state: ThreadState; complete: boolean; answerable: boolean; remaining: number };
+// "tied" means that several messages share the newest time.
+type ThreadScan = { state: ThreadState; complete: boolean; tied: boolean; remaining: number };
 
 function updateThread(scan: ThreadScan, messages: Metadata[]) {
   const { state } = scan;
@@ -180,8 +181,7 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     const subject = subjectOf(message);
     const automated = automatic.test(subject) || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
       (noReply.test(from) && receiptSubject.test(subject));
-    const request = delivery ? undefined : optedOut(text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject), message.messageText!);
-    const status = delivery ?? (request === "optout" ? request : inbound(text, subject, automated));
+    const status = delivery ?? inbound(message, text, subject, automated);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
     if (status === "bounced") return;
     if (delivery || automated || noReply.test(from)) continue;
@@ -189,8 +189,8 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
     else if (!state.latest || at > state.latest.at) {
       state.latest = { id, at, from, text: text.slice(0, 8000) };
-      scan.answerable = request !== "unsure";
-    } else if (at === state.latest.at && id !== state.latest.id) scan.answerable = false;
+      scan.tied = false;
+    } else if (at === state.latest.at && id !== state.latest.id) scan.tied = true;
   }
 }
 
@@ -371,7 +371,7 @@ export function createComposio(options?: Options): MailAdapter {
     reply: (thread, message, signal) => execute({ thread }, message, signal),
     async readThread(thread, signal) {
       checkThread(thread);
-      const scan: ThreadScan = { state: { status: "none" }, complete: true, answerable: true, remaining: 512_000 };
+      const scan: ThreadScan = { state: { status: "none" }, complete: true, tied: false, remaining: 512_000 };
       const stop = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
       const seen = new Set<string>();
       let count = 0;
@@ -400,8 +400,8 @@ export function createComposio(options?: Options): MailAdapter {
         if (token) seen.add(token);
       } while (token);
       if (empty) throw new Error("Thread unavailable.");
-      // Never present an older message as the latest when the order is uncertain, or prepare an answer to a likely opt-out.
-      return scan.complete && scan.answerable ? scan.state : { status: scan.state.status };
+      // Never present an older message as the latest when the order is uncertain.
+      return scan.complete && !scan.tied ? scan.state : { status: scan.state.status };
     },
     async deliveryFailures(targets, signal) {
       const failed = new Set<string>();
