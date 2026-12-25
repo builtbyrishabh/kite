@@ -135,6 +135,30 @@ test("opt-out blocks colleagues and bounce blocks aliases", async t => {
   }
 });
 
+// Reads the conversation through the live Gmail adapter, with an answer that never left this machine.
+function gmail(t: TestContext, f: ReturnType<typeof setup>, answer: () => Response) {
+  t.mock.method(globalThis, "fetch", async () => answer());
+  const { readThread } = createComposio({ apiKey: "test-key", userId: "user", connectedAccountId: "ca_test", digestRecipient: "owner@example.test" });
+  f.mail.readThread = readThread;
+}
+
+function inbound(messageId: string, messageText: string, sender = "team@example.test") {
+  return { messageId, messageText, sender, labelIds: ["INBOX"], subject: "Re: Hello", messageTimestamp: "2026-04-01T10:00:00Z" };
+}
+
+test("an opt-out above a full signature blocks the address and the company for good", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  gmail(t, f, () => Response.json({ successful: true, data: { messages: [inbound("ab",
+    "Please do not contact me anymore.\n\nMarta Quill\nOperations Lead\nNorth Harbour Ltd\n+1 555 0142", "marta@harbour.test")] } }));
+  f.advance(4);
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+  assert.match(f.app.snapshot().outbox[0]?.stopped ?? "", /not to be contacted/);
+  for (const key of ["team@example.test", "example.test", "marta@harbour.test", "harbour.test"]) assert.ok(f.store.suppressed([key]), key);
+});
+
 test("five claims in a rolling day, including across clock rollback", async t => {
   const f = setup(t);
   await f.approve(...Array.from({ length: 6 }, (_, i) => f.add("team@company" + i + ".test")));

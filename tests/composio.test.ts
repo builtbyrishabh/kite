@@ -503,6 +503,70 @@ test("only marked history disappears, including localized attribution lines", as
   }
 });
 
+const footer = "This is a sales email. Reply “no” and I won't write again.";
+
+test("a clear request to be left alone is an opt-out above any signature, and an answer with similar words is not", async t => {
+  let messageText = "";
+  t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
+  for (messageText of [
+    "Please do not contact me anymore.\n\nMarta Quill\nOperations Lead\nNorth Harbour Ltd\n+1 555 0142",
+    "Unsubscribe\n\nBest regards,\nJonas Field\nHead of Operations\nLantern Works Ltd\n12 Mill Lane, Example City",
+    "Hi Alex, please take me off your list. Thanks",
+    "Could you please remove us from your mailing list?\n\nKind regards,\nIda Sommer | Office Manager\nPaper Boat Studio",
+    "Stop sending me emails.\n\nSent from my iPhone",
+    "Not interested. Please don't email us again, and delete my address from your records.",
+    "I don't want to receive any more emails from you.\n\n--\nTomas Reed\nFounder, Reed & Pine",
+    "We would like to opt out of further messages.\n\nWarm regards\nOffice team\nBlue Fern Clinic\nMon–Fri 9:00–17:00\nwww.bluefern.example",
+    "I would appreciate it if you did not contact us again.",
+    "No thanks. Take our company off your list and never write to us again.",
+    "Leave me alone.",
+    "Please cease all further contact.\n\nRuth Hale\nGeneral Counsel\nHale & Co\nThis email is confidential and intended only for the recipient.",
+    "Thank you for thinking of us, but we have a team for this already and would ask you to kindly refrain from\nemailing us in the future.",
+    "Kindly unsubscribe office@example.test from your emails, thank you.",
+    "This is spam!! Do not write to us any more!!\nDIRECTOR\nEXAMPLE FREIGHT",
+    "Not interested. Unsubscribe.", "Unsubscribe - we have a team", "Please stop contacting us, we already have a team.", "Not for us. Please stop.",
+    "<div>Please do not contact me anymore.</div><div>Marta Quill<br>Operations Lead<br>North Harbour<br>+1 555 0142</div><blockquote>Hello</blockquote>",
+  ]) assert.equal((await createComposio(options).readThread("abc", signal)).status, "optout", messageText);
+  for (messageText of [
+    "Please don't stop here, tell me more!",
+    "We don't want to unsubscribe from your updates, please send the next one.",
+    "Do not contact me by phone, email is best.",
+    "Sounds good, what would it cost?\n\n" + footer,
+    "Yes, let's talk on Monday.\n\nDana\nYou receive this email because you signed up for our newsletter.\nUnsubscribe | Manage preferences\n" +
+      "If you no longer wish to receive these emails, please unsubscribe.",
+    "Can you build an unsubscribe page? Ours never removes people from the list.",
+    "Please remove me from the CC and write to Dana instead.",
+    "Please don't email me the file, share a link instead.",
+    "No, Tuesday doesn't work. How about Thursday?",
+    "Stop by our office on Monday if you are in town.",
+    "Please don't contact us before January, we are moving offices. After that, gladly.",
+    "We want customers to be able to opt out of text messages. Is that something you do?",
+    "Our last agency would not stop emailing us, so one weekly update is enough.",
+    "Don't write to us at hello@example.test, Dana is the right person: dana@example.test",
+    "Never email passwords, please use our portal. Otherwise we are in.",
+    "Customers don't contact us any more since the redesign. Can you help?", "Please don't contact users without asking us.",
+    "Please ignore and delete my last email.", "We want to stop receiving spam. Can you help?", "Please do not hesitate to contact me again.",
+    "Interesting.\n> " + footer + "\n> Remove me from your list\nHow much is it?",
+  ]) {
+    const { status, latest } = await createComposio(options).readThread("abc", signal);
+    assert.deepEqual([status, latest?.id], ["reply", "ab"], messageText);
+  }
+});
+
+test("a request that may have a limit ends the follow-ups without an answer until the person writes again", async t => {
+  let messages: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages } }));
+  const read = () => createComposio(options).readThread("abc", signal);
+  for (const messageText of ["Stop emailing me, call me.", "Please don't write to us, Dana handles this.",
+    "Do not email me again, write to dana@example.test", "If you only sell something, please don't contact me again.",
+    "Please do not send emails to this address, it is not monitored."]) {
+    messages = [{ ...incoming, messageId: "aa", messageTimestamp: "2026-03-01T10:00:00Z", messageText: "Tell me more." }, { ...incoming, messageText }];
+    assert.deepEqual(await read(), { status: "reply" }, messageText);
+  }
+  messages.push({ ...incoming, messageId: "bc", messageTimestamp: "2026-05-01T00:00:00Z", messageText: "One question about your work." });
+  assert.equal((await read()).latest?.id, "bc");
+});
+
 test("the emulator rejects extra fields on serialized reads and replies", async t => {
   const adapter = createComposio();
   const thread = (await adapter.sendOutreach!(application, signal)).threadId!;
@@ -570,7 +634,8 @@ test("hostile mail at the size limit stays within a second of CPU time", async t
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
   const adapter = createComposio(options);
   const start = process.cpuUsage();
-  for (const shape of [".", "!", " ", "On 1 wrote ", "<div>", "From: team\n", "Am 1 schrieb ", "No\n", "remove me "]) {
+  for (const shape of [".", "!", " ", "On 1 wrote ", "<div>", "From: team\n", "Am 1 schrieb ", "No\n", "remove me ",
+    "please ", "I want you to ", "please remove a@", "please don't email us and "]) {
     messageText = shape.repeat(Math.ceil(64_000 / shape.length)).slice(0, 63_999) + "x";
     await adapter.readThread!("abc", signal);
   }
