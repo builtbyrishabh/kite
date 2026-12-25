@@ -101,6 +101,7 @@ export class Kite {
   #controller?: AbortController;
   #busy = "";
   #outbox: Outbox;
+  #closing = false;
   #active?: Role;
   #providers: Snapshot["providers"];
   #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
@@ -292,14 +293,16 @@ export class Kite {
   }
 
   async close() {
+    this.#closing = true;
     this.cancel();
     for (const check of this.#checks.keys()) check.abort();
-    await Promise.allSettled(this.#checks.values());
+    await Promise.allSettled([this.#outbox.idle, ...this.#checks.values()]);
   }
 
   async tick() {
-    if (this.#outbox.busy) return;
+    if (this.#closing || this.#outbox.busy) return;
     await this.#outbox.sendDue();
+    if (this.#closing) return;
     if (this.#session.expire(this.#deps.now())) this.#deps.changed();
     if (this.#controller) return;
     const settings = this.#db.settings();
@@ -330,6 +333,7 @@ export class Kite {
 
   async #run(work: (signal: AbortSignal) => Promise<ActionResult | void>,
     { local = false, record = true } = {}): Promise<ActionResult> {
+    if (this.#closing && !local) return { error: "Kite is closing." };
     const controller = new AbortController();
     if (!local) this.#controller = controller;
     try {
@@ -368,7 +372,6 @@ export class Kite {
         this.#outbox.invalidate(item => signature || !settings.profile.evidence.includes(item.proof) ||
           (client && item.kind !== "application"), "Your signature, example or permission changed. Prepare a new message.");
         outdateDrafts(this.#db, settings.profile, previous.profile);
-        if (previous.profile.skills.some(skill => !settings.profile.skills.includes(skill))) this.#outbox.checkSkills(settings);
       }
       this.#db.configure(settings);
       if (previous && previous.profile.name !== settings.profile.name) this.#db.setApplicationResume(null);

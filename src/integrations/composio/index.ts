@@ -226,7 +226,7 @@ export function createComposio(options?: Options): MailAdapter {
         }
         if (response.status === 429) {
           const seconds = Number(response.headers.get("retry-after"));
-          const delay = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 900_000;
+          const delay = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 86_400) * 1000 : 900_000;
           throw new MailNotSent("Composio reached its rate limit, so Kite will try again later.", delay);
         }
       }

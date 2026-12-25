@@ -196,11 +196,17 @@ async function start() {
   createWindow();
   app.on("activate", () => window ? show() : createWindow());
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.once("before-quit", event => {
+  let readyToQuit = false;
+  app.on("before-quit", event => {
+    if (readyToQuit) return;
     event.preventDefault();
+    if (quitting) return;
     quitting = true;
     clearInterval(timer);
-    void engine.close().then(() => app.quit());
+    void engine.close().then(() => {
+      readyToQuit = true;
+      app.quit();
+    });
   });
   app.on("will-quit", () => database.close());
   powerMonitor.on("resume", tick);
