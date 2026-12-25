@@ -114,7 +114,7 @@ const receiptSubject = /^(?:thank(?:s| you) for applying|application (?:received
 
 function senderAddress(message: Metadata) {
   const sender = (message.sender || header(message, "from")).trim();
-  return /<([^<>]+)>$/.exec(sender)?.[1] ?? sender;
+  return (/^[^<>\r\n]*<([^<>]+)>$/.exec(sender)?.[1] ?? sender).toLowerCase();
 }
 
 function subjectOf(message: Metadata) {
@@ -169,8 +169,9 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
     if (status === "acknowledged") continue;
     const id = message.messageId;
-    if (!id || at <= 0) scan.complete = false;
-    else if (!state.latest || at > state.latest.at) state.latest = { id, at, text: text.slice(0, 8000) };
+    const from = senderAddress(message);
+    if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
+    else if (!state.latest || at > state.latest.at) state.latest = { id, at, from, text: text.slice(0, 8000) };
   }
 }
 

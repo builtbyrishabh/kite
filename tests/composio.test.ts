@@ -32,7 +32,8 @@ test("the emulator sends, drafts and reads a deterministic reply without network
   assert.ok(threadId);
   const state = await adapter.readThread!(threadId, signal);
   assert.equal(state.status, "reply");
-  assert.ok(state.latest?.text);
+  assert.equal(state.latest?.from, "team@example.test");
+  assert.ok(state.latest.text);
   assert.ok(state.latest.at > before);
   assert.deepEqual(await adapter.readThread!(threadId, signal), state);
   assert.equal((await adapter.reply!(threadId, application, signal)).threadId, threadId);
@@ -258,7 +259,7 @@ test("plain outreach and replies use one addressed write each and confirm the co
 
 test("thread reads select the newest human message across pages and remove quoted history", async t => {
   const adapter = createComposio(options);
-  const inbound = { labelIds: ["INBOX"], messageId: "a1", messageTimestamp: "2026-04-01T10:00:00Z" };
+  const inbound = { sender: "team@example.test", labelIds: ["INBOX"], messageId: "a1", messageTimestamp: "2026-04-01T10:00:00Z" };
   const requests: unknown[] = [];
   t.mock.method(globalThis, "fetch", async (request: Request) => {
     requests.push((await request.json()).arguments);
@@ -267,21 +268,21 @@ test("thread reads select the newest human message across pages and remove quote
       { ...inbound, messageTimestamp: new Date(1900000000000).toISOString(), labelIds: ["SENT"], messageText: "Reply no" },
       { ...inbound, messageTimestamp: new Date(1900000000000).toISOString(), subject: "Automatic reply: Interview", messageText: "Away" },
     ] } : { messages: [
-      { ...inbound, messageId: "a2", messageTimestamp: new Date(1800000000000).toISOString(),
+      { ...inbound, sender: "Sam <SAM@Example.test>", messageId: "a2", messageTimestamp: new Date(1800000000000).toISOString(),
         messageText: "Can we talk?\r\nOn Tue, 1 Apr 2026, Alex <alex@example.test> wrote:\r\n> Reply no to unsubscribe" },
       { ...inbound, messageText: "Earlier still" },
     ] };
     return Response.json({ successful: true, data });
   });
   assert.deepEqual(await adapter.readThread!("abc", signal), {
-    status: "reply", latest: { id: "a2", at: 1800000000000, text: "Can we talk?" },
+    status: "reply", latest: { from: "sam@example.test", id: "a2", at: 1800000000000, text: "Can we talk?" },
   });
   assert.deepEqual(requests, [{ thread_id: "abc", user_id: "me" }, { thread_id: "abc", user_id: "me", page_token: "more" }]);
 });
 
 test("opt-outs outrank declines and replies, but never bounces or our quoted footer", async t => {
   const adapter = createComposio(options);
-  const message = { labelIds: ["INBOX"], messageId: "ab", messageTimestamp: "2026-04-01T10:00:00Z" };
+  const message = { sender: "sam@example.test", labelIds: ["INBOX"], messageId: "ab", messageTimestamp: "2026-04-01T10:00:00Z" };
   const messages = [{ ...message, messageText: "Please reply no if unsure." }];
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages } }));
   const read = () => adapter.readThread!("abc", signal);
@@ -300,7 +301,7 @@ test("opt-outs outrank declines and replies, but never bounces or our quoted foo
   assert.equal((await read()).status, "bounced");
   messages.splice(0, messages.length, { ...message, messageText: "x".repeat(9000) + ". Please remove me" });
   assert.deepEqual(await read(), { status: "optout",
-    latest: { id: "ab", at: Date.parse(message.messageTimestamp), text: "x".repeat(8000) } });
+    latest: { from: "sam@example.test", id: "ab", at: Date.parse(message.messageTimestamp), text: "x".repeat(8000) } });
 });
 
 test("missing labels, malformed headers and repeated page tokens fail without exposing mail", async t => {
@@ -321,6 +322,17 @@ test("missing labels, malformed headers and repeated page tokens fail without ex
 
 const incoming = { messageId: "ab", messageTimestamp: "2026-04-01T10:00:00Z", labelIds: ["INBOX"],
   sender: "dana@example.test", subject: "Re: Project", payload: {}, preview: {} };
+
+test("no reply target is offered when the latest sender is missing or ambiguous", async t => {
+  let sender = "";
+  t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [
+    { ...incoming, messageText: "Earlier" },
+    { ...incoming, sender, messageId: "bc", messageTimestamp: "2026-05-01T00:00:00Z", messageText: "Hello" },
+  ] } }));
+  for (sender of ["", "Dana", "Dana <bad>", "A <a@example.test>, B <b@example.test>"]) {
+    assert.deepEqual(await createComposio(options).readThread!("abc", signal), { status: "reply" });
+  }
+});
 
 test("missing inbound text is unavailable even with a preview", async t => {
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [incoming] } }));
