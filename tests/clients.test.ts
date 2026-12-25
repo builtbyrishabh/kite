@@ -913,7 +913,7 @@ test("someone who only looks for clients gets a pass at every interval, without 
   const runs = () => f.store.list("client_runs").length;
   await f.app.tick();
   assert.equal(runs(), 1);
-  assert.match(f.app.snapshot().team.scout.next ?? "", /^Look for clients at /);
+  assert.equal(f.app.snapshot().team.scout.next?.text, "Look for clients");
   f.advance(6 * hour - 1);
   await f.app.tick();
   assert.equal(runs(), 1);

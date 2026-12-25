@@ -83,15 +83,14 @@ function teamActivity(activity: Snapshot["activity"], busy: string, active: Role
     const last = activity.find(row => row.role === role);
     return {
       now: active === role ? busy : undefined,
-      last: last && { text: last.title + " · " + last.detail, at: last.at },
+      last: last && { text: last.title === roles[role].name ? last.detail : last.title + " · " + last.detail, at: last.at },
     };
   }
   const team: Snapshot["team"] = {
     recruiter: status("recruiter"), scout: status("scout"), researcher: status("researcher"),
     writer: status("writer"), cv: status("cv"), reviewer: status("reviewer"),
   };
-  const [next] = Object.entries(plans).flatMap(([task, at]) => at === null ? [] : [{ task, at }]).sort((a, b) => a.at - b.at);
-  if (next) team.scout.next = next.task + " at " + new Date(next.at).toLocaleTimeString([], { timeStyle: "short" });
+  team.scout.next = Object.entries(plans).flatMap(([text, at]) => at === null ? [] : [{ text, at }]).sort((a, b) => a.at - b.at)[0];
   return team;
 }
 

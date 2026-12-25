@@ -6,7 +6,7 @@ import { unsaved } from "./unsaved.ts";
 import { useState } from "react";
 import { ArrowLeft, ArrowUpRight, Check, CircleCheck, Clipboard, FileText, Mail, MapPin, MessageCircle, ScanSearch, ShieldCheck, TriangleAlert } from "lucide-react";
 import { stageSchema, type Opportunity, type Stage } from "../core/model.ts";
-import { Avatar, FitLabel, Save, Section, date, pay, stageLabel, useKite } from "./ui.tsx";
+import { Avatar, FitLabel, Save, Section, date, day, pay, stageLabel, useKite } from "./ui.tsx";
 import { ApplicationDocuments, defaultRequest, type Brief } from "./documents.tsx";
 
 function Overview({ job, contact }: { job: Opportunity; contact: () => void }) {
@@ -45,8 +45,8 @@ function Overview({ job, contact }: { job: Opportunity; contact: () => void }) {
           <dt>Type</dt><dd>{job.kind === "unknown" ? "Unspecified" : job.kind}</dd>
           <dt>Workplace</dt><dd>{job.workMode}</dd>
           <dt>Found</dt><dd>{date(job.firstSeen)}</dd>
-          {(job.publishedAt || job.updatedAt) && <><dt>{job.publishedAt ? "Posted" : "Updated"}</dt><dd>{new Date(job.publishedAt ?? job.updatedAt!).toLocaleDateString()}</dd></>}
-          {job.expiresAt && <><dt>Expires</dt><dd>{new Date(job.expiresAt).toLocaleDateString()}</dd></>}
+          {(job.publishedAt || job.updatedAt) && <><dt>{job.publishedAt ? "Posted" : "Updated"}</dt><dd>{day(Date.parse(job.publishedAt ?? job.updatedAt!))}</dd></>}
+          {job.expiresAt && <><dt>Expires</dt><dd>{day(Date.parse(job.expiresAt))}</dd></>}
         </dl>
         {job.source.checkable && <><small>{job.withdrawn ? "Closed by the board" : job.verificationFailed ? "Availability unconfirmed" : job.verifiedAt ? "Confirmed open " + date(job.verifiedAt) : "Availability from the search feed"}</small>
           <button className="button" disabled={!!data.busy} onClick={() => void run({ type: "recheck", id: job.id }, "Opening confirmed")}>Recheck availability</button></>}

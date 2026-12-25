@@ -29,9 +29,11 @@ button {
   gap: 7px; background: none; border: 0; padding: 0; border-radius: 7px;
   text-align: left; line-height: 1.38; transition: background .12s, color .12s, box-shadow .12s;
 }
-button:disabled { opacity: .52; cursor: default; }
+button:is(:disabled, [aria-disabled="true"]) { opacity: .52; cursor: default; }
 button:active:not(:disabled) { filter: brightness(.97); }
 :focus-visible { outline: 3px solid #7ab3ec; outline-offset: 2px; }
+/* These receive the focus from code only, so that a screen reader goes on from there. */
+:is(h1, h2)[tabindex="-1"] { outline: 0; }
 img, svg { vertical-align: middle; flex: none; }
 svg.lucide { stroke-width: 1.7; }
 .mark { user-select: none; object-fit: contain; }
@@ -319,6 +321,21 @@ dialog::backdrop { background: #1c304432; }
   .brand { height: 58px; }
   .nav-list button { padding-block: 8px; }
   .profile-btn { padding-block: 13px; margin-top: 10px; }
+}
+/* Zoomed in, the sidebar would take half of the smallest window. Its icons are enough there. */
+@media (max-width: 600px) {
+  .side { width: 58px; padding-inline: 8px; }
+  .brand { justify-content: center; padding: 0; }
+  .brand :is(strong, .spacer, button), .profile-btn .lucide, .top > strong { display: none; }
+  .nav-list button { position: relative; justify-content: center; font-size: 0; gap: 0; padding: 11px 0; }
+  .nav-list .badge { position: absolute; top: 1px; right: 1px; }
+  .profile-btn { justify-content: center; padding-inline: 0; font-size: 0; gap: 0; }
+  .initial { font-size: 14px; }
+  .scan { font-size: 0; gap: 0; padding: 8px; }
+}
+/* A low or zoomed window keeps its height for the page. The recruiter is in the top bar. */
+@media (max-height: 559px) {
+  footer:not(:focus-within) { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }

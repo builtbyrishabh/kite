@@ -66,6 +66,24 @@ async function openProject(page: Page) {
   await button(page, "Overview").click();
 }
 
+async function ask(page: Page, question: string) {
+  await button(page, "Talk to your recruiter").click();
+  const recruiter = page.getByRole("dialog");
+  await recruiter.getByLabel("Ask Kite").fill(question);
+  await button(recruiter, "Send question").click();
+}
+
+// Puts text into a field in the moment its form is saving, before Kite can answer.
+async function typeWhileSaving(field: Locator, text: string) {
+  await field.evaluate(async (element, value) => {
+    if (!(element instanceof HTMLTextAreaElement)) throw new Error("Not a text field");
+    element.form?.requestSubmit();
+    await Promise.resolve();
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(element, value);
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  }, text);
+}
+
 // Your own pages: Business, Searches and sources, Accounts and limits.
 async function openYou(page: Page, ...tabs: string[]) {
   await button(page, "Alex").click();
@@ -96,6 +114,7 @@ test("a confirmed Jobicy keyword adds a contract to the usual scan and can be re
     await button(page, "Remove keyword").waitFor();
     const last = () => page.evaluate(async () => (await window.kite.snapshot()).scans[0]?.sources.find(s => s.id === "demo-jobicy-mcp"));
     assert.equal(await last(), undefined);
+    await button(page, "Jobs").click();
     await button(page, "Scan now").click();
     await button(page, "Clients").click();
     await page.getByText("Fieldstone Studio", { exact: true }).waitFor();
@@ -103,8 +122,9 @@ test("a confirmed Jobicy keyword adds a contract to the usual scan and can be re
     await openYou(page, "Searches and sources", "Boards");
     await button(page, "Remove keyword").click();
     await button(page, "Add to scans").waitFor();
+    await button(page, "Jobs").click();
     await button(page, "Scan now").click();
-    await page.waitForFunction(async () => !(await window.kite.snapshot()).scans[0]?.sources.some(s => s.id === "demo-jobicy-mcp"));
+    await page.getByText("Scan finished").waitFor();
     assert.equal(await last(), undefined);
   });
 });
@@ -142,8 +162,7 @@ test("a recruiter search becomes a verified board application with a separate in
   const launch = workspace(t);
   await launch(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await page.getByLabel("Ask Kite").fill("Find more jobs for my profile.");
-    await button(page, "Send question").click();
+    await ask(page, "Find more jobs for my profile.");
     await button(page, "Find openings").click();
     assert.equal(await button(page, "Follow board").count(), 0);
     await button(page, "Search the web").click();
@@ -196,8 +215,7 @@ test("a recruiter handoff stays editable, then exports only the reviewed CV and 
     await page.setViewportSize({ width: 820, height: 620 });
     const question = "What similar workflow have you shipped?";
     const message = 'Prepare a cover letter and CV for Cirrus Studio and answer "' + question + '" within 200 characters.';
-    await page.getByLabel("Ask Kite").fill(message);
-    await button(page, "Send question").click();
+    await ask(page, message);
     await button(page, "Check brief for Cirrus Studio").click();
     assert.doesNotMatch(await page.getByLabel("Instructions for this job").inputValue(), /similar workflow/);
     assert.equal(await page.getByLabel("Character limit").inputValue(), "200");
@@ -457,14 +475,16 @@ test("Today sends only the emails that were ticked, keeps an unsaved edit and of
     await trellis.getByText("hello@trellisbay.example.test", { exact: true }).waitFor();
     await trellis.getByText("trellisbay.example.test/contact").waitFor();
 
-    await button(trellis, "Edit").click();
+    await button(trellis, "Edit email to Trellis Bay").click();
     const body = trellis.getByLabel("First email");
     const edited = "Congratulations on the launch.\n\n" + await body.inputValue();
     await body.fill(edited);
     assert.equal(await page.getByRole("checkbox", { name: "Trellis Bay" }).isDisabled(), true);
     await page.getByRole("checkbox", { name: "Juniper Weave" }).uncheck();
+    const strong = /(\d+) strong job match/.exec(await page.getByRole("main").innerText())?.[1];
     await button(page, "Jobs").click();
-    await page.getByRole("heading", { name: "Jobs", exact: true }).waitFor();
+    await button(page, "Strong").click();
+    assert.equal(String(await page.locator("main .job-row").count()), strong);
     await page.getByRole("button", { name: /^Today/ }).click();
     assert.equal(await body.inputValue(), edited);
     assert.equal(await page.getByRole("checkbox", { name: "Juniper Weave" }).isChecked(), false);
@@ -478,6 +498,43 @@ test("Today sends only the emails that were ticked, keeps an unsaved edit and of
     assert.deepEqual(await sent(), ["pitch Pine Relay", "reply Pine Relay"]);
     assert.equal(await body.inputValue(), edited);
     assert.equal(await page.evaluate(() => document.querySelector("main")!.scrollWidth <= document.querySelector("main")!.clientWidth), true);
+  });
+});
+
+test("the approval works by keyboard, and what is typed during a save stays", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    page.on("dialog", dialog => void dialog.accept());
+    // Paused, so that an approved email waits instead of going out.
+    await button(page, "Pause everything").press("Enter");
+    await button(page, "Resume").waitFor();
+    const card = (company: string) => page.getByRole("listitem").filter({ has: page.getByRole("checkbox", { name: company, exact: true }) });
+    const focused = (target: Locator) => target.and(page.locator(":focus")).waitFor();
+
+    const edit = button(page, "Edit email to Trellis Bay");
+    await edit.press("Enter");
+    const body = card("Trellis Bay").getByLabel("First email");
+    await focused(body);
+    const original = await body.inputValue();
+    await page.keyboard.press("Control+Home");
+    await page.keyboard.type("Good morning. ");
+    await typeWhileSaving(body, "Dear team. " + original);
+    await page.getByText("Saved. Check it again before you approve it.").waitFor();
+    const saved = await page.evaluate(async () => (await window.kite.snapshot()).outbox.find(item => item.label === "Trellis Bay")?.messages[0]?.body);
+    assert.equal(saved, "Good morning. " + original);
+    assert.equal(await body.inputValue(), "Dear team. " + original);
+    assert.equal(await page.getByText("This email changed while you were editing").count(), 0);
+    await button(page, "Discard edits").press("Enter");
+    await focused(edit);
+
+    const companies = await page.locator(".approval h3").allInnerTexts();
+    await button(page, "Skip email to Juniper Weave").press("Enter");
+    await page.locator(".approval").nth(Math.min(companies.indexOf("Juniper Weave"), companies.length - 2)).locator(":focus").waitFor();
+    await button(page, "Approve and send 1 email").press("Enter");
+    await focused(button(page, "Undo sending to Pine Relay"));
+    await page.keyboard.press("Enter");
+    await page.getByText("Not sent. The email waits for you again.").waitFor();
+    assert.equal(await page.getByRole("checkbox", { name: "Pine Relay" }).isChecked(), false);
   });
 });
 
@@ -505,16 +562,16 @@ test("pause everything, keep unsaved instructions for the scout and speak to the
     await button(page, "Team").click();
     await scout.getByText("Scout settings").click();
     assert.equal(await instructions.inputValue(), "Check for timezone overlap.");
-    await button(page, "Save Scout").click();
+    await typeWhileSaving(instructions, "Check for timezone overlap. Prefer mornings.");
     await page.getByText("Scout updated").waitFor();
+    assert.equal(await instructions.inputValue(), "Check for timezone overlap. Prefer mornings.");
     const saved = await state();
     assert.equal(saved.settings.agents.scout.instructions, "Check for timezone overlap.");
     assert.equal(saved.nextScan, null);
     await page.getByText("Scheduled scans are off").waitFor();
 
     await page.getByRole("button", { name: /^Today/ }).click();
-    await page.getByLabel("Ask Kite").fill("Which job should I look at first?");
-    await button(page, "Send question").click();
+    await ask(page, "Which job should I look at first?");
     await page.getByRole("dialog").getByText(/I’d start with/).waitFor();
     await page.keyboard.press("Escape");
     await button(page, "Find a job or client").click();

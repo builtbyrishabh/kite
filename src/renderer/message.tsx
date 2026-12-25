@@ -3,7 +3,7 @@ import { ArrowUpRight, CircleCheck, Pencil, ShieldAlert, ShieldCheck, Trash2 } f
 import type { Outgoing } from "../core/outbox.ts";
 import type { Snapshot } from "../core/model.ts";
 import type { Review } from "../core/review.ts";
-import { useNextSend } from "./status.tsx";
+import { useFocusAfter } from "./focus.ts";
 import { date, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { useData } from "./workspace.ts";
@@ -13,10 +13,11 @@ export type OutboxItem = Snapshot["outbox"][number];
 type Message = Outgoing["messages"][number];
 
 // Emails being edited, by outbox ID. An email in here has text that is not what Kite would send.
-export const edits = unsaved<{ version: string; messages: Message[] }>();
+type Edit = { version: string; messages: Message[]; saved?: Message[] }; // Saved: the text of the last save, which makes a new version
+export const edits = unsaved<Edit>();
 
 export function SubjectField({ value, change }: { value: string; change: (value: string) => void }) {
-  return <label>Subject<input name="subject" autoComplete="off" required maxLength={180} value={value}
+  return <label>Subject<input name="subject" dir="auto" autoComplete="off" required maxLength={180} value={value}
     onChange={event => change(event.target.value)}/></label>;
 }
 
@@ -24,7 +25,7 @@ export function BodyField({ label, value, limit, change }: {
   label: string; value: string; limit: number; change: (value: string) => void;
 }) {
   const words = value.trim().split(/\s+/).filter(Boolean).length;
-  return <label>{label}<textarea className="mail-field" name="body" required maxLength={limit} value={value}
+  return <label>{label}<textarea className="mail-field" name="body" dir="auto" required maxLength={limit} value={value}
     onChange={event => change(event.target.value)}/>
     <small>{words} {words === 1 ? "word" : "words"}</small></label>;
 }
@@ -44,15 +45,13 @@ export function MessageEditor({ label, value, limit, change, children }: {
 
 const verdicts = { pass: "Checked", revise: "Needs changes", needs_context: "Needs a fact from you" };
 
-export function ReviewResult({ review, reason = "The Reviewer compares the text with your facts before you can approve it.", children }: {
-  review?: Review; reason?: string; children?: ReactNode;
-}) {
+export function ReviewResult({ review, children }: { review?: Review; children?: ReactNode }) {
   const pass = review?.verdict === "pass";
   const Icon = pass ? ShieldCheck : ShieldAlert;
   return <div className={pass ? "check-result passed" : "check-result"}>
     <Icon size={17} aria-hidden/>
     <div className="grow stack">
-      <p><strong>{review ? verdicts[review.verdict] : "Not checked yet"}</strong> · {review ? review.summary : reason}</p>
+      <p><strong>{review ? verdicts[review.verdict] : "Not checked yet"}</strong> · {review?.summary ?? "The Reviewer compares the text with your facts before you can approve it."}</p>
       {!!review?.findings.length && <ul className="bullets">{review.findings.map((finding, i) =>
         <li key={i}>{finding.issue} {finding.evidence}{finding.fix !== finding.issue && " " + finding.fix}</li>)}</ul>}
       {children}
@@ -80,38 +79,44 @@ function Recipient({ item }: { item: OutboxItem }) {
 
 const day = 86_400_000;
 
-// Later than planned when Kite has to try again or the daily limit is reached.
-function goesOut(item: OutboxItem, planned: number, nextSend = 0) {
-  return Math.max(planned, item.retryAt ?? 0, nextSend);
+// When the next message is planned, or later if something holds it up.
+function goesOut({ approval, createdAt, messages, retryAt = 0, sent }: OutboxItem) {
+  const last = sent.at(-1);
+  const next = messages[sent.length];
+  return Math.max(retryAt, last && next ? last.at + next.after * day : approval?.sendAt ?? createdAt);
 }
 
-function timing(item: OutboxItem, index: number, nextSend?: number) {
+// Why an email waits, in the words of the outbox.
+export function reason(item: OutboxItem) {
+  const at = goesOut(item);
+  return item.problem && item.retryAt && at > Date.now() ? `${item.problem} It can go ${moment(at)} at the earliest.` : item.problem;
+}
+
+function timing(item: OutboxItem, index: number) {
   const sent = item.sent[index];
   if (sent) return "Sent " + date(sent.at);
   if (item.state === "stopped" || item.state === "done") return "Not sent";
   const { after } = item.messages[index]!;
-  const last = item.sent[index - 1];
-  if (last) return "Goes out " + date(goesOut(item, last.at + after * day, nextSend)) + " if they haven’t replied";
-  return (after === 1 ? "1 day" : after + " days") + (index === 1 ? " later" : " after that") + " if they haven’t replied";
+  if (index === item.sent.length) return "Goes out " + date(goesOut(item)) + " if there is no answer";
+  return (after === 1 ? "1 day" : after + " days") + (index === 1 ? " later" : " after that") + " if there is no answer";
 }
 
 function SequenceText({ item }: { item: OutboxItem }) {
-  const nextSend = useNextSend();
   const [first, ...followUps] = item.messages;
   if (!first) return null;
   return <div className="mail">
-    <p className="mail-subject"><span className="muted">Subject</span> {first.subject}</p>
-    <p className="mail-body">{first.body}</p>
+    <p className="mail-subject"><span className="muted">Subject</span> <bdi>{first.subject}</bdi></p>
+    <p className="mail-body" dir="auto">{first.body}</p>
     {item.sent[0] && <small>{timing(item, 0)}</small>}
     {followUps.map((message, i) => <details key={i}>
-      <summary>Follow-up {i + 1} <span className="muted">· {timing(item, i + 1, nextSend)}</span></summary>
-      {message.subject !== first.subject && <p className="mail-subject"><span className="muted">Subject</span> {message.subject}</p>}
-      <p className="mail-body">{message.body}</p>
+      <summary>Follow-up {i + 1} <span className="muted">· {timing(item, i + 1)}</span></summary>
+      {message.subject !== first.subject && <p className="mail-subject"><span className="muted">Subject</span> <bdi>{message.subject}</bdi></p>}
+      <p className="mail-body" dir="auto">{message.body}</p>
     </details>)}
   </div>;
 }
 
-function EditSequence({ item, edit }: { item: OutboxItem; edit: { version: string; messages: Message[] } }) {
+function EditSequence({ item, edit }: { item: OutboxItem; edit: Edit }) {
   const { run } = useActions();
   const busy = useData(data => data.busy);
   const { id } = item;
@@ -119,7 +124,9 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: { version: strin
   const [first, ...followUps] = messages;
   const valid = messages.every((message, i) => message.subject.trim() && message.body.trim() &&
     (!i || Number.isInteger(message.after) && message.after >= 1 && message.after <= 365));
-  const dirty = JSON.stringify(messages) !== JSON.stringify(item.messages);
+  const current = JSON.stringify(item.messages);
+  const dirty = JSON.stringify(messages) !== current;
+  const outdated = edit.version !== item.version && JSON.stringify(edit.saved) !== current;
   function hold(next: Message[]) { edits.hold(id, { ...edit, messages: next }); }
   function change(index: number, next: Partial<Message>) {
     hold(messages.map((message, i) => i === index ? { ...message, ...next } : message));
@@ -127,13 +134,14 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: { version: strin
   async function save(event: FormEvent) {
     event.preventDefault();
     if (!valid || busy) return;
-    if (!dirty || await run({ type: "editOutgoing", id, version: item.version, messages }, "Saved. Check it again before you approve it.")) {
-      edits.hold(id, undefined);
-    }
+    const sent = { ...edit, saved: messages };
+    edits.hold(id, sent);
+    // What is typed while this saves stays in the editor.
+    if (!dirty || await run({ type: "editOutgoing", id, version: item.version, messages }, "Saved. Check it again before you approve it.")) edits.clear(id, sent);
   }
   if (!first) return null;
   return <form className="stack mail-edit" onSubmit={event => void save(event)}>
-    {edit.version !== item.version && <p className="warning" role="status">This email changed while you were editing.
+    {outdated && <p className="warning" role="status">This email changed while you were editing.
       Save to use your text, or discard it to see the new version.</p>}
     {/* One conversation has one subject. */}
     <MessageEditor label="First email" limit={3000} value={first} change={next => hold(messages.map((message, i) =>
@@ -162,19 +170,20 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: { version: strin
 function Waiting({ item }: { item: OutboxItem }) {
   const { run } = useActions();
   const busy = useData(data => data.busy);
-  const { id, version, review, problem } = item;
-  const pass = review?.verdict === "pass";
+  const { id, version, review } = item;
+  const problem = reason(item);
+  const email = `${item.kind === "reply" ? "answer" : "email"} to ${item.label}`;
   return <>
-    <ReviewResult review={review} reason={problem}>
-      {item.proof && <details><summary>What the text relies on</summary><p>{item.proof}</p></details>}
+    <ReviewResult review={review}>
+      {item.proof && <details><summary>What the text relies on</summary><p dir="auto">{item.proof}</p></details>}
     </ReviewResult>
-    {pass && problem && <p className="warning">{problem}</p>}
+    {problem && <p className="problem">{problem}</p>}
     <div className="inline wrap">
-      {!pass && <button className="button" disabled={!!busy}
-        onClick={() => void run({ type: "reviewOutgoing", id, version }, "Check finished")}><ShieldCheck size={15} aria-hidden/>Check again</button>}
-      <button className="button" onClick={() => edits.hold(id, { version, messages: item.messages })}><Pencil size={14} aria-hidden/>Edit</button>
-      <button className="link" onClick={() => {
-        if (confirm(`Skip this email to ${item.label}? Kite won’t send it.`)) void run({ type: "stopOutgoing", id }, "Skipped");
+      {review?.verdict !== "pass" && <button className="button" aria-disabled={!!busy} aria-label={`Check again: ${email}`}
+        onClick={() => { if (!busy) void run({ type: "reviewOutgoing", id, version }, "Check finished"); }}><ShieldCheck size={15} aria-hidden/>Check again</button>}
+      <button className="button edit" aria-label={`Edit ${email}`} onClick={() => edits.hold(id, { version, messages: item.messages })}><Pencil size={14} aria-hidden/>Edit</button>
+      <button className="link" aria-label={`Skip ${email}`} onClick={() => {
+        if (confirm(`Skip this ${email}? Kite won’t send it.`)) void run({ type: "stopOutgoing", id }, "Skipped");
       }}>Skip</button>
     </div>
   </>;
@@ -182,23 +191,23 @@ function Waiting({ item }: { item: OutboxItem }) {
 
 function Outcome({ item }: { item: OutboxItem }) {
   const { run } = useActions();
-  const paused = useData(data => data.paused);
-  const nextSend = useNextSend();
-  const { id, approval, createdAt } = item;
-  const problem = item.problem && <p className="warning">{item.problem}</p>;
+  const { id, label, pending } = item;
+  const text = reason(item);
+  const problem = text && <p className="problem">{text}</p>;
   switch (item.state) {
     case "waiting": return <Waiting item={item}/>;
     case "approved": return <>
       {problem}
       <div className="inline wrap">
-        <span>Approved. {paused ? "It waits until you resume Kite." : `Sending ${moment(goesOut(item, approval?.sendAt ?? createdAt, nextSend))}.`}</span>
-        {!item.pending && <button className="button" onClick={() => void run({ type: "undo", id }, "Not sent. The email is waiting for you again.")}>Undo</button>}
+        <span>{pending ? "Being sent now." : problem ? "Approved." : `Approved. Sending ${moment(goesOut(item))}.`}</span>
+        {!pending && <button className="button" aria-label={`Undo sending to ${label}`}
+          onClick={() => void run({ type: "undo", id }, "Not sent. The email is waiting for you again.")}>Undo</button>}
       </div>
     </>;
     case "active": return <>
       {problem}
       <button className="button self" onClick={() => {
-        if (confirm(`Stop the follow-ups to ${item.label}?`)) void run({ type: "stopOutgoing", id }, "Follow-ups stopped");
+        if (confirm(`Stop the follow-ups to ${label}?`)) void run({ type: "stopOutgoing", id }, "Follow-ups stopped");
       }}>Stop follow-ups</button>
     </>;
     case "done": return <>{problem}<p className="inline muted"><CircleCheck size={16} aria-hidden/>Everything in this email is sent.</p></>;
@@ -209,7 +218,7 @@ function Outcome({ item }: { item: OutboxItem }) {
 // One outgoing email with everything there is to know before approving it.
 export function Sequence({ item }: { item: OutboxItem }) {
   const edit = edits.useHeld(item.id);
-  return <div className="stack sequence">
+  return <div className="stack sequence" {...useFocusAfter<HTMLDivElement>(root => root.querySelector<HTMLElement>("textarea, .edit"))}>
     {item.warning && <p className="warning">{item.warning}</p>}
     <Recipient item={item}/>
     {edit ? <EditSequence item={item} edit={edit}/> : <><SequenceText item={item}/><Outcome item={item}/></>}

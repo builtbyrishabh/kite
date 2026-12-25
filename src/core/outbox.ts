@@ -71,7 +71,7 @@ function warningFor(item: Outgoing, history: ReturnType<Store["mailHistory"]>) {
   const prior = history.find(row => keys.includes(row.key) ||
     (company && companyKey(row.label.replace(/^Application · /, "")) === company));
   if (!prior) return;
-  const date = new Date(prior.at).toLocaleDateString("en-GB", { dateStyle: "long" });
+  const date = new Date(prior.at).toLocaleDateString("en-US", { dateStyle: "long" });
   const verb = prior.status === "unknown" ? "may already have emailed" : "already emailed";
   const target = keys.includes(prior.key) ? "this address" : "this company";
   return `Kite ${verb} ${target} on ${date}. Check your Sent folder before you approve.`;
@@ -293,7 +293,7 @@ export class Outbox {
         if (slot && slot > now()) {
           if (this.#limitNotice !== slot) {
             this.#limitNotice = slot;
-            this.#log(item, "Daily outreach limit reached", "The next slot opens at " + new Date(slot).toLocaleString() + ".");
+            this.#log(item, "Daily outreach limit reached", "The next slot opens at " + new Date(slot).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + ".");
             changed();
           }
           break;

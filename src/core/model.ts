@@ -262,7 +262,7 @@ export type Snapshot = {
   paused: boolean;
   sentToday: number;
   clientRun?: ClientRun;
-  team: Record<Role, { now?: string; last?: { text: string; at: number }; next?: string }>;
+  team: Record<Role, { now?: string; last?: { text: string; at: number }; next?: { text: string; at: number } }>;
   discovery: {
     reddit: "off" | "configured" | "locked";
     web: "public" | "configured" | "locked";

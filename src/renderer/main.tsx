@@ -2,14 +2,14 @@ import "./style.css";
 import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  ArrowUp, Bot, BriefcaseBusiness, ChevronRight, CirclePause, Handshake, House, LoaderCircle,
+  ArrowUp, Bot, BriefcaseBusiness, ChevronRight, CirclePause, Handshake, House, LoaderCircle, MessageCircle,
   PanelLeft, RefreshCw, Search, Square, X, type LucideIcon,
 } from "lucide-react";
 import type { Command } from "../core/commands.ts";
 import type { Opportunity } from "../core/model.ts";
 import type { Brief } from "./documents.tsx";
 import { canPrepare } from "../core/freshness.ts";
-import { Today, useNeedsYou } from "./today.tsx";
+import { QueueBadge, QueueProvider, Today } from "./today.tsx";
 import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { latest, receive, useData, useSnapshot } from "./workspace.ts";
@@ -27,14 +27,13 @@ const pages: [Page, LucideIcon][] = [["Today", House], ["Clients", Handshake], [
 function Side({ current, collapse }: { current: Page; collapse: () => void }) {
   const { go } = useActions();
   const name = useData(data => data.settings.profile.name);
-  const { count } = useNeedsYou();
   return <nav className="side" aria-label="Main">
     <div className="brand"><Logo size={34}/><strong>Kite</strong><div className="spacer"/>
       <button className="icon" title="Collapse sidebar" aria-label="Collapse sidebar" onClick={collapse}><PanelLeft size={16}/></button>
     </div>
     <div className="nav-list">{pages.map(([page, Icon]) =>
       <button key={page} onClick={() => go(page)} aria-current={current === page ? "page" : undefined}>
-        <Icon size={17} aria-hidden/>{page}{page === "Today" && count > 0 && <span className="badge">{count}</span>}
+        <Icon size={17} aria-hidden/>{page}{page === "Today" && <QueueBadge/>}
       </button>)}</div>
     <div className="spacer"/>
     <button className="profile-btn" onClick={() => go("You")} aria-current={current === "You" ? "page" : undefined}>
@@ -44,7 +43,7 @@ function Side({ current, collapse }: { current: Page; collapse: () => void }) {
 }
 
 function Top({ page, collapsed, expand, find }: { page: Page; collapsed: boolean; expand: () => void; find: () => void }) {
-  const { run, toast, go } = useActions();
+  const { run, toast, go, chat } = useActions();
   const demo = useData(data => data.demo);
   const busy = useData(data => data.busy);
   const paused = useData(data => data.paused);
@@ -60,8 +59,9 @@ function Top({ page, collapsed, expand, find }: { page: Page; collapsed: boolean
     {paused && <button className="state" onClick={() => go("Today")}><CirclePause size={14} aria-hidden/>Paused</button>}
     {busy ? <button className="button stop" title="Stop" onClick={() => void run({ type: "cancel" })}>
       <LoaderCircle className="spinner" size={15}/><span className="truncate">{busy}</span><Square size={13}/>
-    </button> : <button className="button scan" disabled={!scannable}
+    </button> : (page === "Today" || page === "Jobs") && <button className="button scan" disabled={!scannable}
       onClick={() => void run({ type: "scan" }, "Scan finished")}><RefreshCw size={14}/>Scan now</button>}
+    <button className="icon" onClick={() => chat()} title="Talk to your recruiter (⌘J)" aria-label="Talk to your recruiter"><MessageCircle size={17}/></button>
     <button className="icon" onClick={find} title="Find a job or client (⌘K)" aria-label="Find a job or client"><Search size={17}/></button>
   </header>;
 }
@@ -90,7 +90,12 @@ function Find({ close }: { close: () => void }) {
 
 const questions = unsaved<string>();
 
-function Composer({ focus, job }: { focus?: boolean; job?: Opportunity }) {
+function hint(page: Page, job?: Opportunity) {
+  return job ? `Ask about ${job.company} or request a CV…`
+    : page === "Clients" ? "Ask about client work or which project to pitch…" : "Ask about a role or request a cover letter…";
+}
+
+function Composer({ focus, job, page }: { focus?: boolean; job?: Opportunity; page: Page }) {
   const { chat } = useActions();
   const busy = useData(data => data.busy);
   const key = job?.id ?? "";
@@ -102,14 +107,14 @@ function Composer({ focus, job }: { focus?: boolean; job?: Opportunity }) {
   }
   return <form className="ask" onSubmit={submit}>
     <button type="button" aria-label="Open recruiter" className="icon" onClick={() => chat()}><Logo size={25}/></button>
-    <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => questions.hold(key, e.target.value || undefined)} placeholder={job ? `Ask about ${job.company} or request a CV…` : "Ask about a role or request a cover letter…"} />
+    <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => questions.hold(key, e.target.value || undefined)} placeholder={hint(page, job)} />
     {!focus && <button type="button" className="key" onClick={() => chat()}>⌘ J</button>}
     <button type="submit" className="send" aria-label="Send question" disabled={!text.trim() || !!busy}><ArrowUp size={18}/></button>
   </form>;
 }
 
-function Conversation({ close, job, prepare }: {
-  close: () => void; job?: Opportunity; prepare: (id: string, brief: Brief) => void;
+function Conversation({ close, job, page, prepare }: {
+  close: () => void; job?: Opportunity; page: Page; prepare: (id: string, brief: Brief) => void;
 }) {
   const { data, chat, run, go, show } = useKite();
   const end = useRef<HTMLDivElement>(null);
@@ -119,6 +124,7 @@ function Conversation({ close, job, prepare }: {
     <div className="sheet-body stack">
       <div className="advisor"><Logo/><p>{job ? "Ask about " + job.company + ", who to contact or what to write." : "Find jobs or clients, check a match or prepare an application."} You review each request before writing starts.{data.demo && " Replies here are simulated."}</p></div>
       {!messages.length && <div className="stack">{(job ? ["What should I confirm before applying?", "Who should I contact for this opening?", "Prepare a CV and cover letter for this role."] :
+        page === "Clients" ? ["Which client project should I pitch first?", "Find client projects for my skills.", "Check Reddit for paid work."] :
         ["Which role should I prioritize?", "Find more jobs for my profile.", "Find client projects for my skills.", "Check Reddit for paid work."]).map(q => <button className="button self" key={q} disabled={!!data.busy} onClick={() => chat(q)}>{q}</button>)}</div>}
       {messages.map(c => {
         const next = c.next;
@@ -149,7 +155,7 @@ function Conversation({ close, job, prepare }: {
       {data.busy && <button className="button self" onClick={() => void run({ type: "cancel" })}><LoaderCircle className="spinner" size={14}/>{data.busy} · Stop</button>}
       <div ref={end}/>
     </div>
-    <div className="sheet-foot"><Composer focus job={job}/></div>
+    <div className="sheet-foot"><Composer focus job={job} page={page}/></div>
   </Sheet>;
 }
 
@@ -270,20 +276,20 @@ function App() {
     }
   }
   return <ActionsContext value={actions}><Problem value={notice?.error ? notice.text : undefined}>
-    {configured ? <div className="desktop">
+    {configured ? <QueueProvider><div className="desktop">
       {!collapsed && <Side current={page} collapse={() => setCollapsed(true)}/>}
       <div className="workspace">
         <Top page={page} collapsed={collapsed} expand={() => setCollapsed(false)} find={() => setModal("find")}/>
         <main ref={main}><div className="content"><Suspense>{content()}</Suspense></div></main>
         {(page !== "Team" && page !== "You" || job) &&
-          <footer><div className="content"><Composer job={job}/></div></footer>}
+          <footer><div className="content"><Composer job={job} page={page}/></div></footer>}
       </div>
       {modal === "find" && <Find close={() => setModal(undefined)}/>}
-      {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job} prepare={(id, brief) => {
+      {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job} page={page} prepare={(id, brief) => {
         setModal(undefined);
         startTransition(() => move(current => ({ ...current, job: { id, tab: "Application", brief }, from: current.job ? current.from : current })));
       }}/>}
-    </div> : <Suspense><FirstRun/></Suspense>}
+    </div></QueueProvider> : <Suspense><FirstRun/></Suspense>}
     <div role="status">{notice && !notice.error && <Toast className="toast" text={notice.text} dismiss={() => setNotice(undefined)}/>}</div>
     <div role="alert">{notice?.error && <Toast className="toast error" text={notice.text} dismiss={() => setNotice(undefined)}/>}</div>
   </Problem></ActionsContext>;

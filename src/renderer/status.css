@@ -1,8 +1,10 @@
 .status { margin-top: 14px; border: 1px solid var(--rule); border-radius: 12px; }
-.status-line, .missing-agent { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+.status-line, .cli { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
 .status-line .dot { box-shadow: 0 0 0 3px #e8f7f0; margin-left: 3px; }
 .status-line .dot.off { box-shadow: 0 0 0 3px #eff2f5; }
+.status-line .dot.amber { box-shadow: 0 0 0 3px #fdf1e2; }
 .status-line .muted { display: flex; flex-wrap: wrap; gap: 1px 18px; font-size: 13px; margin-top: 2px; }
-.missing-agent { background: #fff5e3; color: #6f4711; font-size: 13px; border-top: 1px solid var(--rule); }
-.missing-agent:last-child { border-radius: 0 0 11px 11px; }
-.missing-agent code { user-select: all; padding: 1px 5px; border-radius: 5px; background: white; overflow-wrap: anywhere; }
+.cli { font-size: 13px; border-top: 1px solid var(--rule); }
+.cli:last-child { border-radius: 0 0 11px 11px; }
+.cli.blocked { background: #fff5e3; color: #6f4711; }
+.cli code { user-select: all; padding: 1px 5px; border-radius: 5px; background: white; overflow-wrap: anywhere; }

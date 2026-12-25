@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Prospect } from "../src/core/clients/model.ts";
 import { initialSettings, type Opportunity, type Snapshot } from "../src/core/model.ts";
 import { happened, progress, type Records } from "../src/renderer/history.ts";
-import { needsYou, nextSend, notReady, type Work } from "../src/renderer/queue.ts";
+import { batches, chosen, condition, needsYou, newChoices, nextSend, notReady, undone, type Choice, type Work } from "../src/renderer/queue.ts";
 
 const now = Date.parse("2026-03-10T12:00:00Z");
 const hour = 3_600_000;
@@ -103,10 +103,79 @@ test("a CLI that is not ready names the specialists that wait for it, and scans 
   const settings = initialSettings("claude", false);
   settings.agents.cv.autonomy = "off";
   settings.agents.reviewer.provider = "codex";
-  const providers = [{ id: "claude", name: "Claude Code", ready: false, message: "Sign in" }, { id: "codex", name: "Codex", ready: true, message: "Connected" }];
+  const providers = [{ id: "claude", name: "Claude Code", ready: false, checking: false, message: "Sign in" },
+    { id: "codex", name: "Codex", ready: true, checking: false, message: "Connected" }];
   assert.deepEqual(notReady({ providers, settings }).map(({ id, waiting }) => [id, ...waiting]), [["claude", "recruiter", "researcher", "writer"]]);
   for (const role of ["recruiter", "researcher", "writer"] as const) settings.agents[role].provider = "codex";
   assert.deepEqual(notReady({ providers, settings }), []);
+});
+
+test("the status claims to work only with scheduled scans and specialists who can work", () => {
+  const settings = initialSettings("claude", false);
+  const state = (changes: Partial<Snapshot>, provider: Partial<Snapshot["providers"][number]> = {}) => condition({
+    busy: "", nextScan: now, paused: false, settings,
+    providers: [{ id: "claude", name: "Claude Code", ready: false, checking: false, message: "Sign in", ...provider }], ...changes,
+  });
+  assert.equal(state({}, { ready: true }), "working");
+  assert.equal(state({}), "partly");
+  assert.equal(state({}, { checking: true }), "checking");
+  assert.equal(state({ nextScan: null }), "off");
+  assert.equal(state({ nextScan: null }, { ready: true }), "off");
+  assert.equal(state({ busy: "Checking job boards", nextScan: null }), "busy");
+  assert.equal(state({ busy: "Checking job boards", paused: true }), "paused");
+});
+
+// The ticks as they stand after each list has been on screen, in order.
+function ticks(...lists: Item[][]) {
+  const held = new Map<string, Choice>();
+  lists.forEach((items, i) => { for (const [id, choice] of newChoices(items, held, !i)) held.set(id, choice); });
+  return { held, chosen: (items = lists.at(-1)!, editing = new Map<string, unknown>()) => chosen(items, held, editing).map(item => item.id) };
+}
+
+test("an email that arrives later never joins the approval by itself", () => {
+  const a = email("a");
+  assert.deepEqual(ticks([a]).chosen(), ["a"]);
+  assert.deepEqual(ticks([a], [a, email("b")]).chosen(), ["a"]);
+  assert.deepEqual(ticks([a], [a, email("b", { warning: "Kite wrote to this company before." })]).chosen(), ["a"]);
+  assert.deepEqual(ticks([a], [email("b")]).chosen(), [], "it took the place of the only email on screen");
+});
+
+test("answers and emails with a warning or without approval wait for a tick", () => {
+  assert.deepEqual(ticks([email("answer", { kind: "reply" })]).chosen(), []);
+  assert.deepEqual(ticks([email("a"), email("warned", { warning: "Kite wrote to this company before." }), email("unchecked", { canApprove: false })]).chosen(), ["a"]);
+  const unchecked = email("later", { canApprove: false });
+  assert.deepEqual(ticks([unchecked], [{ ...unchecked, canApprove: true }]).chosen(), [], "it passed the check while on screen");
+});
+
+test("with 50 emails, unticking or skipping one never promotes another", () => {
+  const items = Array.from({ length: 50 }, (_, i) => email("e" + i));
+  const { held, chosen } = ticks(items);
+  assert.deepEqual(chosen(), items.slice(0, 20).map(item => item.id));
+  held.set("e3", { fingerprint: "f1", ticked: false });
+  assert.deepEqual(newChoices(items, held, false), []);
+  assert.equal(chosen().length, 19);
+  assert.equal(chosen(items.slice(1)).length, 18);
+});
+
+test("a tick is gone when the email changes or is being edited", () => {
+  const items = [email("a"), email("b")];
+  const { chosen } = ticks(items);
+  assert.deepEqual(chosen([email("a", { fingerprint: "f2" }), email("b")]), ["b"]);
+  assert.deepEqual(chosen(items, new Map([["b", {}]])), ["a"]);
+});
+
+test("Undo covers only what Kite has not claimed, and tells how it ended", () => {
+  const approval = { fingerprint: "f1", at: now, sendAt: now + 10 * 60_000 };
+  const outbox = [email("a", { state: "approved", approval }), email("b", { state: "approved", approval, pending: "m1" }), email("c", { state: "approved", approval }),
+    email("early", { state: "approved", approval: { fingerprint: "f1", at: now - hour, sendAt: now - hour } }), email("waiting"), email("sent", { state: "active" })];
+  assert.deepEqual(batches(outbox).map(({ at, sendAt, open, leaving }) => [at, sendAt, open.map(item => item.id), leaving.map(item => item.id)]), [
+    [now - hour, now - hour, ["early"], []], [now, now + 10 * 60_000, ["a", "c"], ["b"]],
+  ], "an email whose time has come can be stopped until it is claimed");
+  assert.equal(undone(2, 2, "email"), "Not sent. The 2 emails wait for you again.");
+  assert.equal(undone(1, 1, "answer"), "Not sent. The answer waits for you again.");
+  assert.equal(undone(1, 2, "email"), "1 not sent, 1 already on its way.");
+  assert.equal(undone(0, 1, "email"), "1 email already on its way.");
+  assert.equal(undone(0, 3, "email"), "3 emails already on their way.");
 });
 
 test("the next send opens a day after the fifth most recent one", () => {
@@ -176,6 +245,7 @@ test("the team numbers cover the last 24 hours", () => {
     prospects: [client("a"), client("b", { firstSeen: old, reply: { id: "m1", from: "hello@example.test", at: now, text: "Hi" } })],
     jobs: [job("c"), job("d", { stage: "reply", stageAt: old })],
     outbox: [email("1"), email("2", { state: "done" })],
-    sentToday: 2,
+    deliveries: [["1", "confirmed"], ["2", "simulated"], ["3", "failed"], ["4", "unknown"]].map(([id, status]) =>
+      ({ key: "outreach-email-" + id, at: now - hour, status: status!, label: "" })),
   }, now), { found: 1, read: 1, drafted: 2, checked: 0, waiting: 1, sent: 2, replied: 1 });
 });

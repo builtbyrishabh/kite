@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, use, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ChevronRight, CloudMoon, CloudSun, Sun } from "lucide-react";
 import { approach } from "../core/approach.ts";
 import type { Role } from "../core/model.ts";
@@ -6,12 +6,22 @@ import { AnswerCard, Approvals, Batches, BeforeSending, EmailCard } from "./appr
 import { happened, progress, type Event } from "./history.ts";
 import { needsYou, type Target, type Task } from "./queue.ts";
 import { StatusLine, useNotReady } from "./status.tsx";
-import { Avatar, current, moment, More, Section, since, Time, useActions } from "./ui.tsx";
+import { Avatar, current, More, Section, since, soon, Time, useActions } from "./ui.tsx";
 import { counted } from "./words.ts";
 import { useData } from "./workspace.ts";
 import "./today.css";
 
-export function useNeedsYou() {
+type Queue = ReturnType<typeof needsYou>;
+const QueueContext = createContext<Queue | null>(null);
+
+function useQueue() {
+  const queue = use(QueueContext);
+  if (!queue) throw new Error("Missing queue.");
+  return queue;
+}
+
+// Worked out once for the badge in the sidebar and for the page.
+export function QueueProvider({ children }: { children: ReactNode }) {
   const busy = useData(data => data.busy);
   const demo = useData(data => data.demo);
   const discovery = useData(data => data.discovery);
@@ -22,8 +32,14 @@ export function useNeedsYou() {
   const prospects = useData(data => data.prospects);
   const settings = useData(data => data.settings);
   const team = useData(data => data.team);
-  return useMemo(() => needsYou({ busy, demo, discovery, jobs, mail, outbox, outreach, prospects, settings, team }, Date.now()),
+  const queue = useMemo(() => needsYou({ busy, demo, discovery, jobs, mail, outbox, outreach, prospects, settings, team }, Date.now()),
     [busy, demo, discovery, jobs, mail, outbox, outreach, prospects, settings, team]);
+  return <QueueContext value={queue}>{children}</QueueContext>;
+}
+
+export function QueueBadge() {
+  const { count } = useQueue();
+  return count > 0 && <span className="badge">{count}</span>;
 }
 
 function useOpen() {
@@ -45,19 +61,21 @@ function useStrongMatches() {
   }, [jobs]);
 }
 
-function Greeting({ count }: { count: number }) {
+function Greeting() {
+  const { count } = useQueue();
   const name = useData(data => data.settings.profile.name);
   const strong = useStrongMatches();
   const matches = [strong.jobs && counted(strong.jobs, "strong job match", "strong job matches"),
     strong.projects && counted(strong.projects, "client project")].filter(Boolean).join(" and ");
-  const blocked = useNotReady().length > 0;
+  const scans = useData(data => data.nextScan) !== null;
+  const blocked = useNotReady().some(({ checking }) => !checking);
   const hour = new Date().getHours();
   const Weather = hour < 6 || hour >= 18 ? CloudMoon : hour < 12 ? Sun : CloudSun;
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   return <div className="hero today-hero">
     <div className="dateline"><Weather size={16} aria-hidden/>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</div>
     <h1>{greeting}, {name.split(" ")[0]}.</h1>
-    <p>{count ? `${counted(count, "thing needs", "things need")} you.` : blocked ? "Your team can’t work yet. See what to do below." : "Nothing needs you right now."}{matches && ` ${matches} to look at.`}</p>
+    <p>{count ? `${counted(count, "thing needs", "things need")} you.` : blocked ? `${scans ? "Part of your team" : "Your team"} can’t work yet. See what to do below.` : "Nothing needs you right now."}{matches && ` ${matches} to look at.`}</p>
   </div>;
 }
 
@@ -79,17 +97,18 @@ function Tasks({ tasks }: { tasks: Task[] }) {
 function NothingWaits({ children }: { children?: ReactNode }) {
   const { go } = useActions();
   const paused = useData(data => data.paused);
-  const nextScan = useData(data => data.nextScan);
+  const scans = useData(data => data.nextScan) !== null;
+  const next = useData(data => data.team.scout.next);
   const clients = useData(data => data.settings.clients.enabled);
-  const blocked = useNotReady().length > 0;
+  const blocked = useNotReady().some(({ checking }) => !checking);
   return <div className="empty calm">
     <h3>Nothing {blocked && "else "}needs you right now.</h3>
     <p>{paused ? "Kite is paused. Resume to look for new work."
-      : nextScan === null ? "Scheduled scans are off, so Kite looks for work only when you ask."
-      : `Kite looks for new work ${nextScan <= Date.now() ? "in a moment" : "again " + moment(nextScan)}. Replies and emails to approve appear here.`}</p>
+      : next ? `Kite looks for new work ${soon(next.at)}. Replies and emails to approve appear here.`
+      : "Scheduled scans are off, so Kite looks for work only when you ask."}</p>
     <div>
       {children}
-      {nextScan === null && !paused && <button className="button" onClick={() => go("Team", "scout")}>Turn on scans</button>}
+      {!scans && !paused && <button className="button" onClick={() => go("Team", "scout")}>Turn on scans</button>}
       {!clients && <button className="button" onClick={() => go("You")}>Let Kite find clients too</button>}
     </div>
   </div>;
@@ -111,21 +130,37 @@ function useKeepFocus() {
   return { ref: section, onFocus: (event: { target: Element }) => { last.current = event.target; } };
 }
 
-function NeedsYou({ queue: { answers, replies, emails, tasks, setup, count } }: { queue: ReturnType<typeof needsYou> }) {
-  const { go } = useActions();
+// Approving takes the button along. The keyboard goes to Undo, which appears with the next snapshot.
+function useUndoNext(section: RefObject<HTMLElement | null>) {
   const outbox = useData(data => data.outbox);
+  const [approved, setApproved] = useState<string>();
+  useEffect(() => {
+    if (!approved || outbox.some(item => item.id === approved && item.state === "waiting")) return;
+    setApproved(undefined);
+    // Not if they moved on in the meantime.
+    if (document.activeElement?.matches("body, .approve-bar *, .needs-you h2")) {
+      section.current?.querySelector<HTMLElement>(".batches li:last-child button")?.focus();
+    }
+  }, [approved, outbox, section]);
+  return setApproved;
+}
+
+function NeedsYou() {
+  const { answers, replies, emails, tasks, setup, count } = useQueue();
+  const { go } = useActions();
+  const focus = useKeepFocus();
+  const approved = useUndoNext(focus.ref);
   const held = useData(data => data.prospects).filter(prospect => prospect.stage === "held").length;
   const strong = useStrongMatches();
-  const approved = outbox.filter(item => item.state === "approved");
-  return <section className="needs-you" {...useKeepFocus()}>
+  return <section className="needs-you" {...focus}>
     <div className="section-title"><h2>Needs you</h2>{count > 0 && <span className="badge">{count}</span>}</div>
-    <Batches items={approved}/>
-    {(setup.address || setup.mailbox) && <BeforeSending {...setup}/>}
+    <Batches/>
+    <BeforeSending {...setup}/>
     {!!answers.length && <><h3>{answers.length === 1 ? "An answer to approve" : "Answers to approve"}</h3>
-      <Approvals items={answers} noun="answer">{answers.map(item => <AnswerCard key={item.id} item={item}/>)}</Approvals></>}
+      <Approvals items={answers} noun="answer" approved={approved}>{answers.map(item => <AnswerCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={replies}/>
     {!!emails.length && <><h3>{emails.length === 1 ? "An email to approve" : "Emails to approve"}</h3>
-      <Approvals items={emails} noun="email">{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
+      <Approvals items={emails} noun="email" approved={approved}>{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={tasks}/>
     {!count && <NothingWaits>
       {strong.jobs > 0 && <button className="button" onClick={() => go("Jobs", "strong")}>See {counted(strong.jobs, "strong job match", "strong job matches")}</button>}
@@ -148,9 +183,9 @@ function TeamStrip() {
   const jobs = useData(data => data.jobs);
   const outbox = useData(data => data.outbox);
   const prospects = useData(data => data.prospects);
-  const sentToday = useData(data => data.sentToday);
+  const deliveries = useData(data => data.deliveries);
   const { found, read, drafted, checked, waiting, sent, replied } = useMemo(() =>
-    progress({ activity, jobs, outbox, prospects, sentToday }, Date.now()), [activity, jobs, outbox, prospects, sentToday]);
+    progress({ activity, deliveries, jobs, outbox, prospects }, Date.now()), [activity, deliveries, jobs, outbox, prospects]);
   const role = (name: Role) => ({ working: team[name].now && "Working", open: () => go("Team", name) });
   const log = () => go("Team", "log");
   return <Section title="Your team in the last 24 hours" action={<More label="Open Team" onClick={() => go("Team")}/>}>
@@ -197,11 +232,10 @@ function SinceAway() {
 }
 
 export function Today() {
-  const queue = useNeedsYou();
   return <div className="today">
-    <Greeting count={queue.count}/>
+    <Greeting/>
     <StatusLine/>
-    <NeedsYou queue={queue}/>
+    <NeedsYou/>
     <TeamStrip/>
     <SinceAway/>
   </div>;

@@ -43,10 +43,16 @@ export function date(when: number) {
 export function time(when: number) {
   return new Date(when).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
+export function day(when: number) {
+  return new Date(when).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
 // Reads as "at 8:36 PM" today and names the day otherwise.
 export function moment(when: number) {
   const today = new Date(when).toDateString() === new Date().toDateString();
   return today ? "at " + time(when) : "on " + date(when);
+}
+export function soon(when: number) {
+  return when <= Date.now() ? "in a moment" : moment(when);
 }
 export function since(when: number) {
   const minutes = Math.floor((Date.now() - when) / 60_000);

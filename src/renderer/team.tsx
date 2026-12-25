@@ -3,7 +3,7 @@ import { Bot, Check, FilePenLine, FileUser, ScanSearch, ShieldCheck, Telescope }
 import { roles, skills, type Agent, type Role, type Settings, type Skill, type Snapshot } from "../core/model.ts";
 import { Log } from "./log.tsx";
 import { StatusLine } from "./status.tsx";
-import { Heading, since, useActions } from "./ui.tsx";
+import { Heading, since, soon, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { latest, useData } from "./workspace.ts";
 import "./team.css";
@@ -54,7 +54,7 @@ function RoleSettings({ role, settings }: { role: Role; settings: Settings }) {
     event.preventDefault();
     const now = latest().settings;
     if (await run({ type: "configure", settings: { ...now, dailyDrafts: role === "writer" ? dailyDrafts : now.dailyDrafts,
-      agents: { ...now.agents, [role]: agent } } }, `${name} updated`)) drafts.hold(role, undefined);
+      agents: { ...now.agents, [role]: agent } } }, `${name} updated`)) drafts.clear(role, held);
   }
   return <form className="stack form" onSubmit={event => void save(event)}>
     <label>Autonomy<select value={agent.autonomy} onChange={event => change({ autonomy: event.target.value as Agent["autonomy"] })}>
@@ -109,9 +109,10 @@ function Specialist({ role, status, settings, open }: { role: Role; status: Snap
       <dl>
         <dt>Now</dt><dd>{status.now ?? "Nothing"}</dd>
         <dt>Last</dt><dd>{status.last ? <>{status.last.text} <span className="muted">· {since(status.last.at)}</span></> : "Nothing yet"}</dd>
-        <dt>Next</dt><dd>{status.next ?? usually(role, settings)}</dd>
+        <dt>Next</dt><dd>{status.next ? `${status.next.text} ${soon(status.next.at)}` : usually(role, settings)}</dd>
       </dl>
-      {provider && !provider.ready && settings.agents[role].autonomy !== "off" && <p className="warning">{provider.message}</p>}
+      {provider && !provider.ready && settings.agents[role].autonomy !== "off" &&
+        (provider.checking ? <p className="muted">Checking {provider.name}…</p> : <p className="warning">{provider.message}</p>)}
       <details ref={details}><summary>{name} settings{changed && <span className="state">Not saved</span>}</summary>
         <RoleSettings role={role} settings={settings}/></details>
     </div>

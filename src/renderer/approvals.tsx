@@ -1,25 +1,21 @@
 import { memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
 import { latest, useData } from "./workspace.ts";
-import { edits, Sequence, type OutboxItem } from "./message.tsx";
-import { dailySends, missing } from "./queue.ts";
-import { useNextSend } from "./status.tsx";
-import { moment, useActions } from "./ui.tsx";
+import { useFocusAfter } from "./focus.ts";
+import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
+import { batches, batchSize, chosen, dailySends, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
+import { day, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { counted } from "./words.ts";
 import "./approvals.css";
 
 // A tick belongs to the version that was on screen. When an email changes, the tick is gone.
-const choices = unsaved<{ fingerprint: string; ticked: boolean }>();
-const batchSize = 20;
+const choices = unsaved<Choice>();
 
-function Choice({ item, ticked }: { item: OutboxItem; ticked: boolean }) {
+function Tick({ item }: { item: OutboxItem }) {
   const { id, fingerprint, canApprove, label } = item;
   const choice = choices.useHeld(id);
   const editing = !!edits.useHeld(id);
-  useLayoutEffect(() => {
-    if (!choice) choices.hold(id, { fingerprint, ticked });
-  }, [choice, id, fingerprint, ticked]);
   const changed = !!choice && choice.fingerprint !== fingerprint;
   const possible = canApprove && !editing;
   return <>
@@ -34,8 +30,8 @@ function SignalReason({ id }: { id: string }) {
   const signal = useData(data => data.prospects.find(row => row.id === id)?.signal);
   const demo = useData(data => data.demo);
   const at = signal && Date.parse(signal.at);
-  return signal && <p className="why"><strong>Why now</strong> {signal.text}
-    {!!at && <span className="muted"> · {new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}</span>} <button className="link" disabled={demo}
+  return signal && <p className="why"><strong>Why now</strong> <bdi>{signal.text}</bdi>
+    {!!at && <span className="muted"> · {day(at)}</span>} <button className="link" disabled={demo}
       title={demo ? "Sample links stay offline" : undefined} onClick={() => void run({ type: "openProspect", id, target: "signal" })}>
       Open source<ArrowUpRight size={13} aria-hidden/></button></p>;
 }
@@ -49,7 +45,7 @@ function OpeningReason({ id }: { id: string }) {
 export const EmailCard = memo(function EmailCard({ item }: { item: OutboxItem }) {
   const { owner } = item;
   return <li className="approval">
-    <Choice item={item} ticked/>
+    <Tick item={item}/>
     {owner.type === "prospect" ? <SignalReason id={owner.id}/> : <OpeningReason id={owner.id}/>}
     <Sequence item={item}/>
   </li>;
@@ -61,10 +57,9 @@ export const AnswerCard = memo(function AnswerCard({ item }: { item: OutboxItem 
   const prospect = useData(data => type === "prospect" ? data.prospects.find(row => row.id === id) : undefined);
   const decide = prospect?.decide ?? [];
   return <li className="approval">
-    {/* An answer that leaves something open goes out only when the user says so. */}
-    <Choice item={item} ticked={!decide.length}/>
+    <Tick item={item}/>
     {prospect?.reply && <figure><figcaption className="muted">They wrote {moment(prospect.reply.at)} · <button className="link" onClick={() => openClient(id)}>Open client</button></figcaption>
-      <blockquote>{prospect.reply.text}</blockquote></figure>}
+      <blockquote dir="auto">{prospect.reply.text}</blockquote></figure>}
     {!!decide.length && <div className="hint"><div><strong>This answer leaves out what only you can decide</strong>
       <ul className="bullets">{decide.map(point => <li key={point}>{point}</li>)}</ul>
       <p>Choose Edit to add it, or tick the answer to send it as it is.</p></div></div>}
@@ -82,7 +77,7 @@ function AddressForm() {
     event.preventDefault();
     const { settings } = latest();
     if (await run({ type: "configure", settings: { ...settings, clients: { ...settings.clients, address: value.trim() } } }, "Address saved")) {
-      addresses.hold("address", undefined);
+      addresses.clear("address", value);
     }
   }
   return <form className="stack" onSubmit={event => void save(event)}>
@@ -96,103 +91,112 @@ function AddressForm() {
 
 export function BeforeSending({ address, mailbox }: ReturnType<typeof missing>) {
   const { go } = useActions();
+  // What was typed while the first version was saving still waits to be saved.
+  const typing = addresses.useHeld("address") !== undefined;
+  if (!address && !mailbox && !typing) return null;
   return <div className="panel before-sending stack">
     <h3>Before Kite can send</h3>
     {mailbox && <div className="inline wrap"><p className="grow">Connect the Gmail account your emails should come from. Do this before you edit the emails below. Kite writes them again for the account you connect.</p>
       <button className="button" onClick={() => go("You", "accounts")}>Connect Gmail</button></div>}
-    {address && <AddressForm/>}
+    {(address || typing) && <AddressForm/>}
   </div>;
 }
 
-function Consequence({ chosen, noun }: { chosen: OutboxItem[]; noun: Noun }) {
+function Consequence({ items, noun }: { items: OutboxItem[]; noun: Noun }) {
   const demo = useData(data => data.demo);
   const paused = useData(data => data.paused);
   const used = useData(data => data.sentToday);
+  const deliveries = useData(data => data.deliveries);
   const queued = useData(data => data.outbox).filter(item => item.state === "approved").length;
-  const next = useNextSend();
+  if (!items.length) return <p>Tick {noun === "answer" ? "an answer" : "an email"} to send it.</p>;
+  const free = nextSend(deliveries, Date.now());
   const room = Math.max(0, dailySends - used - queued);
-  const followUps = Math.max(0, ...chosen.map(item => item.messages.length - 1));
-  const one = chosen.length === 1;
-  if (!chosen.length) return <p>Tick {noun === "answer" ? "an answer" : "an email"} to send it.</p>;
-  return <p>Kite sends {one ? "it" : "them"}{demo ? "" : " from your connected Gmail account"}
-    {noun === "answer" ? " in the same conversation." : followUps ? `, then up to ${counted(followUps, "follow-up")}${one ? "" : " each"}. It stops if they reply.` : "."}
-    {demo ? " In this sample, sending is only simulated." : " You have ten minutes to undo."}
+  const followUps = Math.max(0, ...items.map(item => item.messages.length - 1));
+  return <p>{noun === "answer" ? "Sent in the same conversation." : followUps
+    ? `Then up to ${counted(followUps, "follow-up")}${items.length === 1 ? "" : " each"}. Any answer ends them.` : "No follow-ups."}
     {paused ? " Kite is paused, so approved emails wait until you resume."
-      : next !== undefined ? ` The limit of ${dailySends} sends is reached, so the next one can go ${moment(next)}.`
-      : room < chosen.length ? ` The daily limit leaves room for ${room} now. The rest wait.` : ""}</p>;
+      : free !== undefined ? ` The limit of ${dailySends} sends is reached, so the next one can go ${moment(free)}.`
+      : room < items.length ? ` The daily limit leaves room for ${room} now. The rest wait.`
+      : demo ? " Sending is only simulated here." : " You have ten minutes to undo."}</p>;
 }
 
 type Noun = "answer" | "email";
 
-export function Approvals({ items, noun, children }: { items: OutboxItem[]; noun: Noun; children: ReactNode }) {
+export function Approvals({ items, noun, approved, children }: {
+  items: OutboxItem[]; noun: Noun; approved: (id: string) => void; children: ReactNode;
+}) {
   const { run } = useActions();
   const held = choices.useAll();
   const editing = edits.useAll();
   const [sending, setSending] = useState(false);
-  const ticked = items.filter(({ id, fingerprint, canApprove }) => {
-    const choice = held.get(id);
-    return canApprove && !editing.has(id) && choice?.ticked && choice.fingerprint === fingerprint;
-  });
-  const chosen = ticked.slice(0, batchSize);
+  const [first] = useState(items);
+  useLayoutEffect(() => {
+    for (const [id, choice] of newChoices(items, held, items === first)) choices.hold(id, choice);
+  }, [first, items, held]);
+  const ticked = chosen(items, held, editing);
+  const [next] = ticked;
+  const tooMany = ticked.length > batchSize;
+  const idle = !next || tooMany || sending;
   async function approve() {
+    if (idle) return;
     setSending(true);
     // The versions drawn on screen, not whatever the workspace holds by now.
-    await run({ type: "approve", items: chosen.map(({ id, fingerprint }) => ({ id, fingerprint })) },
-      `${counted(chosen.length, noun)} approved`);
+    const sent = ticked.map(({ id, fingerprint }) => ({ id, fingerprint }));
+    if (await run({ type: "approve", items: sent }, `${counted(sent.length, noun)} approved`)) {
+      // After Undo, an email waits for a new tick.
+      for (const { id, fingerprint } of sent) choices.hold(id, { fingerprint, ticked: false });
+      approved(next.id);
+    }
     setSending(false);
   }
   return <div className="approvals">
-    <ul className="list">{children}</ul>
-    {items.some(item => item.canApprove) && <div className={chosen.length ? "approve-bar ready" : "approve-bar"}>
-      <Consequence chosen={chosen} noun={noun}/>
-      <button className="primary" disabled={sending || !chosen.length} onClick={() => void approve()}>
-        <Send size={15} aria-hidden/>Approve and send{chosen.length > 0 && ` ${counted(chosen.length, noun)}`}</button>
-      {ticked.length > batchSize && <p>Kite takes {batchSize} at a time. Approve the others afterwards.</p>}
+    <ul className="list" {...useFocusAfter<HTMLUListElement>((list, row) =>
+      (list.children[row] ?? list.lastElementChild)?.querySelector<HTMLElement>("input:enabled, button:enabled"))}>{children}</ul>
+    {items.some(item => item.canApprove) && <div className={next ? "approve-bar ready" : "approve-bar"}>
+      {tooMany ? <p>Kite takes {batchSize} at a time. Untick {ticked.length - batchSize} and approve them afterwards.</p> : <Consequence items={ticked} noun={noun}/>}
+      <button className="primary" aria-disabled={idle} onClick={() => void approve()}>
+        <Send size={15} aria-hidden/>Approve and send{next && ` ${counted(ticked.length, noun)}`}</button>
     </div>}
   </div>;
 }
 
+// Follows the clock instead of counting down, so it is right after the computer slept. The outbox decides when undo ends.
 function Countdown({ until }: { until: number }) {
   const [now, setNow] = useState(() => Date.now());
-  const left = Math.max(0, Math.ceil((until - now) / 1000));
-  const over = left === 0;
   useEffect(() => {
-    if (over) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [over]);
-  return <span className="countdown">{over ? "Sending now" : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left to undo`}</span>;
+  }, []);
+  const left = Math.ceil((until - now) / 1000);
+  return <span className="countdown">{left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left to undo` : "Any moment now"}</span>;
 }
 
-function Batch({ items, sendAt }: { items: OutboxItem[]; sendAt: number }) {
-  const { run, toast } = useActions();
-  const paused = useData(data => data.paused);
-  const next = useNextSend();
-  const limited = next !== undefined && next > sendAt;
-  const retry = Math.max(0, ...items.map(item => item.retryAt ?? 0));
-  const delayed = retry > sendAt;
-  const open = items.filter(item => !item.pending);
-  const noun = items.every(item => item.kind === "reply") ? "answer" : "email";
-  const what = counted(items.length, noun);
+const names = (items: OutboxItem[]) => items.map(item => item.label).join(", ");
+
+function Batch({ open, leaving, sendAt }: ReturnType<typeof batches>[number]) {
+  const { toast } = useActions();
+  const noun = [...open, ...leaving].every(item => item.kind === "reply") ? "answer" : "email";
+  const problems = [...Map.groupBy(open, reason)].flatMap(([text, items]) => text ? [items.length === open.length ? text : `${names(items)}: ${text}`] : []);
   async function undo() {
-    const results = await Promise.all(open.map(({ id }) => run({ type: "undo", id })));
-    if (results.every(Boolean)) toast(`Not sent. ${open.length === 1 ? `The ${noun} waits` : `The ${open.length} ${noun}s wait`} for you again.`);
+    const results = await Promise.all(open.map(({ id }) => window.kite.act({ type: "undo", id }).then(({ error }) => !error, () => false)));
+    const stopped = results.filter(Boolean).length;
+    toast(undone(stopped, open.length, noun), !stopped);
   }
-  return <li className="batch">
-    <div className="grow"><p><strong>{paused ? `${what} approved. Waiting until you resume.`
-      : limited ? `${what} approved. The daily limit is reached, so sending goes on ${moment(next)}.`
-      : delayed ? `${what} approved. Kite tries again ${moment(retry)}.` : `Sending ${what} ${moment(sendAt)}.`}</strong></p>
-      <p className="muted">{items.map(item => item.label).join(", ")}</p>
-      {items.map(item => item.problem && <p className="problem" key={item.id}>{item.label}: {item.problem}</p>)}</div>
-    {/* The time above is enough for a screen reader. A ticking text would never stop talking. */}
-    {!paused && !limited && !delayed && <span aria-hidden><Countdown until={sendAt}/></span>}
-    {open.length > 0 && <button className="button" onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>}
-  </li>;
+  return <>
+    {leaving.length > 0 && <li className="batch"><div className="grow"><p><strong>Sending {counted(leaving.length, noun)} now.</strong></p>
+      <p className="muted">{names(leaving)}</p></div></li>}
+    {open.length > 0 && <li className="batch">
+      <div className="grow"><p><strong>{problems.length ? `${counted(open.length, noun)} approved.` : `Sending ${counted(open.length, noun)} ${moment(sendAt)}.`}</strong></p>
+        <p className="muted">{names(open)}</p>
+        {problems.map(text => <p className="problem" key={text}>{text}</p>)}</div>
+      {/* The time above is enough for a screen reader. A ticking text would never stop talking. */}
+      {!problems.length && <span aria-hidden><Countdown until={sendAt}/></span>}
+      <button className="button" aria-label={`Undo sending to ${names(open)}`} onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>
+    </li>}
+  </>;
 }
 
-// Approved together, sent together, undone together.
-export function Batches({ items }: { items: OutboxItem[] }) {
-  const batches = Map.groupBy(items, item => item.approval?.at);
-  return items.length > 0 && <ul className="list batches">{[...batches].map(([at, batch]) =>
-    <Batch key={at} items={batch} sendAt={Math.min(...batch.map(item => item.approval?.sendAt ?? item.createdAt))}/>)}</ul>;
+export function Batches() {
+  const rows = batches(useData(data => data.outbox));
+  return rows.length > 0 && <ul className="list batches">{rows.map(row => <Batch key={row.at} {...row}/>)}</ul>;
 }

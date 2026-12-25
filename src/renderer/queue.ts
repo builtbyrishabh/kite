@@ -39,8 +39,57 @@ export function missing({ demo, mail, outbox, settings }: Pick<Snapshot, "demo" 
 export function notReady({ providers, settings: { agents } }: Pick<Snapshot, "providers" | "settings">) {
   const users = (Object.keys(roles) as Role[]).filter(role => role !== "scout" && agents[role].autonomy !== "off");
   return providers.filter(provider => !provider.ready)
-    .map(({ id, message }) => ({ id, message, waiting: users.filter(role => agents[role].provider === id) }))
+    .map(({ id, name, checking, message }) => ({ id, name, checking, message, waiting: users.filter(role => agents[role].provider === id) }))
     .filter(({ waiting }) => waiting.length);
+}
+
+// What the status line may claim. Green needs scheduled scans and specialists who can work on what they find.
+export function condition(data: Pick<Snapshot, "busy" | "nextScan" | "paused" | "providers" | "settings">) {
+  if (data.paused) return "paused";
+  if (data.busy) return "busy";
+  if (data.nextScan === null) return "off";
+  const waiting = notReady(data);
+  if (!waiting.length) return "working";
+  return waiting.some(({ checking }) => !checking) ? "partly" : "checking";
+}
+
+export type Choice = { fingerprint: string; ticked: boolean };
+// Kite takes this many approvals at a time.
+export const batchSize = 20;
+
+// The selection belongs to the list as it first appeared. Whatever arrives later waits for a tick of its own,
+// and so do answers and everything with a warning.
+export function newChoices(items: Item[], held: ReadonlyMap<string, Choice>, appeared: boolean) {
+  const added = items.filter(item => !held.has(item.id));
+  let room = appeared && added.length === items.length ? batchSize : 0;
+  return added.map(({ id, kind, fingerprint, canApprove, warning }): [string, Choice] => {
+    const ticked = room > 0 && kind !== "reply" && canApprove && !warning;
+    if (ticked) room--;
+    return [id, { fingerprint, ticked }];
+  });
+}
+
+// Ticked, unchanged since then and not being edited.
+export function chosen(items: Item[], held: ReadonlyMap<string, Choice>, editing: ReadonlyMap<string, unknown>) {
+  return items.filter(({ id, fingerprint, canApprove }) => {
+    const choice = held.get(id);
+    return canApprove && !editing.has(id) && choice?.ticked && choice.fingerprint === fingerprint;
+  });
+}
+
+// Approved together, sent together. An email that Kite has claimed for sending can’t be stopped any more.
+export function batches(outbox: Item[]) {
+  const approved = outbox.filter(item => item.state === "approved");
+  return [...Map.groupBy(approved, item => item.approval?.at ?? item.createdAt)].sort(([a], [b]) => a - b).map(([at, items]) => ({
+    at, sendAt: Math.min(...items.map(item => item.approval?.sendAt ?? at)),
+    open: items.filter(item => !item.pending), leaving: items.filter(item => item.pending),
+  }));
+}
+
+export function undone(stopped: number, asked: number, noun: string) {
+  const gone = asked - stopped;
+  if (gone) return `${stopped ? `${stopped} not sent, ${gone}` : counted(gone, noun)} already on ${gone === 1 ? "its" : "their"} way.`;
+  return `Not sent. ${stopped === 1 ? `The ${noun} waits` : `The ${stopped} ${noun}s wait`} for you again.`;
 }
 
 // As far as Kite knows, nobody has answered this company yet.
