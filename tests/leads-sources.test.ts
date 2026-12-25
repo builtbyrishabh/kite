@@ -40,11 +40,14 @@ test("Show HN requires traction, recency and an independent domain", async () =>
   const blocked = ["github.com", "apps.apple.com", "x.com", "youtu.be", "docs.google.com", "bit.ly",
     "maps.vercel.app", "maps.github.io", "boards.greenhouse.io", "jobs.ashbyhq.com", "jobs.lever.co",
     "apply.workable.com", "127.0.0.1", "user:password@secret.example.test"];
-  const rows = await source("hn-show", async () => Response.json({ hits: [
-    ...blocked.map(host => ({ ...show, url: "https://" + host })), show,
-    { ...show, points: 5, url: "https://low.example.test" },
-    { ...show, created_at_i: ago(15), url: "https://old.example.test" },
-  ] })).fetch(signal);
+  const rows = await source("hn-show", async url => {
+    assert.match(new URL(url).searchParams.get("numericFilters") ?? "", /,points>5$/);
+    return Response.json({ hits: [
+      ...blocked.map(host => ({ ...show, url: "https://" + host })), show,
+      { ...show, points: 5, url: "https://low.example.test" },
+      { ...show, created_at_i: ago(15), url: "https://old.example.test" },
+    ] });
+  }).fetch(signal);
   assert.deepEqual(rows.map(row => row.website), ["https://maps.example.test"]);
 });
 
@@ -78,7 +81,8 @@ test("only named top-level employers, with no applicant contacts or markup", asy
 
 test("schema drift is distinct from empty results", async () => {
   await assert.rejects(hiring([{ changed: true }]).fetch(signal));
-  for (const body of [{ results: [] }, { hits: [{}] }]) {
+  const { story_text, ...missingContent } = story;
+  for (const body of [{ results: [] }, { hits: [{}] }, { hits: [missingContent] }]) {
     await assert.rejects(source("hn-launch", async () => Response.json(body)).fetch(signal));
   }
   assert.deepEqual(await hiring([]).fetch(signal), []);
@@ -136,12 +140,12 @@ function employer(text: string) {
   return { type: "comment", id: 43, parent_id: 42, created_at: "2027-01-02T00:00:00Z", text };
 }
 
-test("text links must match the employer, including bare domains and actual anchor targets", async () => {
+test("text links must match the employer, including actual anchor targets", async () => {
   const header = "Quill Harbor | Designer<p>";
   const unrelated = 'Like https://bigpay.example for boats. <a href="https://press.example">quillharbor.example</a> ' +
     "https://quillharbor.other.example https://other.example/quillharbor.example";
   assert.deepEqual(await hiring([employer(header + unrelated)]).fetch(signal), []);
-  const rows = await hiring([employer(header + unrelated + " Visit quillharbor.example/jobs.")]).fetch(signal);
+  const rows = await hiring([employer(header + unrelated + " Visit https://quillharbor.example/jobs.")]).fetch(signal);
   assert.deepEqual(rows.map(row => row.website), ["https://quillharbor.example"]);
 });
 
@@ -162,9 +166,14 @@ test("recruiters, directories and shared hosting never count as submitted compan
 });
 
 test("obfuscated contacts stay out of company names and excerpts", async () => {
-  for (const contact of ["writer [at] leaf [dot] com", "writer (at) leaf.example", "writer AT leaf DOT org"]) {
-    const rows = await hiring([employer(`Leaf Loom ${contact} | Remote<p>https://leafloom.example`)]).fetch(signal);
+  for (const contact of ["writer [at] leaf [dot] com", "writer (at) leaf.example", "writer AT leaf DOT org",
+    "writer [ at ] leaf [ dot ] com", "writer {at} leaf {dot} com", "writer <at> leaf <dot> com",
+    "writer &lt;at&gt; leaf [.] com", "writer (@) leaf.com", "writer (a) leaf.com", "writer-at-leaf-dot-com",
+    "writer ＠ leaf.com", "writer [at] leaf"]) {
+    const rows = await hiring([employer(`Leaf Loom ${contact} | Remote | ${contact}<p>meet at noon. Come ${contact}. https://leafloom.example`)]).fetch(signal);
     assert.equal(rows[0]?.company, "Leaf Loom");
+    assert.equal(rows[0]?.location, "Remote");
+    assert.match(rows[0].signal.text, /meet at noon\. Come/);
     assert.doesNotMatch(JSON.stringify(rows), /writer/i);
   }
 });
@@ -174,7 +183,13 @@ test("Show HN uses a short name or the submitted domain for sentence titles", as
     "The fastest way to draw", "Track ships offline", "Dune—Maps"];
   const hits = titles.map((title, i) => ({ ...story, title: "Show HN: " + title, url: `https://www.tide-${i}.example` }));
   const rows = await source("hn-show", async () => Response.json({ hits })).fetch(signal);
-  assert.deepEqual(rows.map(row => row.company), ["Leaf Loom", "Quill", "Harbor", "Tide 3", "Tide 4", "Tide 5", "Tide 6", "Dune"]);
+  assert.deepEqual(rows.map(row => row.company), ["Leaf Loom", "Quill", "Harbor", "tide-3.example", "tide-4.example", "tide-5.example", "tide-6.example", "Dune"]);
+});
+
+test("an international host stays intact as the fallback name", async () => {
+  const hit = { ...story, title: "Show HN: I built a map", url: "https://kürbis.example" };
+  const rows = await source("hn-show", async () => Response.json({ hits: [hit] })).fetch(signal);
+  assert.equal(rows[0]?.company, "xn--krbis-kva.example");
 });
 
 test("www aliases keep the newest signal", async () => {
@@ -183,26 +198,54 @@ test("www aliases keep the newest signal", async () => {
   assert.deepEqual(rows.map(row => row.website), ["https://leaf.example"]);
 });
 
-test("hiring separates locations, formatting, role-like names and closure notices", async () => {
-  const rows = await hiring([
-    employer("Berlin, Germany | **Quill Harbor** | Designer<p>https://quillharbor.example"),
-    employer("Harbor Architects | Engineer | Remote | Full time<p>https://harborarchitects.example"),
-    employer("APPLICATIONS CLOSED | Engineer<p>https://applicationsclosed.example"),
-  ]).fetch(signal);
-  assert.deepEqual(rows.map(row => [row.company, row.location]), [
-    ["Quill Harbor", "Berlin, Germany"], ["Harbor Architects", "Remote"],
-  ]);
-});
+const posts: [text: string, company?: string, host?: string, location?: string][] = [
+  ["Berlin, Germany | **Quill Harbor** | Designer<p>https://quillharbor.example", "Quill Harbor", "quillharbor.example", "Berlin, Germany"],
+  ["Harbor Architects | Engineer | Remote | Full time<p>https://harborarchitects.example", "Harbor Architects", "harborarchitects.example", "Remote"],
+  ["APPLICATIONS CLOSED | Engineer<p>https://applicationsclosed.example"],
+  ["Quill | Designer<p>we use Quill.js"],
+  ["Quill | Quill.js"],
+  ["Tidewell | We are Tidewell.Join us"],
+  ["Tidewell | tidewell.pdf"],
+  ["Tidewell | tidewell.COM"],
+  ["Tidewell | Remote<p>writer@leaf.example. https://tidewell.example", "Tidewell", "tidewell.example", "Remote"],
+  ["Tidewell | Role<p>Visit tidewell.example"],
+  ["Tidewell | tidewell.example/jobs", "Tidewell", "tidewell.example"],
+  ["Quill Harbor (https://quillharbor.example) | Remote", "Quill Harbor", "quillharbor.example", "Remote"],
+  ["Quill Harbor (YC S24, non-profit) | https://quillharbor.example!", "Quill Harbor", "quillharbor.example"],
+  ["Quill Harbor -- https://quillharbor.example", "Quill Harbor", "quillharbor.example"],
+  ["Quill Harbor, Inc. | Engineer<p>https://quillharbor.example.", "Quill Harbor, Inc.", "quillharbor.example"],
+  ["Quill Harbor B.V. | Engineer<p>https://quillharbor.example", "Quill Harbor B.V.", "quillharbor.example"],
+  ["St. Harbor | Engineer<p>https://stharbor.example", "St. Harbor", "stharbor.example"],
+  ["Quill | https://jobs.quill.example https://quill.example", "Quill", "quill.example"],
+  ["Quill | https://quill.example https://jobs.quill.example", "Quill", "quill.example"],
+  ["Quill | https://quill.example https://quill.test"],
+  ["Quill | Remote<p>writer (at) quill.example"],
+  ["Quill.example | Engineer | St. Louis<p>https://quillexample.test https://quill.example", "Quill.example", "quill.example", "St. Louis"],
+  ["Quill Harbor | https://quill.harbor", "Quill Harbor", "quill.harbor"],
+  ["Quill & Harbor | https://quillandharbor.example", "Quill & Harbor", "quillandharbor.example"],
+  ["Quill Labs | https://quill.example", "Quill Labs", "quill.example"],
+  ["Quill | https://quilltechnologies.example", "Quill", "quilltechnologies.example"],
+  ["Quill Software | https://quill.example https://jobs.lever.co/quill", "Quill Software", "quill.example"],
+  ["Quill Labs | https://quill.example https://other.example"],
+  ["Quill | https://getquill.example https://other.example"],
+  ["Quill | https://jobs.getquill.example https://getquill.example", "Quill", "getquill.example"],
+  ["Software | https://labs.example"],
+  ["Harbor | https://harborfreight.example"],
+  ["Quill | Multiple Roles | Customer Success Lead | Visa sponsorship | Unlimited PTO | https://quill.example", "Quill", "quill.example"],
+  ["Quill | Remote writer [at] leaf | https://quill.example", "Quill", "quill.example"],
+];
+for (const label of ["getquill", "goquill", "tryquill", "joinquill", "usequill", "quillhq", "quillapp"]) {
+  posts.push([`Quill | https://${label}.example`, "Quill", label + ".example"]);
+}
+for (const [text, company, host, location] of posts) {
+  test("hiring post: " + text, async () => {
+    const rows = await hiring([employer(text)]).fetch(signal);
+    assert.deepEqual(rows.map(row => [row.company, row.website, row.location]),
+      company ? [[company, "https://" + host, location]] : []);
+  });
+}
 
-test("ambiguous sites and addresses alone are insufficient evidence", async () => {
-  const rows = await hiring([
-    employer("Quill Harbor | Remote<p>quillharbor.example or https://quillharbor.test"),
-    employer("Leaf Loom | Remote<p>writer (at) leafloom.example"),
-  ]).fetch(signal);
-  assert.deepEqual(rows, []);
-});
-
-test("a domain-style employer name must match the whole domain", async () => {
-  const rows = await hiring([employer("Quill.example | Engineer | St. Louis<p>https://quillexample.test https://quill.example")]).fetch(signal);
-  assert.deepEqual(rows.map(row => [row.website, row.location]), [["https://quill.example", "St. Louis"]]);
+test("a fallback company name cannot contain a contact number", async () => {
+  const hit = { ...story, title: "Show HN: I built a map", url: "https://maps-555-0123.example" };
+  assert.deepEqual(await source("hn-show", async () => Response.json({ hits: [hit] })).fetch(signal), []);
 });
