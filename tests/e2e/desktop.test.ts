@@ -231,6 +231,7 @@ test("a recruiter search becomes a verified board application with a separate in
     await button(page, "Form answers").click();
     await page.getByText(/\/ 450 characters/).waitFor();
     await button(page, "View introduction").click();
+    await page.getByRole("heading", { level: 1 }).and(page.locator(":focus")).waitFor();
     await button(page, "Copy message").waitFor();
     await page.getByRole("heading", { name: "Mira Vale" }).waitFor();
     assert.equal(await page.evaluate(() => document.querySelector("main")!.scrollWidth <= document.querySelector("main")!.clientWidth), true);
@@ -1367,6 +1368,23 @@ if (process.argv.includes("auth")) {
     // The keyboard goes on in that email, and the page stays.
     await button(page, "Edit email to Mill 2").and(page.locator(":focus")).waitFor();
     assert.ok(Math.abs(await scrolled(page) - reading) < 100, `The page went from ${reading} to ${await scrolled(page)}`);
+    // A task that starts by itself leaves someone at the button they are about to press.
+    rmSync(join(directory, "done"));
+    await button(page, "Edit email to Mill 3").click();
+    const text = page.locator(".mail-edit textarea");
+    await text.fill("A shorter text");
+    await button(page, "Save changes").focus();
+    const editing = await scrolled(page);
+    await page.evaluate(() => void window.kite.act({ type: "readBrief", provider: "claude", text: "I build planners." }));
+    const wait = page.getByText("You can save when Kite finishes the current task.");
+    await wait.waitFor();
+    await page.keyboard.press("Enter");
+    await button(page, "Save changes").and(page.locator(":focus")).waitFor();
+    assert.deepEqual([await text.inputValue(), await scrolled(page)], ["A shorter text", editing]);
+    writeFileSync(join(directory, "done"), "");
+    await wait.waitFor({ state: "detached" });
+    await page.keyboard.press("Enter");
+    await page.getByText("A shorter text", { exact: true }).and(page.locator(".mail-body")).waitFor();
   } finally {
     writeFileSync(join(directory, "done"), "");
     await app.close();
@@ -1606,9 +1624,12 @@ test("a chat request replaces the edited brief and completed documents stay visi
     await page.waitForFunction(text => [...document.querySelectorAll("textarea")].some(field => field.value === text), question);
     assert.equal(await instructions.inputValue(), question);
     await instructions.fill("Lead with a result.");
+    // The form is inert for a moment, and the browser drops the focus when it draws. A hidden window does that once a second, a recorded one all the time.
+    await (await page.context().newCDPSession(page)).send("Page.startScreencast");
     await button(page, "Prepare documents").click();
     const letter = page.getByLabel("Letter body");
     await page.getByText("Documents reviewed", { exact: true }).waitFor();
+    await page.getByRole("heading", { level: 1 }).and(page.locator(":focus")).waitFor();
     const original = await letter.inputValue();
     await button(page, "Change brief").click();
     await instructions.and(page.locator(":focus")).waitFor();

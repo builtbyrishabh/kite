@@ -165,7 +165,7 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: Edit }) {
       </div>
     </fieldset>)}
     <div className="inline wrap">
-      <button className="primary" disabled={!valid || !!busy}>Save changes</button>
+      <button className="primary" aria-disabled={!valid || !!busy}>Save changes</button>
       <button type="button" className="button" onClick={() => {
         if (!dirty || confirm("Discard your edits to this email?")) edits.hold(id, undefined);
       }}>{dirty ? "Discard edits" : "Close editor"}</button>
