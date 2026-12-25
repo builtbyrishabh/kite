@@ -4,6 +4,10 @@ export function clean(s: string) {
   return s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\d+#]+/gu, " ").trim();
 }
 
+export function escaped(text: string) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 export function companyKey(company: string) {
   return clean(company).replace(/(?:\s+(?:inc|ltd|llc|limited|gmbh|pvt|corp|technologies|private))+$/, "");
 }

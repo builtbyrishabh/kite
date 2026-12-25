@@ -367,12 +367,18 @@ test("spam and machine mail can stop follow-ups without replacing a person's rep
   let messages: typeof person[] = [];
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages } }));
   const read = () => createComposio(options).readThread!("abc", signal);
-  for (const fields of [{ labelIds: ["SPAM"] }, { sender: "postmaster@example.test" },
-    { sender: "no-reply@example.test" }, { sender: "Desk <NoReply@example.test>" }, { sender: "donotreply@example.test" }]) {
+  const cases: [string, Partial<typeof person>][] = [
+    ["unclear", { labelIds: ["SPAM"] }], ["unclear", { sender: "postmaster@example.test" }],
+    ["reply", { sender: "no-reply@example.test" }], ["reply", { sender: "Desk <NoReply@example.test>" }], ["reply", { sender: "donotreply@example.test" }],
+  ];
+  for (const [status, fields] of cases) {
     messages = [{ ...newer, ...fields }];
-    assert.deepEqual(await read(), { status: "reply" });
-    messages.push(person);
-    assert.equal((await read()).latest?.id, person.messageId);
+    assert.deepEqual(await read(), { status });
+    messages.push({ ...person, subject: "Automatic reply: Project" });
+    assert.deepEqual(await read(), { status }, "An acknowledgment doesn't hide it.");
+    messages[1] = person;
+    const { status: answered, latest } = await read();
+    assert.deepEqual([answered, latest?.id], ["reply", person.messageId]);
   }
 });
 
@@ -394,9 +400,9 @@ test("automatic evidence, explicit stops and spam determine thread status", asyn
     ["acknowledged", "Please complete the assessment.", {}, "auto-replied"],
     ["acknowledged", "Back after the holidays.", { subject: "Automatic reply: Interview" }],
     ["acknowledged", "Recorded", { sender: "donotreply@example.test", subject: "Application received" }],
-    ["reply", "Stop", { labelIds: ["SPAM"] }],
+    ["unclear", "Stop", { labelIds: ["SPAM"] }],
     ["optout", "Stop", { labelIds: ["TRASH"] }],
-    ["reply", "Action: failed", { labelIds: ["SPAM"], sender: "postmaster@example.test" }],
+    ["unclear", "Action: failed", { labelIds: ["SPAM"], sender: "postmaster@example.test" }],
     ["reply", "Undeliverable", { subject: "Delivery failed" }],
     ["bounced", "Failed", { sender: "MicrosoftExchange123@example.test", subject: "Non remis : Offer" }],
     ["acknowledged", "Retrying", { sender: "postmaster@example.test", subject: "Delivery delayed" }],
@@ -445,8 +451,8 @@ test("new replies, signatures, automatic notices and delivery reports", async t 
     ["reply", "No\nRin\nWest\nStudio\nDirector"],
     ["reply", "No, Wednesday is better."],
     ["reply", "> Should I wait?\nNo"],
-    ["reply", "I can help.", "Re: Next steps", "postmaster@example.test"],
-    ["reply", "No technical details.", "Report", system, "auto-replied"],
+    ["unclear", "I can help.", "Re: Next steps", "postmaster@example.test"],
+    ["unclear", "No technical details.", "Report", system, "auto-replied"],
     ["reply", "Status: 5.1.1", "Re: Help", human],
     ["bounced", "Action: failed", "Report", system],
     ["bounced", "Status: 5.2.0", "Report", "MAILER-DAEMON"],

@@ -5,7 +5,7 @@ import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
 import { MailNotSent, type ThreadStatus } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
-import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
+import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, outdateDrafts, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
 import { clearReviews, discover, startScan, verifyOpening } from "./discovery.ts";
 import { canPrepare, followUpDue, stale } from "./freshness.ts";
@@ -186,6 +186,7 @@ export class Kite {
       if (event.latest && (type === "reply" || type === "screening") &&
           this.#db.get("prospects", item.owner.id)?.reply?.id === event.latest.id) return;
       prospectEvent(this.#db, event);
+      if (type === "unclear") this.#unclear(item.label);
       if (type !== "reply" && type !== "screening") return;
       this.#activity("Reply received", item.label);
       return this.#notify(item.label + " replied", "Open Kite to see it and answer.");
@@ -390,6 +391,7 @@ export class Kite {
         const client = previous.clients.address !== settings.clients.address || previous.clients.enabled !== settings.clients.enabled;
         this.#outbox.invalidate(item => signature || !settings.profile.evidence.includes(item.proof) ||
           (client && item.kind !== "application"), "Your signature, example or permission changed. Prepare a new message.");
+        outdateDrafts(this.#db, settings.profile, previous.profile);
       }
       this.#db.configure(settings);
       if (previous && previous.profile.name !== settings.profile.name) this.#db.setApplicationResume(null);
@@ -425,7 +427,7 @@ export class Kite {
       case "reviewOutgoing": return this.#outbox.review(cmd.id, cmd.version, signal);
       case "stopOutgoing": return this.#outbox.stop(cmd.id);
       case "prospect":
-        moveProspect(this.#db, cmd.id, cmd.stage, this.#blocked);
+        moveProspect(this.#db, cmd.id, cmd.stage, this.#blocked, now());
         for (const item of openMessages(this.#db, cmd.id)) this.#outbox.stop(item.id);
         return;
       case "openProspect": return this.#openPage(prospectLink(this.#db, cmd.id, cmd.target));
@@ -955,14 +957,20 @@ export class Kite {
     }
   }
 
+  #unclear(company: string) {
+    this.#activity("Check a conversation", `Something arrived in the conversation with ${company} that doesn't look like a person's answer. ` +
+      "Kite stopped the follow-ups. Check it in Gmail, including Spam.");
+  }
+
   #applicationResponse(job: Opportunity, status: ThreadStatus) {
     const thread = job.sentThread;
     if (!thread || status === "none") return;
-    if (status === "acknowledged") {
-      if (!thread.acknowledged) {
+    if (status === "acknowledged" || status === "unclear") {
+      if (!thread[status]) {
         this.#db.update("opportunities", job.id, current => current.sentThread?.id === thread.id
-          ? { ...current, sentThread: { ...current.sentThread, acknowledged: true } } : current);
-        this.#activity("Automatic acknowledgment", job.company + " · Watching for a reply.");
+          ? { ...current, sentThread: { ...current.sentThread, [status]: true } } : current);
+        if (status === "unclear") this.#unclear(job.company);
+        else this.#activity("Automatic acknowledgment", job.company + " · Watching for a reply.");
       }
       return;
     }

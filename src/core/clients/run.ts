@@ -1,13 +1,15 @@
 import type { Store } from "../../storage/store.ts";
 import { safeLink } from "../match.ts";
+import type { Command } from "../commands.ts";
 import type { ClientRun, Role, Settings } from "../model.ts";
-import { companyKey } from "../opening-key.ts";
-import type { OutboxEvent, Outgoing } from "../outbox.ts";
+import { contacted, recordContact, undoContact } from "../mail-threads.ts";
+import { due, type OutboxEvent, type Outgoing } from "../outbox.ts";
 import type { AgentProvider, Lead, LeadSource, SitePage, SiteReader } from "../ports.ts";
 import type { Review } from "../review.ts";
 import { automatic, literal } from "../specialists.ts";
 import type { Prospect } from "./model.ts";
-import { chooseContact, companyDomain, countryHold, day, isParked, ownsWebsite, pagesToRead, rankSignal, refusesSales, signalDays, unknownCountry } from "./qualify.ts";
+import { checkCountry, chooseContact, companyDomain, companyName, day, isNamed, isParked, isRunBy, pagesToRead, pause, rankSignal, readPlaces,
+  refusesSales, signalDays, unknownCountry, type Places } from "./qualify.ts";
 import { answerContext, checkAccess, checkSpecialists, pitchContext, research, writeAnswer, writePitch } from "./tasks.ts";
 
 // The outbox knows who already got a first email, refused or could not be reached.
@@ -33,6 +35,7 @@ interface Search extends Work {
 const parallel = 3;
 const passLimit = 12; // Companies looked at in one pass, so that a run of unusable websites still ends
 const unsentLimit = 5; // As many emails as Kite sends in a day
+const draftDays = 14; // Then the news in a message is no longer fresh
 const hour = 3_600_000;
 
 // The user or the outbox moved this company on while a step was running.
@@ -50,16 +53,16 @@ function advance(store: Store, id: string, from: Prospect["stage"], change: Part
 }
 
 function excluded(store: Store, { profile }: Settings) {
-  const names = new Set(profile.excludedCompanies.map(companyKey));
+  const names = new Set(profile.excludedCompanies.map(companyName));
   const domains = new Set<string>();
   for (const job of store.list("opportunities")) {
     const applying = job.stage === "new" ? job.draft || job.materials || job.hold || job.introduction || job.manualOutreach
       : job.stage !== "closed";
     if (!applying) continue;
-    names.add(companyKey(job.company));
+    names.add(companyName(job.company));
     for (const url of [job.url, job.applyUrl]) if (url && safeLink(url)) domains.add(companyDomain(url));
   }
-  return (company: string, id: string) => names.has(companyKey(company)) || domains.has(id);
+  return (company: string, id: string) => names.has(companyName(company)) || domains.has(id);
 }
 
 type Found = Lead & { source: Prospect["source"] };
@@ -83,7 +86,7 @@ async function readLeads(sources: LeadSource[], run: ClientRun, signal: AbortSig
 function saveLeads({ store, settings, now }: Work, leads: Found[], run: ClientRun) {
   const at = now();
   const known = new Map(store.list("prospects").map(prospect => [prospect.id, prospect]));
-  const names = new Set([...known.values()].map(({ company }) => companyKey(company)));
+  const names = new Set([...known.values()].map(({ company }) => companyName(company)));
   const skip = excluded(store, settings);
   for (const { company, website, signal, source } of leads) {
     const id = companyDomain(website);
@@ -91,7 +94,7 @@ function saveLeads({ store, settings, now }: Work, leads: Found[], run: ClientRu
     const home = new URL(website).hostname === "www." + id ? website : "https://" + id;
     const fit = rankSignal(signal, settings.clients, at);
     const previous = known.get(id);
-    if (!previous && (!fit || skip(company, id) || names.has(companyKey(company)))) continue;
+    if (!previous && (!fit || skip(company, id) || names.has(companyName(company)))) continue;
     const newer = !previous || previous.stage === "found" && fit && Date.parse(signal.at) > Date.parse(previous.signal.at);
     const next: Prospect = {
       ...(previous ?? { id, company, website: home, firstSeen: at, stage: "found", signal, source, score: 0, reasons: [] }),
@@ -99,7 +102,7 @@ function saveLeads({ store, settings, now }: Work, leads: Found[], run: ClientRu
     };
     if (!previous) run.added++;
     known.set(id, next);
-    names.add(companyKey(company));
+    names.add(companyName(company));
     store.put("prospects", next);
   }
 }
@@ -108,19 +111,32 @@ function startedToday({ attempts = [] }: Prospect, now: number) {
   return attempts.filter(at => at > now - day).length;
 }
 
+// Kite writes the message again with the next start.
+function rewritten(prospect: Prospect): Prospect {
+  return { ...prospect, stage: "found", draft: undefined, manual: undefined };
+}
+
 // Only one pass runs at a time, so a company still in the middle of one was interrupted.
 function recover({ store, settings, now }: Work) {
   const skip = excluded(store, settings);
   for (const prospect of store.list("prospects")) {
-    const { id, company, stage, signal } = prospect;
-    if ((stage === "found" || stage === "drafting") && skip(company, id)) {
+    const { id, company, stage, signal, draft } = prospect;
+    const unsent = stage === "ready" && draft;
+    const expired = unsent && draft.at < now() - draftDays * day;
+    if ((stage === "found" || stage === "drafting" || unsent) && skip(company, id)) {
       store.put("prospects", { ...prospect, stage: "closed", held: "You excluded this company or are already in touch with them." });
-    } else if (stage === "found" && Date.parse(signal.at) < now() - signalDays * day) {
+    } else if ((stage === "found" || expired) && Date.parse(signal.at) < now() - signalDays * day) {
       store.put("prospects", { ...prospect, stage: "closed", held: `Their post is more than ${signalDays} days old.` });
+    } else if (expired) {
+      store.put("prospects", rewritten(prospect));
     } else if (stage === "drafting" && !startedToday(prospect, now())) {
       store.put("prospects", { ...prospect, stage: "found" });
     }
   }
+}
+
+function byRank(a: Prospect, b: Prospect) {
+  return Number(b.stage === "drafting") - Number(a.stage === "drafting") || Number(!!a.attempts) - Number(!!b.attempts) || b.score - a.score;
 }
 
 function candidates({ store, settings, now }: Work) {
@@ -128,64 +144,87 @@ function candidates({ store, settings, now }: Work) {
     if (prospect.stage === "drafting") return [prospect];
     const fit = rankSignal(prospect.signal, settings.clients, now());
     return prospect.stage === "found" && fit && !((prospect.retryAt ?? 0) > now()) ? [{ ...prospect, ...fit }] : [];
-  }).sort((a, b) => Number(b.stage === "drafting") - Number(a.stage === "drafting")
-    || Number(!!a.attempts) - Number(!!b.attempts) || b.score - a.score || a.id.localeCompare(b.id)).slice(0, passLimit);
+  }).sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id)).slice(0, passLimit);
+}
+
+const alreadyWritten = "This company already got a message, or refused one.";
+
+interface Site {
+  pages: SitePage[];
+  places: Places;
+  contact: Prospect["contact"];
+  form: Prospect["contact"];
+  manual?: string;
 }
 
 // Every rule that needs no model. A held company keeps the page where the user can write to it.
-function check({ blocked }: Work, prospect: Prospect, pages: SitePage[]): Pick<Prospect, "contact" | "held"> {
-  if (isParked(pages)) return { held: "This website’s domain is parked or for sale." };
-  if (!ownsWebsite(prospect, pages)) return { held: `Kite couldn’t confirm that this website belongs to ${prospect.company}.` };
-  const texts = [prospect.signal.text, ...pages.flatMap(page => [page.title, page.text])];
-  if (refusesSales(texts.join("\n"))) return { held: "This company asks not to receive sales messages." };
-  const { contact, held } = chooseContact(prospect.id, pages);
-  if (contact && "to" in contact && blocked(contact.to)) {
-    return { contact, held: "This company already got an email, or refused one." };
+async function check({ store, blocked }: Work, prospect: Prospect, pages: SitePage[]): Promise<Site | Pick<Prospect, "contact" | "held">> {
+  const { id, company, signal } = prospect;
+  let theirs = isNamed(prospect, pages[0]!.title), refused = refusesSales(signal.text);
+  for (const { title, text } of pages) {
+    await pause();
+    if (isParked(title + "\n" + text)) return { held: "This website’s domain is parked or for sale." };
+    theirs ||= isRunBy(company, text);
+    refused ||= refusesSales(title + "\n" + text);
   }
-  return { contact, held: held ?? countryHold(prospect, pages) };
+  if (!theirs) return { held: `Kite couldn’t confirm that this website belongs to ${company}.` };
+  if (refused) return { held: "This company asks not to receive sales messages." };
+  const { address, form, manual } = await chooseContact(id, pages);
+  const contact = address ?? form;
+  if (contacted(store, id) || (address && blocked(address.to))) return { contact, held: alreadyWritten };
+  const places = await readPlaces(prospect, pages);
+  const country = checkCountry(id, places);
+  if (country.held) return { contact, held: country.held };
+  return { pages, places, contact, form, manual: manual ?? country.manual };
 }
 
-// Reads the website and checks it. A company that passes takes one of today's starts.
+// Reads the website and checks it. Only begin() takes one of today's starts.
 async function inspect(work: Search, prospect: Prospect, signal: AbortSignal) {
-  const { store, site, progress, now } = work;
-  const { id, company, website, stage, attempts = [] } = prospect;
+  const { store, site, progress } = work;
+  const { id, company, website, stage } = prospect;
   progress("Scout is checking " + company, "scout");
   const home = await site.read(website, signal);
   if (companyDomain(home.url) !== id) throw new Error("This website leads to another company.");
-  const others = await Promise.all(pagesToRead(home).map(url => site.read(url, signal).catch(() => undefined)));
+  const wanted = pagesToRead(home);
+  const others = await Promise.all(wanted.map(({ url }) => site.read(url, signal).catch(() => undefined)));
   signal.throwIfAborted();
+  if (wanted.some(({ required }, i) => required && !others[i])) throw new Error("Kite couldn’t read their contact or legal page.");
   const pages = [home, ...others].filter(page => page !== undefined).filter(page => companyDomain(page.url) === id);
-  const { contact, held } = check(work, prospect, pages);
-  if (held) {
-    advance(store, id, stage, { stage: "held", held, contact });
-    return;
-  }
-  const started = stage === "drafting" ? {} : { research: undefined, country: undefined, attempts: [...attempts, now()] };
-  return { pages, prospect: advance(store, id, stage, { ...started, stage: "drafting", contact }) };
+  const result = await check(work, prospect, pages);
+  signal.throwIfAborted();
+  if ("pages" in result) return result;
+  advance(store, id, stage, { stage: "held", manual: undefined, ...result });
 }
 
-async function understand({ store, settings, agents, progress, activity, now }: Work, prospect: Prospect, pages: SitePage[], signal: AbortSignal) {
+function begin({ store, now }: Work, { id, stage, attempts = [] }: Prospect, { contact, form, manual }: Site) {
+  const started = stage === "drafting" ? {} : { research: undefined, country: undefined, attempts: [...attempts, now()] };
+  return advance(store, id, stage, { ...started, stage: "drafting", manual, contact: manual ? form : contact });
+}
+
+async function understand({ store, settings, agents, progress, activity, now }: Work, prospect: Prospect, site: Site, signal: AbortSignal) {
   const { id, company } = prospect;
-  const result = await research(prospect, pages, { settings, agents, progress, signal });
+  const result = await research(prospect, site.pages, { settings, agents, progress, signal });
   if (!result.fit) {
     activity("Researcher", company + " · Not a fit.", false, "researcher");
     advance(store, id, "drafting", { stage: "closed", held: "Not a fit. " + result.reason });
     return;
   }
   const { need, quote, page, claim } = result;
-  const held = claim ? countryHold(prospect, pages, claim) : unknownCountry;
-  const brief = { need, quote, page, at: now() };
+  const country = claim ? checkCountry(id, site.places, claim) : { manual: unknownCountry };
+  const { held } = country, manual = site.manual ?? country.manual;
   activity("Researcher", company + " · " + (held ?? need), false, "researcher");
-  advance(store, id, "drafting", { research: brief, country: claim, ...(held ? { stage: "held", held } : {}) });
-  if (!held) return brief;
+  const next = advance(store, id, "drafting", { research: { need, quote, page, at: now() }, country: claim,
+    ...held ? { stage: "held", held, manual: undefined } : { manual, contact: manual ? site.form : site.contact } });
+  if (!held) return next;
 }
 
 // After an interruption, earlier research counts only if the website still says the same.
-function current(prospect: Prospect, pages: SitePage[]) {
-  const { research, country } = prospect;
-  const stands = (quote: string, url: string) => pages.some(page => page.url === url && literal(page.text, quote));
-  return research && country && stands(research.quote, research.page) && stands(country.quote, country.page) &&
-    !countryHold(prospect, pages, country) ? research : undefined;
+function stands({ id, research, country }: Prospect, { pages, places, manual }: Site) {
+  const written = ({ quote, page }: { quote: string; page: string }) => pages.some(({ url, text }) => url === page && literal(text, quote));
+  if (!research || !written(research)) return false;
+  if (manual) return true;
+  const verdict = country && written(country) && checkCountry(id, places, country);
+  return !!verdict && !verdict.held && !verdict.manual;
 }
 
 function queue({ store, fingerprint }: Work, item: Outgoing, review: Review, accept: () => void) {
@@ -195,68 +234,83 @@ function queue({ store, fingerprint }: Work, item: Outgoing, review: Review, acc
   });
 }
 
-async function pitch(work: Work, prospect: Prospect, pages: SitePage[], signal: AbortSignal) {
+async function pitch(work: Work, started: Prospect, site: Site, signal: AbortSignal) {
   const { store, settings, agents, progress, activity, now } = work;
-  const { id, company, contact } = prospect;
-  const brief = current(prospect, pages) ?? await understand(work, prospect, pages, signal);
-  if (!brief || !contact || !("to" in contact)) return;
-  const { review, ...message } = await writePitch({ ...prospect, research: brief }, { settings, agents, progress, signal });
+  const prospect = stands(started, site) ? started : await understand(work, started, site, signal);
+  if (!prospect?.research) return;
+  const { id, company, contact, research } = prospect;
+  const { review, proof, messages } = await writePitch({ ...prospect, research }, { settings, agents, progress, signal });
   activity("Message reviewed", company + " · " + review.verdict, false, "reviewer");
   if (review.verdict !== "pass") {
-    advance(store, id, "drafting", { stage: "held", held: "Kite couldn’t write an email that passes its own check. You can contact them yourself." });
+    advance(store, id, "drafting", { stage: "held", manual: undefined, held: "Kite couldn’t write a message that passes its own check. You can contact them yourself." });
     return;
   }
-  const item: Outgoing = {
-    ...message, id: crypto.randomUUID(), version: crypto.randomUUID(), kind: "pitch", owner: { type: "prospect", id }, label: company,
-    to: contact.to, source: contact.page, attachments: false, state: "waiting", sent: [], createdAt: now(),
-  };
-  queue(work, item, review, () => advance(store, id, "drafting", { stage: "ready", outgoing: item.id, retryAt: undefined }));
+  if (contact && "to" in contact) {
+    const item: Outgoing = {
+      messages, proof, id: crypto.randomUUID(), version: crypto.randomUUID(), kind: "pitch", owner: { type: "prospect", id }, label: company,
+      to: contact.to, source: contact.page, attachments: false, state: "waiting", sent: [], createdAt: now(),
+    };
+    queue(work, item, review, () => advance(store, id, "drafting", { stage: "ready", outgoing: item.id, retryAt: undefined }));
+  } else {
+    const { subject, body } = messages[0]!;
+    advance(store, id, "drafting", { stage: "ready", draft: { subject, body, at: now() }, retryAt: undefined });
+  }
   activity("Draft prepared", company, false, "writer");
 }
 
-function unsentPitches(store: Store) {
-  return store.list("outbox").filter(({ kind, state }) => kind === "pitch" && (state === "waiting" || state === "approved")).length;
+// Everything that still waits for the user or for a free slot. More than a day of it helps nobody.
+function unsent({ store, now }: Work) {
+  return store.list("outbox").filter(item => item.state === "waiting" || item.state === "approved" || due(item, now())).length
+    + store.list("prospects").filter(({ stage, draft }) => stage === "ready" && draft).length;
 }
 
 async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
   const { store, settings, activity, now } = work;
-  const waiting = candidates(work);
-  const unsent = unsentPitches(store);
+  const waiting: { prospect: Prospect; site?: Site }[] = candidates(work).map(prospect => ({ prospect }));
   let spent = store.list("prospects").reduce((sum, prospect) => sum + startedToday(prospect, now()), 0);
   let checking = 0; // Companies that may still take one of today's starts
-  let running = 0; // Companies that may still add an email
+  let running = 0; // Companies that may still add a message
   async function worker() {
-    for (let prospect = waiting[0]; prospect; prospect = waiting[0]) {
+    for (let next = waiting[0]; next; next = waiting[0]) {
       signal.throwIfAborted();
+      const { prospect } = next, { id, company } = prospect;
       const fresh = prospect.stage === "found" ? 1 : 0;
-      if (fresh && (spent + checking >= settings.clients.perDay || unsent + run.ready + running >= unsentLimit)) return;
+      if (fresh && (spent + checking >= settings.clients.perDay || unsent(work) + running >= unsentLimit)) return;
       waiting.shift();
-      const { id, company } = prospect;
       running++;
       try {
-        let open;
+        let started;
         checking += fresh;
         try {
-          open = await inspect(work, prospect, signal);
-          if (open) spent += fresh;
+          const site = next.site ?? await inspect(work, prospect, signal);
+          // At equal rank, a company that Kite can email comes first.
+          const others = waiting.findIndex(other => byRank(prospect, other.prospect));
+          const position = others < 0 ? waiting.length : others;
+          if (site?.manual && fresh && !next.site && position) {
+            waiting.splice(position, 0, { prospect, site });
+            continue;
+          }
+          started = site && { site, prospect: begin(work, prospect, site) };
+          if (started) spent += fresh;
         } finally {
           checking -= fresh;
         }
-        if (open) await pitch(work, open.prospect, open.pages, signal);
+        if (started) await pitch(work, started.prospect, started.site, signal);
       } catch (error) {
         signal.throwIfAborted();
         if (error instanceof Superseded) continue;
         const message = error instanceof Error ? error.message : "Task failed.";
         // The first failure gets a second try a day later. After that, the user decides.
         store.update("prospects", id, current => current.stage !== "found" && current.stage !== "drafting" ? current
-          : current.retryAt === undefined ? { ...current, stage: "found", retryAt: now() + day }
-          : { ...current, stage: "held", held: message + " Kite tried twice. Open their website and write to them yourself, or try again.", retryAt: undefined });
+          : current.retryAt === undefined ? { ...rewritten(current), retryAt: now() + day }
+          : { ...rewritten(current), stage: "held", held: message + " Kite tried twice. Open their website and write to them yourself, or try again.", retryAt: undefined });
         activity("Client search", company + " · " + message, true);
       } finally {
         running--;
       }
-      const stage = store.get("prospects", id)?.stage;
+      const { stage, draft } = store.get("prospects", id)!;
       if (stage === "ready" || stage === "held") run[stage]++;
+      if (stage === "ready" && draft) run.byHand = (run.byHand ?? 0) + 1;
     }
   }
   // Wait for every worker. None may outlive the task that owns them.
@@ -301,9 +355,9 @@ export async function findClients(work: Search, signal: AbortSignal) {
     });
     if (settings.clients.address) {
       await pursue(work, run, signal);
-      run.full = unsentPitches(store) >= unsentLimit;
+      run.full = unsent(work) >= unsentLimit;
       if (run.full && !previous?.full) {
-        activity("Enough emails are waiting", "Kite looks further once you have decided and fewer than five are unsent.", false, "scout");
+        activity("Enough messages are waiting", "Kite looks further once fewer than five are unsent.", false, "scout");
       }
     } else {
       run.collected = true;
@@ -316,9 +370,11 @@ export async function findClients(work: Search, signal: AbortSignal) {
     run.state = signal.aborted ? "cancelled" : "failed";
     throw error;
   } finally {
-    // Emails that passed before a stop still wait for the user.
+    // Messages that passed before a stop still wait for the user.
     run.finished = now();
-    const title = run.ready === 1 ? "1 email is ready for your approval." : run.ready + " emails are ready for your approval.";
+    const { byHand = 0 } = run;
+    const count = (messages: number, noun: string, rest: string) => messages ? [`${messages} ${noun}${messages === 1 ? " is" : "s are"} ready ${rest}.`] : [];
+    const title = [...count(run.ready - byHand, "email", "for your approval"), ...count(byHand, "message", "to send yourself")].join(" ");
     const body = "Check the recipients and texts in Kite. Nothing is sent before you approve it.";
     store.atomic(() => {
       store.put("client_runs", run);
@@ -394,6 +450,7 @@ export function prospectEvent(store: Store, { item, type, latest }: OutboxEvent)
       case "declined": return move("closed", "They said no.");
       case "optout": return move("closed", "They asked not to be contacted again.");
       case "bounced": return move("held", "The email could not be delivered. Look for another way to reach them on their website.");
+      case "unclear":
       case "acknowledged":
       case "finished": return current;
     }
@@ -431,18 +488,36 @@ function tryAgain(store: Store, prospect: Prospect, blocked: Blocked) {
   if (stage === "found" || (stage === "drafting" && run?.state !== "running")) {
     return store.put("prospects", { ...prospect, retryAt: undefined });
   }
-  if (contact && "to" in contact && blocked(contact.to)) throw new Error("This company already got an email, or refused one.");
+  if (contacted(store, id) || (contact && "to" in contact && blocked(contact.to))) throw new Error(alreadyWritten);
   if (stage !== "held" && stage !== "closed" && stage !== "won") throw new Error("Kite is already working on this company.");
   store.put("prospects", { id, company, website, signal, source, firstSeen, lastSeen, score, reasons, attempts, stage: "found" });
 }
 
-export function moveProspect(store: Store, id: string, stage: "won" | "closed" | "found", blocked: Blocked) {
+export function moveProspect(store: Store, id: string, stage: Extract<Command, { type: "prospect" }>["stage"], blocked: Blocked, now: number) {
   store.atomic(() => {
     const prospect = store.get("prospects", id);
     if (!prospect) throw new Error("This company is no longer available.");
-    if (stage === "found") tryAgain(store, prospect, blocked);
-    else store.put("prospects", { ...prospect, stage, held: undefined });
+    if (stage === "found") return tryAgain(store, prospect, blocked);
+    if (stage === "contacted") {
+      if (prospect.stage !== "held" && !(prospect.stage === "ready" && prospect.draft)) {
+        throw new Error("There is no message for you to send. Approve or skip an email that waits.");
+      }
+      recordContact(store, id, now);
+    }
+    if (stage === "ready") {
+      if (prospect.stage !== "contacted" || !prospect.draft) throw new Error("This can no longer be undone.");
+      undoContact(store, id);
+    }
+    store.put("prospects", { ...prospect, stage, held: undefined });
   });
+}
+
+// A message the user hasn't sent yet follows their profile, like an email.
+export function outdateDrafts(store: Store, { name, headline, evidence }: Settings["profile"], previous: Settings["profile"]) {
+  if (name === previous.name && headline === previous.headline && previous.evidence.every(fact => evidence.includes(fact))) return;
+  for (const prospect of store.list("prospects")) {
+    if (prospect.stage === "ready" && prospect.draft) store.put("prospects", rewritten(prospect));
+  }
 }
 
 export function prospectLink(store: Store, id: string, target: "website" | "signal" | "contact") {

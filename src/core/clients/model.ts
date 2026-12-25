@@ -15,6 +15,8 @@ export interface Prospect {
   country?: { code: string; quote: string; page: string };
   contact?: { to: string; page: string } | { form: string };
   outgoing?: string;
+  draft?: { subject: string; body: string; at: number }; // In stage "ready" without an outgoing email, the user sends this
+  manual?: string; // Why Kite doesn’t email this company itself
   answer?: string;
   decide?: string[]; // What the drafted answer leaves to the user, such as a price or a date
   reply?: ThreadState["latest"];

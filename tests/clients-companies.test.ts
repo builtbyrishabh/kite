@@ -61,7 +61,7 @@ async function verdict(t: TestContext, ...companies: Company[]) {
   });
   assert.deepEqual(await app.act({ type: "findClients" }), {});
   const { prospects, outbox } = app.snapshot();
-  return { held: prospects[0]?.held, stage: prospects[0]?.stage, recipients: outbox.map(({ to }) => to), count: prospects.length };
+  return { ...prospects[0], recipients: outbox.map(({ to }) => to), count: prospects.length };
 }
 
 const menu = "Product\nPricing\nCustomers\nSign in";
@@ -138,33 +138,28 @@ const passing: Record<string, Company> = {
     name: "Ivory Switch", country: "US", quote: "Address: 77 Harbor Avenue, Suite 4, Seattle, WA 98101",
     home: website("Address: 77 Harbor Avenue, Suite 4, Seattle, WA 98101\nhello@ivoryswitch.example", "We never sell your data or send unsolicited emails.\nYou will not receive marketing emails unless you ask for them."),
   },
+  "a US company that names its country first": {
+    name: "Reed Lantern", country: "US", quote: "US company based in Austin", home: website("US company based in Austin · hello@reedlantern.example"),
+  },
+  "US headquarters in a city": {
+    name: "Reed Lantern", country: "US", quote: "US headquarters in Tampa", home: website("© 2026 Reed Lantern\nUS headquarters in Tampa\nhello@reedlantern.example"),
+  },
+  "a general address below one for applicants": {
+    name: "Reed Lantern", country: "US", quote: states, home: website(`Reed Lantern · ${states}\nCareers: jobs@reedlantern.example\nhello@reedlantern.example`),
+  },
 };
 
-const held: Record<string, [RegExp, Company]> = {
-  "a shop on a hosting domain": [/no general address/, {
+// Kite may not or cannot email these. It writes the message and the user sends it.
+const byHand: Record<string, [RegExp, Company]> = {
+  "a shop on a hosting domain": [/address on another domain/, {
     name: "Orchid Tea", website: "https://shop1.hoster.example", country: "US", quote: states,
     home: website(`Orchid Tea, ${states}\nHosted by Hoster. hello@hoster.example`),
   }],
-  "an app on a platform": [/no general address/, {
+  "an app on a platform": [/address on another domain/, {
     name: "Orbit Desk", website: "https://orbitdesk.pagehost.example", country: "US", quote: states,
     home: website(`© 2026 Orbit Desk · ${states}\nReport abuse: info@pagehost.example`),
   }],
-  "a name in a list of clients": [/belongs to Orbit/, {
-    name: "Orbit", website: "https://meridianstudio.example", title: "Meridian Studio | Design for workshops", country: "US", quote: states,
-    home: website(`© 2026 Meridian Studio · ${states} · hello@meridianstudio.example`, "Our clients\nOrbit\nCedar Loom\nAmber Field"),
-  }],
-  "a longer name": [/belongs to Orbit/, {
-    name: "Orbit", website: "https://orbitforge.example", title: "Orbit Forge | Repair orders", country: "US", quote: states,
-    home: website(`© 2026 Orbit Forge, Inc. · ${states} · hello@orbitforge.example`, "Orbit Forge started as Orbit in 2019."),
-  }],
-  "a page of reviews": [/belongs to Orbit/, {
-    name: "Orbit", website: "https://softwarelist.example", title: "Orbit reviews and pricing | Software List", country: "US", quote: states,
-    home: website(`© 2026 Software List · ${states} · info@softwarelist.example`),
-  }],
-  "a domain for sale": [/parked or for sale/, {
-    name: "Quill Harbor", country: "US", quote: states, home: `quillharbor.example is for sale!\nBuy this domain\nMake an offer to hello@quillharbor.example\n${states}`,
-  }],
-  "an address for applicants": [/no general address/, {
+  "an address for applicants": [/keeps its general address/, {
     name: "Quill Harbor", country: "US", quote: states, home: website(`© 2026 Quill Harbor · ${states}`),
     pages: { "/company/careers": "Three open roles\nSend your CV to hello@quillharbor.example" },
   }],
@@ -197,6 +192,47 @@ const held: Record<string, [RegExp, Company]> = {
     name: "Quill Harbor", country: "US", quote: "with an office in New York, United States",
     home: website("hello@quillharbor.example", "Quill Harbor is headquartered in Stockholm, with an office in New York, United States."),
   }],
+  "a contact page with a form": [/contact page but no general address/, {
+    name: "Quill Harbor", country: "US", quote: states, home: website(`© 2026 Quill Harbor · ${states}`), pages: { "/contact": "Contact\nName\nEmail\nMessage" },
+  }],
+  "no address at all": [/no general address/, { name: "Quill Harbor", country: "US", quote: states, home: website(`© 2026 Quill Harbor · ${states}`) }],
+  "an address for existing clients": [/keeps its general address/, {
+    name: "Quill Harbor", country: "US", quote: states, home: website(`Quill Harbor · ${states}\nhello@quillharbor.example · Existing clients only`),
+  }],
+  "an address below the heading Careers": [/keeps its general address/, {
+    name: "Quill Harbor", country: "US", quote: states, home: website(`Quill Harbor · ${states}\nCareers\nWe read every letter.\nhello@quillharbor.example`),
+  }],
+  "investors in Seattle": [/which country/, {
+    name: "Quill Harbor", country: "US", quote: "Our investors are based in Seattle, WA, USA", home: website("hello@quillharbor.example", "Our investors are based in Seattle, WA, USA"),
+  }],
+  // An email would be fine here, but a careful rule can't know that.
+  "a mailbox on another domain of the same company": [/address on another domain/, {
+    name: "Cedar Loom", website: "https://cedarloom.example", country: "US", quote: states, home: website(`Cedar Loom · ${states} · hello@cedarloom-mail.example`),
+  }],
+  "a city without its country": [/which country/, {
+    name: "Cedar Loom", country: "US", quote: "Built with care in San Francisco", home: website("© 2026 Cedar Loom, Inc. · Built with care in San Francisco · hello@cedarloom.example"),
+  }],
+  "a copyright line and nothing about the place": [/which country/, {
+    name: "Cedar Loom", country: "", quote: "", home: website("© 2026 Cedar Loom, Inc. · hello@cedarloom.example"),
+  }],
+};
+
+const held: Record<string, [RegExp, Company]> = {
+  "a name in a list of clients": [/belongs to Orbit/, {
+    name: "Orbit", website: "https://meridianstudio.example", title: "Meridian Studio | Design for workshops", country: "US", quote: states,
+    home: website(`© 2026 Meridian Studio · ${states} · hello@meridianstudio.example`, "Our clients\nOrbit\nCedar Loom\nAmber Field"),
+  }],
+  "a longer name": [/belongs to Orbit/, {
+    name: "Orbit", website: "https://orbitforge.example", title: "Orbit Forge | Repair orders", country: "US", quote: states,
+    home: website(`© 2026 Orbit Forge, Inc. · ${states} · hello@orbitforge.example`, "Orbit Forge started as Orbit in 2019."),
+  }],
+  "a page of reviews": [/belongs to Orbit/, {
+    name: "Orbit", website: "https://softwarelist.example", title: "Orbit reviews and pricing | Software List", country: "US", quote: states,
+    home: website(`© 2026 Software List · ${states} · info@softwarelist.example`),
+  }],
+  "a domain for sale": [/parked or for sale/, {
+    name: "Quill Harbor", country: "US", quote: states, home: `quillharbor.example is for sale!\nBuy this domain\nMake an offer to hello@quillharbor.example\n${states}`,
+  }],
   "a German seat with US customers": [/Germany/, {
     name: "Quill Harbor", country: "US", quote: "US office: 5 Pier Road, New York, NY 10001",
     home: website("hello@quillharbor.example", "US office: 5 Pier Road, New York, NY 10001"),
@@ -225,19 +261,23 @@ const held: Record<string, [RegExp, Company]> = {
     name: "Quill Harbor", country: "US", quote: states, home: website(`${states}\nhello@quillharbor.example`),
     pages: { "/contact": "Name\nMessage\nThis form is not for sales. Unsolicited offers will be ignored." },
   }],
+  "no vendor emails": [/not to receive sales/, {
+    name: "Quill Harbor", country: "US", quote: states, home: website(`Quill Harbor · ${states} · hello@quillharbor.example`), pages: { "/contact": "Contact\nNo vendor emails" },
+  }],
+  "a German notice about advertising": [/not to receive sales/, {
+    name: "Quill Harbor", country: "US", quote: states, home: website(`Quill Harbor · ${states}`), pages: { "/contact": "Kontakt\nKeine Werbung bitte" },
+  }],
+  "a contact page in a closed country": [/Finland/, {
+    name: "Quill Harbor", country: "FI", quote: "We are based in Example City, Finland", home: website("© 2026 Quill Harbor", "We are based in Example City, Finland"),
+  }],
+  "a contact form on somebody else's website": [/belongs to Orbit/, {
+    name: "Orbit", website: "https://softwarelist.example", title: "Software List", country: "US", quote: states, home: website(`© 2026 Software List · ${states}`),
+    pages: { "/contact": "Contact\nName\nMessage" },
+  }],
 };
 
 // Fine companies that a careful rule still loses. Each one is a cost, not a goal.
 const lost: Record<string, [RegExp, Company]> = {
-  "a mailbox on another domain of the same company": [/no general address/, {
-    name: "Cedar Loom", website: "https://cedarloom.example", country: "US", quote: states, home: website(`Cedar Loom · ${states} · hello@cedarloom-mail.example`),
-  }],
-  "a city without its country": [/which country/, {
-    name: "Cedar Loom", country: "US", quote: "Built with care in San Francisco", home: website("© 2026 Cedar Loom, Inc. · Built with care in San Francisco · hello@cedarloom.example"),
-  }],
-  "a copyright line and nothing about the place": [/which country/, {
-    name: "Cedar Loom", country: "", quote: "", home: website("© 2026 Cedar Loom, Inc. · hello@cedarloom.example"),
-  }],
   "a product name on the website of its maker": [/belongs to Loomly Orders/, {
     name: "Loomly Orders", website: "https://cedarloom.example", title: "Cedar Loom", country: "US", quote: states, home: website(`© 2026 Cedar Loom · ${states} · hello@cedarloom.example`, "Loomly Orders is our newest product."),
   }],
@@ -253,6 +293,13 @@ for (const [name, company] of Object.entries(passing)) test("Kite writes to " + 
   const { stage, held, recipients } = await verdict(t, company);
   assert.deepEqual([stage, held], ["ready", undefined]);
   assert.equal(recipients.length, 1);
+});
+
+for (const [name, [reason, company]] of Object.entries(byHand)) test("Kite leaves the sending to the user for " + name, async t => {
+  const { stage, held, recipients, draft, manual } = await verdict(t, company);
+  assert.deepEqual([stage, held, recipients], ["ready", undefined, []]);
+  assert.match(manual ?? "", reason);
+  assert.match(draft?.body ?? "", /\n\nAlex\nFull-stack engineer building AI products$/, "Without the postal address and the line about refusing.");
 });
 
 for (const [name, [reason, company]] of Object.entries({ ...held, ...lost })) test("Kite leaves out " + name, async t => {

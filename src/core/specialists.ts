@@ -4,7 +4,7 @@ import { draftSchema, roles, skills } from "./model.ts";
 import type { AgentProvider } from "./ports.ts";
 import type { MaterialRequest } from "./brief.ts";
 import { approach } from "./approach.ts";
-import { mentionsCompany, publicListingText } from "./opening-key.ts";
+import { escaped, mentionsCompany, publicListingText } from "./opening-key.ts";
 import { fingerprint, reviewWork, type Review, type ReviewPacket } from "./review.ts";
 
 export function required(settings: Settings, role: Role, providers: AgentProvider[]) {
@@ -39,6 +39,14 @@ export function listing(job: Opportunity) {
   return { title: publicListingText(title), company: publicListingText(company),
     description: publicListingText(description), location: publicListingText(location),
     kind, salary, workMode, skills: skills.map(publicListingText) };
+}
+
+// A reply repeats the user's address and contact line, often in other line breaks or behind quotation marks.
+export function withoutPrivate(text: string, ...values: string[]) {
+  const parts = values.flatMap(value => [value, ...value.split(/[\n,·|•]/).filter(part => /[\d@/]/.test(part))])
+    .map(part => part.split(/[\s,·|•]+/).filter(Boolean)).filter(words => words.join(" ").length >= 5);
+  return parts.reduce((rest, words) =>
+    rest.replace(new RegExp(`(?<![\\p{L}\\d])${words.map(escaped).join("[\\s>,·|•]+")}(?![\\p{L}\\d])`, "giu"), ""), text);
 }
 
 export function literal(text: string, excerpt: string) {

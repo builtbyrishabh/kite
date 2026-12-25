@@ -42,12 +42,16 @@ const sites: Record<string, Record<string, Page>> = {
   lumensails: {
     "/": {
       title: "Lumen Sails", links: { Team: "/team" },
-      text: "Lumen Sails plans voyages around the wind.\nOur office is in Example City, California, United States.",
+      emails: ["hello@lumensails.example.test"],
+      text: "Lumen Sails plans voyages around the wind.\nLumen Sails, 4 Harbour Street, Example City, United Kingdom\nhello@lumensails.example.test",
     },
-    "/team": { title: "Team", emails: ["robin.vale@lumensails.example.test"], text: "Robin Vale, founder\nrobin.vale@lumensails.example.test" },
+    "/team": { title: "Team", text: "Robin Vale, founder" },
   },
   duneledger: {
-    "/": { title: "Dune Ledger", links: { Contact: "/contact" }, text: "Invoicing for builders.\nDune Ledger, Example City, Ireland" },
+    "/": {
+      title: "Dune Ledger", links: { Contact: "/contact" },
+      text: "Invoicing for builders.\nWhen a builder asks about a payment, our support team looks for the old invoice by hand.\nDune Ledger, Example City, Ireland",
+    },
     "/contact": { title: "Contact Dune Ledger", text: "Use the form below. We answer within two days." },
   },
   opal: {
