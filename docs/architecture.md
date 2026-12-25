@@ -78,6 +78,10 @@ The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commit
 | `conversations` | Group qualification state and hashed author identities |
 | `group_stops` | Hashed group, account and author of everyone who asked for no replies |
 | `mail_holds` | Openings with an unconfirmed automatic email. Keeps the company, title and links from the time of sending. |
+| `prospects` | Companies, public buying signals, research, contact evidence and current stage |
+| `client_runs` | Client searches, source results and counts of new, ready and held prospects |
+| `outbox` | Versioned messages, recipients, reviews, approvals and delivery history |
+| `suppressions` | Keys blocked from future outreach, with the reason and time |
 | `deliveries` | Idempotency key, timestamp, action label, state and provider receipt |
 
 The app uses separate records for alerts and writing attempts. A scan announces an opening once. It can later prepare a draft for a previously announced opening if that job still appears in the scan, remains a strong match in the new stage, and has no manual preparation, draft or automatic attempt. The app checks budget availability before refreshing a deferred listing and reserves the slot atomically just before writing.

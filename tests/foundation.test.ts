@@ -1,8 +1,12 @@
-import { Kite } from "../src/core/kite.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { Kite, type Dependencies } from "../src/core/kite.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { commands } from "../src/core/commands.ts";
 import { initialSettings, readSettings } from "../src/core/model.ts";
 import { outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
@@ -50,7 +54,7 @@ test("only bounded messages, approvals and briefs cross the command boundary", (
   const edit = { type: "editOutgoing", id, version, messages };
   const approval = { id, fingerprint: outgoingFingerprint(item, "account") };
   const approve = { type: "approve", items: [approval] };
-  const brief = { type: "readBrief", text: "a".repeat(60_000) };
+  const brief = { type: "readBrief", provider: "demo", text: "a".repeat(60_000) };
   for (const value of [edit, approve, brief, { type: "prospect", id: "example.test", stage: "won" }]) {
     assert.deepEqual(commands.parse(value), value);
     assert.ok(!commands.safeParse({ ...value, extra: true }).success);
@@ -81,11 +85,17 @@ test("record updates see current values and roll back with surrounding suppressi
   assert.ok(db.suppressed([item.to, item.owner.id]));
 });
 
-test("snapshot shows the latest client pass, current approval and confirmed email count", t => {
+function workspace(t: TestContext, changes: Partial<Dependencies> = {}) {
   const store = new Store(":memory:");
   t.after(() => store.close());
+  store.configure(initialSettings("demo", true));
   const kite = new Kite({ store, demo: true, agents: [demoAgent()], sources: () => [], mail: createComposio(),
-    now: () => 100_000_000, changed() {}, notify() {}, async open() {} });
+    now: () => 100_000_000, changed() {}, notify() {}, async open() {}, ...changes });
+  return { kite, store };
+}
+
+test("snapshot shows the latest client pass, current approval and rolling outreach attempts", t => {
+  const { kite, store } = workspace(t);
   const fingerprint = outgoingFingerprint(item, "emulator");
   store.put("outbox", { ...item, review: { verdict: "pass", summary: "Checked", findings: [], reviewer: "demo", fingerprint } });
   store.put("client_runs", { id: "one", at: 1, finished: 2, state: "completed", total: 1, added: 1, ready: 1, held: 0, sources: [] });
@@ -99,8 +109,118 @@ test("snapshot shows the latest client pass, current approval and confirmed emai
   const snapshot = kite.snapshot();
   assert.equal(snapshot.prospects[0]?.company, item.label);
   assert.equal(snapshot.clientRun?.ready, 1);
-  assert.equal(snapshot.sentToday, 1);
+  assert.equal(snapshot.sentToday, 2);
   assert.ok(snapshot.outbox[0]?.canApprove);
   store.update("outbox", item.id, current => ({ ...current, to: "team@example.test" }));
   assert.equal(kite.snapshot().outbox[0]?.canApprove, false);
+});
+
+test("all channels and outcomes spend the same rolling outreach budget", t => {
+  const { kite, store } = workspace(t);
+  const now = 100_000_000;
+  store.claim("live-digest-example", "Digest", now);
+  for (const [key, status] of [["email-a", "unknown"], ["email-b", "failed"], ["group-c", "confirmed"]] as const) {
+    assert.ok(store.claimOutreach(key, "Attempt", now, 4));
+    store.recordDelivery("outreach-" + key, status);
+  }
+  assert.ok(store.claimOutreach("social-d", "Pending", now, 4));
+  assert.equal(kite.snapshot().sentToday, 4);
+  assert.equal(store.claimOutreach("email-e", "Full", now, 4), false);
+  assert.equal(store.sentToday(now + 86_400_000), 0);
+  assert.ok(store.claimOutreach("email-e", "Available", now + 86_400_000, 4));
+});
+
+test("a pitch needs a waiting state, passing review and postal address", t => {
+  const { kite, store } = workspace(t);
+  const review = { verdict: "pass", summary: "Checked", findings: [], reviewer: "demo",
+    fingerprint: outgoingFingerprint(item, "emulator") } satisfies NonNullable<Outgoing["review"]>;
+  const eligible = () => kite.snapshot().outbox[0]?.canApprove;
+  store.put("outbox", { ...item, review, state: "approved" });
+  assert.equal(eligible(), false);
+  store.put("outbox", { ...item, review: { ...review, verdict: "needs_context" } });
+  assert.equal(eligible(), false);
+  store.put("outbox", { ...item, review });
+  assert.ok(eligible());
+  const settings = kite.snapshot().settings;
+  store.configure({ ...settings, clients: { ...settings.clients, address: "" } });
+  assert.equal(eligible(), false);
+});
+
+test("a workspace from before outreach keeps its history and gains client tables", t => {
+  const dir = mkdtempSync(join(tmpdir(), "kite-version-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "workspace.sqlite");
+  const previous = new Store(file);
+  previous.claim("live-digest-example", "Digest", 1);
+  previous.recordDelivery("live-digest-example", "confirmed");
+  previous.close();
+  // Recreate the tables present in 29f115c.
+  const db = new DatabaseSync(file);
+  db.exec(`
+    DROP TABLE outreach; DROP TABLE application_resume; DROP TABLE conversations;
+    DROP TABLE group_stops;
+    DROP TABLE prospects; DROP TABLE outbox; DROP TABLE client_runs; DROP TABLE suppressions;
+  `);
+  db.close();
+  const store = new Store(file);
+  t.after(() => store.close());
+  assert.equal(store.deliveries()[0]?.status, "confirmed");
+  for (const table of ["prospects", "outbox", "client_runs"] as const) assert.deepEqual(store.list(table), []);
+  assert.equal(store.suppressed([item.to]), false);
+});
+
+test("pause blocks scans, drafting, Gmail drafts, digests and group polls while expiring community results", async t => {
+  let now = 1;
+  let updates = 0;
+  const { kite } = workspace(t, { now: () => now, changed() { updates++; },
+    connections: { community: { async read() { return []; } } } });
+  assert.deepEqual(await kite.act({ type: "scanCommunities" }), {});
+  await kite.act({ type: "pause", paused: true });
+  const id = "example";
+  for (const command of [{ type: "scan" }, { type: "write", id }, { type: "writeIntro", id },
+    { type: "prepareMaterials", id, request: { letter: true, cv: false, brief: "", questions: [] } },
+    { type: "mailDraft", id, to: item.to, fingerprint: "a".repeat(64) }, { type: "digest", id }, { type: "pollGroup" }]) {
+    assert.match((await kite.act(command)).error ?? "", /paused/, command.type);
+  }
+  updates = 0;
+  now += 3_600_000;
+  await kite.tick();
+  assert.equal(updates, 1);
+  assert.equal(kite.snapshot().discovery.community, undefined);
+  assert.equal(kite.snapshot().team.scout.next, undefined);
+  assert.deepEqual(kite.snapshot().scans, []);
+});
+
+for (const paused of [true, false]) test(`WhatsApp account check respects ${paused ? "pause" : "resume"}`, async t => {
+  const account = Promise.withResolvers<string>();
+  const { kite } = workspace(t, { demo: false, chat: {
+    account: () => account.promise, async read() { return []; }, async reply() { assert.fail(); },
+  } });
+  await kite.act({ type: "pause", paused: !paused });
+  const group = "12345@g.us";
+  const pending = kite.act({ type: "outreach", email: false, group });
+  await kite.act({ type: "pause", paused });
+  account.resolve("sample");
+  const result = await pending;
+  assert.equal(kite.snapshot().paused, paused);
+  assert.equal(kite.snapshot().outreach.group, paused ? undefined : group);
+  assert.equal(Boolean(result.error), paused);
+});
+
+test("specialist results belong to their roles even when a company is called Scout", async t => {
+  const { kite } = workspace(t);
+  const { openingId: id } = await kite.act({ type: "addOpening", company: "Scout", title: "AI Engineer",
+    url: item.source, description: "Build an AI assistant with Next.js, TypeScript and React for research teams." });
+  assert.ok(id);
+  const chat = kite.act({ type: "chat", id, question: "Prepare a CV and cover letter" });
+  assert.ok(kite.snapshot().team.recruiter.now);
+  assert.deepEqual(await chat, {});
+  assert.equal(kite.snapshot().team.recruiter.now, undefined);
+  const request = { letter: true, cv: true, brief: "", questions: [] };
+  assert.deepEqual(await kite.act({ type: "prepareMaterials", id, request }), {});
+  assert.deepEqual(await kite.act({ type: "stage", id, stage: "closed" }), {});
+  const { team } = kite.snapshot();
+  assert.equal(team.scout.last, undefined);
+  assert.ok(team.scout.next);
+  for (const role of ["recruiter", "cv", "writer", "reviewer"] as const) assert.ok(team[role].last, role);
 });

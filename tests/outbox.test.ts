@@ -114,3 +114,124 @@ test("five claims in a rolling day, including across clock rollback", async t =>
   await f.app.tick();
   assert.equal(f.sent.length, 6);
 });
+
+test("editing revokes approval, unsafe copy fails locally and a clean edit needs a fresh review", async t => {
+  const f = setup(t);
+  const approval = f.add();
+  await f.approve(approval);
+  const { id, version, proof } = f.app.snapshot().outbox[0]!;
+  const edit = { type: "editOutgoing", id, version, messages: [{ subject: "Hello", body: "Email spam@example.org", after: 0 }] };
+  assert.deepEqual(await f.app.act(edit), {});
+  const changed = f.app.snapshot().outbox[0]!;
+  assert.ok(!changed.approval && !changed.review && changed.version !== version);
+  assert.ok((await f.app.act({ type: "reviewOutgoing", id, version: changed.version })).error);
+  assert.ok((await f.app.act({ type: "approve", items: [approval] })).error);
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  const body = "For Example, " + proof;
+  assert.deepEqual(await f.app.act({ ...edit, version: changed.version, messages: [{ body, subject: "Hello", after: 0 }] }), {});
+  const latest = f.app.snapshot().outbox[0]!;
+  assert.deepEqual(await f.app.act({ type: "reviewOutgoing", id, version: latest.version }), {});
+  const reviewed = f.app.snapshot().outbox[0]!;
+  assert.ok(reviewed.canApprove);
+  await f.approve({ id, fingerprint: reviewed.fingerprint });
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+});
+
+test("manual stop wins while an active follow-up is reading the thread", async t => {
+  const f = setup(t);
+  const item = f.add();
+  await f.approve(item);
+  await f.app.tick();
+  f.advance(4);
+  f.mail.readThread = async () => {
+    await f.app.act({ type: "stopOutgoing", id: item.id });
+    return { status: "none" };
+  };
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+});
+
+test("approved answers use the original thread and defer to a newer opt-out", async t => {
+  const f = setup(t);
+  const a = f.add("team@example.test", "reply");
+  f.mail.readThread = async () => ({ status: "reply", latest: { at: 1, id: "inbound", text: "What did you build?" } });
+  await f.approve(a);
+  await f.app.tick();
+  assert.deepEqual(f.sent, ["abcHelp?"]);
+  await f.approve(f.add("hello@example.test", "reply"));
+  f.mail.readThread = async () => ({ status: "optout" });
+  await f.app.tick();
+  assert.ok(f.store.suppressed(["example.test"]));
+  assert.deepEqual(f.sent, ["abcHelp?"]);
+});
+
+test("changes to the approved sequence or the signature block delivery", async t => {
+  for (const change of ["body", "address"]) {
+    const f = setup(t);
+    const { id, fingerprint } = f.add();
+    await f.approve({ id, fingerprint });
+    const settings = f.app.snapshot().settings;
+    if (change === "body") f.store.update("outbox", id, item => ({
+      ...item, messages: item.messages.map(m => ({ ...m, body: m.body + "!" })),
+    }));
+    else assert.deepEqual(await f.app.act({ type: "configure", settings: { ...settings,
+      clients: { ...settings.clients, address: "New address" } } }), {});
+    await f.app.tick();
+    assert.equal(f.sent.length, 0);
+    assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+  }
+});
+
+test("a full cross-channel budget explains the next slot once and waits for it", async t => {
+  const f = setup(t);
+  for (let i = 0; i < 5; i++) {
+    const key = (i ? "social-" : "group-") + i;
+    assert.ok(f.store.claimOutreach(key, "Example", 100 * day - 1000 + i, 5));
+    f.store.recordDelivery("outreach-" + key, i ? "failed" : "unknown");
+  }
+  await f.approve(f.add());
+  await f.app.tick();
+  await f.app.tick();
+  assert.equal(f.sent.length, 0);
+  const notices = f.app.snapshot().activity.filter(a => a.title === "Daily outreach limit reached");
+  assert.equal(notices.length, 1);
+  assert.ok(notices[0]!.detail.includes(new Date(101 * day - 1000).toLocaleString()));
+  f.advance(1 - 1000 / day);
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+});
+
+test("a second tick cannot start another delivery while the first receipt is pending", async t => {
+  const f = setup(t);
+  await f.approve(f.add("team@first.test"), f.add("team@second.test"));
+  const release = Promise.withResolvers<void>();
+  f.mail.sendOutreach = async message => {
+    f.sent.push(message.to);
+    await release.promise;
+    return { id: "sent", threadId: "abc" };
+  };
+  const first = f.app.tick();
+  const second = f.app.tick();
+  assert.deepEqual(f.sent, ["team@first.test"]);
+  assert.equal(f.app.snapshot().deliveries.length, 1);
+  release.resolve();
+  await Promise.all([first, second]);
+  assert.deepEqual(f.sent, ["team@first.test", "team@second.test"]);
+});
+
+test("a lost pitch receipt stops the sequence and permanently claims its recipient", async t => {
+  const f = setup(t);
+  f.mail.sendOutreach = async message => { f.sent.push(message.to); throw new Error("timeout"); };
+  await f.approve(f.add());
+  await f.app.tick();
+  f.advance(2);
+  const alias = f.add("team@example.test");
+  assert.ok((await f.app.act({ type: "approve", items: [alias] })).error);
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.app.snapshot().deliveries[0]?.status, "unknown");
+  assert.equal(f.app.snapshot().outbox[1]?.stopped, "Gmail didn't confirm this one. Check your Sent folder.");
+});

@@ -208,9 +208,6 @@ export interface Opportunity extends Listing {
   insights?: Partial<Record<"scout" | "researcher", { summary: string; quote: string; questions: string[] }>>;
 }
 
-// An automatic email that may have been sent, with the role as it was listed then.
-export type MailHold = Pick<Opportunity, "id" | "company" | "title" | "url" | "applyUrl">;
-
 export interface Scan {
   id: string;
   at: number;
@@ -231,7 +228,7 @@ export interface Notice {
   read: boolean;
 }
 
-export type Activity = { at: number; title: string; detail: string; error?: boolean };
+export type Activity = { at: number; role?: Role; title: string; detail: string; error?: boolean };
 export type Chat = {
   context: string; jobId?: string; question: string; answer: string; at: number;
   suggestion?: { id: string; request: MaterialRequest };
@@ -247,7 +244,7 @@ export type Outreach = {
 };
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
-  status: "scope" | "timing" | "handoff" | "stopped" | "unknown";
+  status: "scope" | "timing" | "handoff" | "finished" | "stopped" | "unknown";
   lastReply?: string;
 };
 
@@ -259,7 +256,7 @@ export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sou
 
 export type Snapshot = {
   prospects: Prospect[];
-  outbox: (Outgoing & { fingerprint: string; canApprove: boolean })[];
+  outbox: (Outgoing & { fingerprint: string; canApprove: boolean; warning?: string })[];
   paused: boolean;
   sentToday: number;
   clientRun?: ClientRun;
@@ -287,5 +284,4 @@ export type Snapshot = {
   busy: string;
   nextScan: number | null;
   deliveries: { key: string; at: number; status: string; label: string }[];
-  mailHolds: string[]; // Openings with an unconfirmed email
 };

@@ -220,7 +220,7 @@ function OutreachSettings() {
       <small>Email and LinkedIn share a writing budget of {settings.dailyDrafts} attempts per day. Both require automatic writing and review with confirmed examples.</small>
       <button className="link self" onClick={() => go("Team", "writer")}>Manage writing budget</button>
       {outreach.conversations.map(c => <div className="audit-line" key={c.id}>{c.skill} · {date(c.at)}<span>{c.status}</span>
-        {c.status !== "stopped" && <button className="link" disabled={busy} onClick={() => void run({ type: "endConversation", id: c.id })}>Stop replies</button>}</div>)}
+        {c.status !== "stopped" && c.status !== "finished" && <button className="link" disabled={busy} onClick={() => void run({ type: "endConversation", id: c.id })}>Stop replies</button>}</div>)}
     </div>
   </Section>;
 }

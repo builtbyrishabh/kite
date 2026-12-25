@@ -55,7 +55,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 test("reading a business description returns a preview without changing the sample profile", async t => {
   await workspace(t)(async page => {
     const before = await page.evaluate(() => window.kite.snapshot());
-    const result = await page.evaluate(() => window.kite.act({ type: "readBrief", text: "We provide SEO for publishers." }));
+    const result = await page.evaluate(() => window.kite.act({ type: "readBrief", provider: "demo", text: "We provide SEO for publishers." }));
     assert.deepEqual(result.proposal?.skills, ["SEO"]);
     assert.deepEqual(result.proposal?.cv.experience, []);
     const after = await page.evaluate(() => window.kite.snapshot());
@@ -395,6 +395,9 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     await page.getByLabel("Recipient email").fill("person@example.test");
     await button(page, "Simulate draft").click();
     await page.getByText("Draft simulated. Nothing sent.").waitFor();
+    const workspace = await page.evaluate(() => window.kite.snapshot());
+    assert.ok(!workspace.outbox.some(item => item.kind === "application"));
+    assert.ok(!workspace.deliveries.some(delivery => delivery.key.startsWith("outreach-email-")));
     await text.fill("I built this for 70 clients. Can I send an example?");
     await button(page, "Save changes").click();
     await page.getByRole("heading", { name: "Review required" }).waitFor();

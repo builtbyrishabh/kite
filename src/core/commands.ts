@@ -34,7 +34,7 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("pause"), paused: z.boolean() }),
   z.strictObject({ type: z.literal("prospect"), id: host, stage: z.enum(["won", "closed", "found"]) }),
   z.strictObject({ type: z.literal("openProspect"), id: host, target: z.enum(["website", "signal", "contact"]) }),
-  z.strictObject({ type: z.literal("readBrief"), text: z.string().max(60_000).regex(/\S/) }),
+  z.strictObject({ type: z.literal("readBrief"), provider: id, text: z.string().max(60_000).regex(/\S/) }),
   z.strictObject({ type: z.literal("contact"), id, person: z.strictObject({
     name: field.regex(/^[\p{L}\p{M}.'’ -]+$/u), role: field.regex(/^[^@\d]+$/),
     url: z.string().trim().max(2000).refine(publicOpeningUrl), verified: z.literal(true),
@@ -43,7 +43,6 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("editIntro"), id, version: z.uuid(), ...draftSchema.pick({ subject: true, body: true }).shape }),
   z.strictObject({ type: z.literal("reviewIntro"), id, version: z.uuid() }),
   z.strictObject({ type: z.literal("followedUp"), id }),
-  z.strictObject({ type: z.literal("mailNotSent"), id }),
   z.strictObject({ type: z.literal("saveBrief"), id, request: requestSchema, version: z.uuid().optional(), keep: z.boolean().optional(), includeIntro: z.boolean().optional() }),
   z.strictObject({ type: z.literal("prepareMaterials"), id, request: requestSchema, version: z.uuid().optional(), keep: z.boolean().optional(), includeIntro: z.boolean().optional() }),
   z.strictObject({ type: z.literal("editMaterials"), id, version: z.uuid(), copy: copySchema }),
