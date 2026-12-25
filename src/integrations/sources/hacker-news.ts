@@ -61,7 +61,14 @@ function headerSalary(header: string, country: string) {
   return salary(currency, period, amount(lower), amount(upper ?? lower));
 }
 
-export function headerLocation(segments: string[], title = segments.find(part => role.test(part))) {
+// Lead headers can list several job titles and benefits alongside the location.
+export function looksLikeLocation(part: string) {
+  if (part.length > 80 || role.test(part) || payType.test(part) || /:\/\/|\w\.\w/.test(part)) return false;
+  if (/\b(?:visa|sponsorship|benefits|equity|salary|roles?|interns|policy)\b/i.test(part)) return false;
+  return geography.test(part) || /^(?:St\. |[\p{Lu}][\p{L} -]+, )[\p{Lu}][\p{L} -]+$/u.test(part);
+}
+
+function headerLocation(segments: string[], title = segments.find(part => role.test(part))) {
   return segments.filter(part => part !== title && (geography.test(part)
     || (!payType.test(part) && !part.includes("://") && !/[$£€₹]|USD|INR/i.test(part)))).join(" · ");
 }
