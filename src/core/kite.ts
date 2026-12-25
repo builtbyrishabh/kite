@@ -44,9 +44,13 @@ export type Dependencies = {
   now: () => number;
 };
 
+function timeOfNextRun({ intervalHours }: Settings, last: number | undefined, now: number) {
+  return last === undefined ? now : last + intervalHours * 3_600_000;
+}
+
 function timeOfNextScan(settings: Settings | undefined, last: number | undefined, now: number) {
   if (!settings || settings.agents.scout.autonomy !== "automatic" || !settings.searches.some(s => s.enabled)) return null;
-  return last === undefined ? now : last + settings.intervalHours * 3_600_000;
+  return timeOfNextRun(settings, last, now);
 }
 
 class DeliveryUnknown extends Error {}
@@ -72,7 +76,7 @@ const blockedWhilePaused = new Set<Command["type"]>([
   "prepareMaterials", "mailDraft", "digest",
 ]);
 
-function teamActivity(activity: Snapshot["activity"], busy: string, active: Role | undefined, nextScan: number | null): Snapshot["team"] {
+function teamActivity(activity: Snapshot["activity"], busy: string, active: Role | undefined, plans: Record<string, number | null>): Snapshot["team"] {
   function status(role: Role) {
     const last = activity.find(row => row.role === role);
     return {
@@ -84,7 +88,8 @@ function teamActivity(activity: Snapshot["activity"], busy: string, active: Role
     recruiter: status("recruiter"), scout: status("scout"), researcher: status("researcher"),
     writer: status("writer"), cv: status("cv"), reviewer: status("reviewer"),
   };
-  if (nextScan !== null) team.scout.next = "Scan job boards at " + new Date(nextScan).toLocaleTimeString([], { timeStyle: "short" });
+  const [next] = Object.entries(plans).flatMap(([task, at]) => at === null ? [] : [{ task, at }]).sort((a, b) => a.at - b.at);
+  if (next) team.scout.next = next.task + " at " + new Date(next.at).toLocaleTimeString([], { timeStyle: "short" });
   return team;
 }
 
@@ -195,6 +200,7 @@ export class Kite {
     const history = this.#db.mailHistory();
     const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history));
     const nextScan = permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now());
+    const nextClientRun = permission.paused ? null : this.#timeOfNextClientRun(settings);
     const jobs = this.#db.list("opportunities").sort(rank);
     const activity = this.#db.list("activity", 100);
     // A previous version of Kite may have reviewed the same text against different criteria.
@@ -211,7 +217,7 @@ export class Kite {
     return {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
       jobs, scans, inbox: this.#db.list("notices", 80), activity,
-      team: teamActivity(activity, this.#busy, this.#active, nextScan), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
+      team: teamActivity(activity, this.#busy, this.#active, { "Scan job boards": nextScan, "Look for clients": nextClientRun }), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
       prospects: this.#db.list("prospects"), outbox, clientRun: this.#db.list("client_runs", 1)[0],
       discovery: this.#session.snapshot(now()),
       chat: this.#db.list("chat", 40), providers: this.#providers,
@@ -265,7 +271,10 @@ export class Kite {
     if (work && awaitingAnswer(work).length) await this.#run(signal => draftAnswers(work, signal));
     if (settings && this.#db.outreach().group) await this.act({ type: "pollGroup" });
     const due = timeOfNextScan(settings, this.#db.list("scans", 1)[0]?.at, this.#deps.now());
-    if (due !== null && due <= this.#deps.now()) await this.act({ type: "scan" });
+    // After a stopped or failed scan, the next tick goes on.
+    if (due !== null && due <= this.#deps.now() && (await this.act({ type: "scan" })).error) return;
+    const clientsDue = this.#timeOfNextClientRun(settings);
+    if (clientsDue !== null && clientsDue <= this.#deps.now()) await this.act({ type: "findClients" });
   }
 
   cancel() { this.#controller?.abort(); this.#outbox.cancel(); }
@@ -810,16 +819,12 @@ export class Kite {
       await this.#publish(settings, signal);
       await this.#prepareDrafts(jobs, sources, settings, signal);
     }
-    if (settings.clients.enabled && this.#deps.leads && this.#deps.site) {
-      try {
-        if (!unattended(settings)) throw new Error("Set the Researcher, Writer and Reviewer to automatic to look for clients after each scan.");
-        await this.#findClients(settings, signal);
-      } catch (error) {
-        // The scan itself is complete.
-        signal.throwIfAborted();
-        this.#activity("Client search", error instanceof Error ? error.message : "Task failed.", true);
-      }
-    }
+  }
+
+  #timeOfNextClientRun(settings: Settings | undefined) {
+    const { leads, site, agents, now } = this.#deps;
+    if (!settings || !leads || !site || !unattended(settings, agents)) return null;
+    return timeOfNextRun(settings, this.#db.list("client_runs", 1)[0]?.at, now());
   }
 
   #blocked = (to: string) => this.#outbox.blocked({ to, kind: "pitch", sent: [] });

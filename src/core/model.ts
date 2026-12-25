@@ -252,6 +252,7 @@ export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sou
   id: string;
   ready: number;
   held: number;
+  full?: boolean; // So many emails were unsent that no further company was started
 }
 
 export type Snapshot = {

@@ -48,7 +48,7 @@ test("a website belongs to the company only if a page writes the whole name", ()
 test("a notice to senders closes a company, a promise to customers does not", () => {
   for (const text of [
     "No soliciting.", "No unsolicited sales emails, please.", "Please do not send unsolicited\ncommercial email.", "We do not accept unsolicited offers.",
-    "This address is not for marketing.", "Pas de démarchage commercial", "Ingen uønsket reklame", "Suoramarkkinointi kielletty",
+    "This address is not for marketing.", "Pas de démarchage commercial", "Ingen uønsket reklame",
   ]) assert.ok(refusesSales(text), text);
   for (const text of [
     "We never send unsolicited email.", "We do not solicit information from children.", "Your data will not be used for marketing.", "Try it. No sales calls.",
@@ -67,6 +67,8 @@ test("Kite writes only where the pages agree on one country that allows it", () 
   assert.match(verdict("Quill Harbor GmbH, Musterweg 5, 00000 Musterstadt", "US", { quote: "Quill Harbor GmbH, Musterweg" }) ?? "", /Germany/);
   assert.match(verdict("Impressum\nOur office is in Example City, Ohio, United States", "US") ?? "", /Germany/);
   assert.match(verdict("Our office is in Example City, India", "IN") ?? "", /India/);
+  assert.equal(verdict("Our office is in Example City, Finland", "FI"), "Kite doesn’t email companies in Finland. You can contact them yourself.");
+  assert.match(verdict("Quill Harbor Oy, Example City", "US") ?? "", /Finland/);
   assert.match(verdict("Based in Example City, Ireland", "IE", { host: "quill.de" }) ?? "", /Germany/, "The domain disagrees.");
   assert.match(verdict("Offices in Example City, Ohio, United States\nOffice in Example City, Canada", "US") ?? "", /more than one country/);
   assert.match(verdict("Quill Harbor, Example City, United Kingdom", "GB") ?? "", /Ltd, PLC or LLP/, "A sole trader is a person.");

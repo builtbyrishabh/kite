@@ -4,14 +4,15 @@ import { z } from "zod";
 import { siteHost } from "../src/core/clients/qualify.ts";
 import { Kite } from "../src/core/kite.ts";
 import { initialSettings, type Opportunity, type Settings } from "../src/core/model.ts";
-import { SourceError, type AgentRequest, type Lead, type LeadSource, type MailAdapter, type SitePage, type SiteReader, type ThreadState } from "../src/core/ports.ts";
+import { SourceError, type AgentRequest, type JobSource, type Lead, type LeadSource, type MailAdapter, type SitePage, type SiteReader, type ThreadState } from "../src/core/ports.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { createLeadSources } from "../src/integrations/leads/index.ts";
 import { demoSite } from "../src/integrations/web/demo.ts";
 import { Store } from "../src/storage/store.ts";
 
-const day = 86_400_000;
+const hour = 3_600_000;
+const day = 24 * hour;
 const start = Date.parse("2027-01-10T09:00:00Z");
 const packet = z.looseObject({ role: z.enum(["client-research", "pitch", "answer", "review"]).default("review"), company: z.string().default("") });
 type Input = z.output<typeof packet>;
@@ -43,6 +44,7 @@ function setup(t: TestContext, { leads = [lead()], pages = {}, settings }: {
   const specialists: Record<Input["role"], Specialist> = {
     "client-research": () => found, pitch: () => pitch, answer: () => answer, review: () => pass,
   };
+  const boards: JobSource[] = [];
   const feeds = new Map<string, () => Promise<Lead[]>>([["news", async () => leads]]);
   const site: SiteReader = { async read(url) {
     const known = leads.find(({ website }) => siteHost(website) === siteHost(url));
@@ -61,10 +63,11 @@ function setup(t: TestContext, { leads = [lead()], pages = {}, settings }: {
   const opened: string[] = [];
   const configured = initialSettings("script", true);
   configured.clients.perDay = 5;
+  configured.searches = configured.searches.map(search => ({ ...search, enabled: false })); // Someone who only looks for clients
   settings?.(configured);
   store.configure(configured);
   const kite = () => new Kite({
-    store, now: () => now, demo: false, sources: () => [], mail, site,
+    store, now: () => now, demo: false, sources: () => boards, mail, site,
     leads: () => [...feeds].map(([id, fetch]): LeadSource => ({ id, name: id, website: "https://news.example", fetch })),
     agents: [{
       id: "script", name: "Script", async status() { return { ready: true, message: "" }; },
@@ -82,7 +85,7 @@ function setup(t: TestContext, { leads = [lead()], pages = {}, settings }: {
   const find = () => app.act({ type: "findClients" });
   const prospect = (id = "quillharbor.example") => app.snapshot().prospects.find(row => row.id === id);
   return {
-    get app() { return app; }, store, leads, pages, site, feeds, specialists, calls, sent, alerts, opened, find, prospect,
+    get app() { return app; }, store, boards, leads, pages, site, feeds, specialists, calls, sent, alerts, opened, find, prospect,
     restart() { app = kite(); },
     advance(ms: number) { now += ms; },
     thread(state: ThreadState) { thread = state; },
@@ -107,10 +110,12 @@ test("the sample goes from public leads to an answered reply without an account 
   const store = new Store(":memory:");
   t.after(() => store.close());
   const alerts: string[] = [];
-  const app = new Kite({ store, now: Date.now, demo: true, agents: [demoAgent()], sources: () => [{
+  let minutes = 0;
+  const app = new Kite({ store, now: () => Date.now() + minutes * 60_000, demo: true, agents: [demoAgent()], sources: () => [{
     id: "empty", name: "Empty", website: "https://example.test", async fetch() { return []; },
   }], mail: createComposio(), leads: () => createLeadSources({ demo: true, transport: async () => assert.fail("network") }), site: demoSite(),
     changed() {}, notify(title) { alerts.push(title); }, async open() { assert.fail("browser"); } });
+  const minuteLater = () => { minutes++; return app.tick(); };
   const stages = () => Object.fromEntries(app.snapshot().prospects.map(({ company, stage }) => [company, stage]));
 
   await app.tick();
@@ -127,9 +132,9 @@ test("the sample goes from public leads to an answered reply without an account 
   assert.deepEqual(new Set(activity.map(({ role }) => role)), new Set(["scout", "researcher", "writer", "reviewer"]));
 
   await app.act({ type: "approve", items: outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
-  await app.tick();
+  await minuteLater();
   assert.equal(stages()["Trellis Bay"], "contacted");
-  await app.tick();
+  await minuteLater();
   const replied = app.snapshot().prospects.filter(({ stage }) => stage === "replied");
   assert.equal(replied.length, 3);
   for (const { answer, decide, reply } of replied) {
@@ -139,7 +144,7 @@ test("the sample goes from public leads to an answered reply without an account 
   }
   const { id, fingerprint } = app.snapshot().outbox.find(({ kind }) => kind === "reply")!;
   await app.act({ type: "approve", items: [{ id, fingerprint }] });
-  await app.tick();
+  await minuteLater();
   assert.equal(app.snapshot().outbox.find(item => item.id === id)?.state, "done");
   assert.match((await app.act({ type: "openProspect", id: "trellisbay.example.test", target: "website" })).error ?? "", /unavailable/);
 });
@@ -412,7 +417,10 @@ test("a website that leads to another company is not read as the company's own",
   const f = setup(t, { pages: { "https://quillharbor.example": home("Quill Harbor", { url: "https://other.example/" }) } });
   await f.find();
   assert.deepEqual([f.prospect()?.stage, f.calls.length], ["found", 0]);
-  assert.ok(f.app.snapshot().activity.some(({ detail }) => detail === "Quill Harbor · The website leads to another company."));
+  assert.ok(f.app.snapshot().activity.some(({ detail }) => detail === "Quill Harbor · This website leads to another company."));
+  f.advance(day);
+  await f.find();
+  assert.deepEqual([f.prospect()?.stage, f.calls.length], ["held", 0]);
 });
 
 test("a company that got an email or refused one is held before a specialist reads it", async t => {
@@ -425,13 +433,31 @@ test("a company that got an email or refused one is held before a specialist rea
   assert.equal(f.calls.length, 0);
 });
 
-test("a website Kite can't read is held with the reason and the page to open", async t => {
+test("an unreadable website gets a second try a day later and is then held with the page to open", async t => {
   const f = setup(t);
   f.site.read = async () => { throw new SourceError("This page needs JavaScript."); };
+  await f.find();
+  assert.deepEqual([f.prospect()?.stage, f.prospect()?.held, f.prospect()?.retryAt], ["found", undefined, start + day]);
+  await f.find();
+  assert.equal(f.prospect()?.stage, "found");
+  f.advance(day);
   await f.find();
   assert.deepEqual([f.prospect()?.stage, f.prospect()?.held, f.calls.length], ["held", "This page needs JavaScript. Open it to see whether they are a fit.", 0]);
   await f.app.act({ type: "openProspect", id: "quillharbor.example", target: "contact" });
   assert.deepEqual(f.opened, ["https://quillharbor.example"]);
+});
+
+test("only a second unreadable website in a row counts, not an earlier problem with a specialist", async t => {
+  const f = setup(t);
+  const { read } = f.site;
+  const offline = async () => { throw new SourceError("This website took too long to answer."); };
+  f.specialists["client-research"] = () => { throw new Error("Offline."); };
+  for (const [step, stage] of [[read, "found"], [offline, "found"], [read, "found"], [offline, "found"], [offline, "held"]] as const) {
+    f.site.read = step;
+    await f.find();
+    assert.equal(f.prospect()?.stage, stage);
+    f.advance(day);
+  }
 });
 
 test("the newest post about a company is the one Kite uses", async t => {
@@ -673,23 +699,95 @@ test("a changed profile makes Kite write the email again", async t => {
   assert.match(waiting[0]!.messages[0]!.body, /\nSearch engineer\n/);
 });
 
-test("a scan looks for clients only with every specialist on automatic, and its problems never fail the scan", async t => {
-  const f = setup(t, { settings: ({ agents }) => { agents.researcher.autonomy = "manual"; } });
-  const board = { id: "board", name: "Board", website: "https://example.test", async fetch() { return []; } };
-  const app = new Kite({ store: f.store, now: () => start, demo: false, sources: () => [board], mail: createComposio(), site: f.site,
-    leads: () => [{ id: "news", name: "News", website: "https://news.example", async fetch() { return f.leads; } }],
-    agents: [demoAgent()].map(agent => ({ ...agent, id: "script" })), changed() {}, notify() {}, async open() {} });
-  assert.deepEqual(await app.act({ type: "scan" }), {});
-  assert.match(app.snapshot().activity[0]?.detail ?? "", /Set the Researcher, Writer and Reviewer to automatic/);
-  assert.equal(app.snapshot().clientRun, undefined);
-  const settings = f.store.settings()!;
-  f.store.configure({ ...settings, agents: { ...settings.agents, researcher: { ...settings.agents.researcher, autonomy: "automatic" } }, clients: { ...settings.clients, address: "" } });
-  assert.deepEqual(await app.act({ type: "scan" }), {});
-  assert.match(app.snapshot().activity[0]?.detail ?? "", /Add your postal address/);
-  f.store.configure({ ...settings, clients: { ...settings.clients, enabled: false } });
-  const { length } = app.snapshot().activity;
-  assert.deepEqual(await app.act({ type: "scan" }), {});
-  assert.equal(app.snapshot().activity.length, length + 1);
+test("someone who only looks for clients gets a pass at every interval, without a job scan", async t => {
+  const f = setup(t, { leads: [] });
+  const runs = () => f.store.list("client_runs").length;
+  await f.app.tick();
+  assert.equal(runs(), 1);
+  assert.match(f.app.snapshot().team.scout.next ?? "", /^Look for clients at /);
+  f.advance(6 * hour - 1);
+  await f.app.tick();
+  assert.equal(runs(), 1);
+  f.advance(1);
+  await f.app.tick();
+  assert.equal(runs(), 2);
+  await f.find();
+  f.advance(6 * hour - 1);
+  await f.app.tick();
+  assert.equal(runs(), 3, "A pass by hand starts the interval again.");
+  assert.equal(f.store.list("scans").length, 0);
+});
+
+test("a failed or stopped pass waits for the next interval", async t => {
+  const f = setup(t);
+  f.feeds.set("news", async () => { throw new Error("Offline."); });
+  await f.app.tick();
+  await f.app.tick();
+  assert.deepEqual(f.store.list("client_runs").map(({ state }) => state), ["failed"]);
+  f.advance(6 * hour);
+  f.feeds.set("news", async () => { await f.app.act({ type: "cancel" }); return []; });
+  await f.app.tick();
+  await f.app.tick();
+  assert.deepEqual(f.store.list("client_runs").map(({ state }) => state), ["cancelled", "failed"]);
+});
+
+test("without automatic roles or a complete setup, nothing starts and nothing is reported", async t => {
+  const cases: ((value: Settings) => void)[] = [
+    ({ agents }) => { agents.researcher.autonomy = "manual"; },
+    ({ agents }) => { agents.writer.autonomy = "manual"; },
+    ({ agents }) => { agents.reviewer.autonomy = "off"; },
+    ({ agents }) => { agents.researcher.access = []; },
+    ({ clients }) => { clients.enabled = false; },
+    ({ clients }) => { clients.address = ""; },
+    ({ profile }) => { profile.evidence = []; },
+  ];
+  for (const settings of cases) {
+    const f = setup(t, { settings });
+    await f.app.tick();
+    const { clientRun, activity, team } = f.app.snapshot();
+    assert.deepEqual([clientRun, activity, team.scout.next], [undefined, [], undefined]);
+  }
+  const paused = setup(t);
+  await paused.app.act({ type: "pause", paused: true });
+  await paused.app.tick();
+  assert.deepEqual([paused.app.snapshot().clientRun, paused.app.snapshot().team.scout.next], [undefined, undefined]);
+});
+
+test("job scans and client passes are separate, and a stopped scan doesn't lead straight into a pass", async t => {
+  const f = setup(t, { settings: value => { value.searches = initialSettings("script", true).searches; } });
+  f.boards.push({ id: "board", name: "Board", website: "https://example.test", async fetch() { return []; } });
+  assert.deepEqual(await f.app.act({ type: "scan" }), {});
+  assert.equal(f.app.snapshot().clientRun, undefined);
+  await f.find();
+  assert.equal(f.store.list("scans").length, 1);
+  f.advance(6 * hour);
+  f.boards[0]!.fetch = async () => { await f.app.act({ type: "cancel" }); return []; };
+  await f.app.tick();
+  assert.deepEqual([f.store.list("scans")[0]?.state, f.store.list("client_runs").length], ["cancelled", 1]);
+  await f.app.tick();
+  assert.deepEqual([f.store.list("scans").length, f.store.list("client_runs").length], [2, 2]);
+});
+
+test("no further company is started while five emails are unsent, and Kite says so once", async t => {
+  const names = ["Quill Harbor", "Cedar Loom", "Amber Field", "Opal Grid", "Dune Ledger", "Slate Grove", "Copper Fern"];
+  const f = setup(t, { leads: names.slice(0, 4).map(name => lead(name)) });
+  const unsent = () => f.app.snapshot().outbox.filter(({ state }) => state === "waiting" || state === "approved");
+  const notes = () => f.app.snapshot().activity.filter(({ title }) => title === "Enough emails are waiting").length;
+  await f.find();
+  assert.deepEqual([unsent().length, notes()], [4, 0]);
+  f.leads.push(...names.slice(4).map(name => lead(name)));
+  f.advance(day);
+  await f.find();
+  assert.deepEqual([unsent().length, notes(), f.asked("client-research")], [5, 1, 5], "Three free workers, but room for one email.");
+  assert.equal(f.app.snapshot().prospects.length, 7, "New companies are still recorded.");
+  const [first, second] = unsent();
+  await f.app.act({ type: "approve", items: [{ id: first!.id, fingerprint: first!.fingerprint }] });
+  f.advance(day);
+  await f.find();
+  assert.deepEqual([unsent().length, notes(), f.asked("client-research")], [5, 1, 5], "An approved email is still unsent.");
+  await f.app.act({ type: "stopOutgoing", id: second!.id });
+  await f.find();
+  assert.deepEqual([unsent().length, f.asked("client-research")], [5, 6]);
 });
 
 test("links open only from the saved record", async t => {

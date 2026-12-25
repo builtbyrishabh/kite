@@ -65,9 +65,8 @@ const refusals = [
   /(?<!\bsend(?: you)?(?: any)? )\bunsolicited (?:commercial |sales |marketing |business )*(?:e-?mails?|mail|messages?|offers?|proposals?|pitches|inquiries|enquiries|solicitations?|sales|marketing|advertising|communications?|contact|approaches)\b/i,
   /(?<!\bwe )\b(?:do not|don['’]t|please avoid) (?:solicit|pitch|cold[- ](?:call|e-?mail)|sell to|market to|send (?:us )?(?:any )?unsolicited)\b/i,
   /\bnot for (?:sales|marketing|solicitations?|advertising)\b/i,
-  // France, Finland and Norway
+  // France and Norway
   /\b(?:pas de|aucune?) (?:d[ée]marchage|prospection|sollicitations?)\b|\bd[ée]marchage (?:commercial )?(?:interdit|refus[ée])/i,
-  /\bei (?:suora)?(?:markkinointia|mainoksia)\b|\bsuoramarkkinointi(?:kielto| kielletty)/i,
   /\b(?:ikke|ingen) (?:u[øo]nsket |uoppfordret )?(?:reklame|markedsf[øo]ring|salgshenvendelser)\b/i,
 ];
 
@@ -125,7 +124,6 @@ const allowed = new Set([
   "NZ", // Unsolicited Electronic Messages Act 2007, s. 4, deemed consent
   "IE", // S.I. 336/2011, reg. 13(4), subscribers other than natural persons
   "FR", // CNIL guidance on commercial prospecting, general company addresses
-  "FI", // Act 917/2014, ss. 200 and 202, legal persons
   "NO", // Marketing Control Act, s. 15, which protects natural persons
   "GB", // PECR 2003, reg. 22, corporate subscribers only
 ]);

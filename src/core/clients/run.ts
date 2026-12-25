@@ -32,6 +32,7 @@ interface Search extends Work {
 
 const parallel = 3;
 const passLimit = 12; // Companies looked at in one pass, so that a run of unusable websites still ends
+const unsentLimit = 5; // As many emails as Kite sends in a day
 const hour = 3_600_000;
 
 // The user or the outbox moved this company on while a step was running.
@@ -142,21 +143,34 @@ function check({ blocked }: Work, prospect: Prospect, pages: SitePage[]): Pick<P
   return { contact, held: held ?? countryHold(prospect, pages) };
 }
 
+// A website can have a bad moment. Only a website that was read has given Kite a contact, so a company
+// that waits for its second try without one is unreadable twice in a row.
+async function readHome({ store, site }: Search, { id, website, stage, retryAt, contact }: Prospect, signal: AbortSignal) {
+  try {
+    const home = await site.read(website, signal);
+    if (siteHost(home.url) !== id) throw new SourceError("This website leads to another company.");
+    return home;
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof SourceError && retryAt !== undefined && !contact) {
+      advance(store, id, stage, { stage: "held", held: error.message + " Open it to see whether they are a fit." });
+      return;
+    }
+    advance(store, id, stage, { contact: undefined });
+    throw error;
+  }
+}
+
 // Reads the website and checks it. A company that passes takes one of today's starts.
 async function inspect(work: Search, prospect: Prospect, signal: AbortSignal) {
   const { store, site, progress, now } = work;
-  const { id, company, website, stage, attempts = [] } = prospect;
+  const { id, company, stage, attempts = [] } = prospect;
   progress("Scout is checking " + company, "scout");
-  const home = await site.read(website, signal).catch(error => {
-    signal.throwIfAborted();
-    if (!(error instanceof SourceError)) throw error;
-    advance(store, id, stage, { stage: "held", held: error.message + " Open it to see whether they are a fit." });
-  });
+  const home = await readHome(work, prospect, signal);
   if (!home) return;
   const others = await Promise.all(pagesToRead(home).map(url => site.read(url, signal).catch(() => undefined)));
   signal.throwIfAborted();
   const pages = [home, ...others].filter(page => page !== undefined).filter(page => siteHost(page.url) === id);
-  if (!pages.length) throw new Error("The website leads to another company.");
   const { contact, held } = check(work, prospect, pages);
   if (held) {
     advance(store, id, stage, { stage: "held", held, contact });
@@ -208,19 +222,25 @@ async function pitch(work: Work, prospect: Prospect, pages: SitePage[], signal: 
   activity("Draft prepared", company, false, "writer");
 }
 
+function unsentPitches(store: Store) {
+  return store.list("outbox").filter(({ kind, state }) => kind === "pitch" && (state === "waiting" || state === "approved")).length;
+}
+
 async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
   const { store, settings, activity, now } = work;
   const waiting = candidates(work);
   const spent = () => store.list("prospects").reduce((sum, prospect) => sum + startedToday(prospect, now()), 0);
   let checking = 0; // Companies that may still take one of today's starts
+  let running = 0; // Companies that may still add an email
   async function worker() {
     for (let prospect = waiting[0]; prospect; prospect = waiting[0]) {
       signal.throwIfAborted();
       const fresh = prospect.stage === "found" ? 1 : 0;
-      if (fresh && spent() + checking >= settings.clients.perDay) return;
+      if (fresh && (spent() + checking >= settings.clients.perDay || unsentPitches(store) + running >= unsentLimit)) return;
       waiting.shift();
       const { id, company } = prospect;
       checking += fresh;
+      running++;
       try {
         const open = await inspect(work, prospect, signal).finally(() => { checking -= fresh; });
         if (open) await pitch(work, open.prospect, open.pages, signal);
@@ -232,6 +252,8 @@ async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
         store.update("prospects", id, current => current.stage === "found" || current.stage === "drafting"
           ? { ...current, stage: "found", retryAt: now() + day } : current);
         activity("Client search", company + " · " + (error instanceof Error ? error.message : "Task failed."), true);
+      } finally {
+        running--;
       }
     }
   }
@@ -241,18 +263,29 @@ async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
   for (const result of results) if (result.status === "rejected") throw result.reason;
 }
 
-// Whether a pass may start without the user asking for it.
-export function unattended(settings: Settings) {
-  return automatic(settings, "evidence") && settings.agents.researcher.autonomy === "automatic";
-}
-
-export async function findClients(work: Search, signal: AbortSignal) {
-  const { store, settings, agents, sources, now, progress, activity, notify } = work;
+function checkSetup(settings: Settings, agents: AgentProvider[]) {
   const { enabled, offer, keywords, address } = settings.clients;
   if (!enabled) throw new Error("Turn on client finding first.");
   if (!offer || !keywords.length) throw new Error("Describe your offer and add keywords before looking for clients.");
   if (!address) throw new Error("Add your postal address first. Every sales email has to show it.");
   checkSpecialists(settings, agents);
+}
+
+// Whether a pass may start without the user asking for it. An unfinished setup waits quietly.
+export function unattended(settings: Settings, agents: AgentProvider[]) {
+  if (!automatic(settings, "evidence") || settings.agents.researcher.autonomy !== "automatic") return false;
+  try {
+    checkSetup(settings, agents);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function findClients(work: Search, signal: AbortSignal) {
+  const { store, settings, agents, sources, now, progress, activity, notify } = work;
+  checkSetup(settings, agents);
+  const [previous] = store.list("client_runs", 1);
   const run: ClientRun = { id: crypto.randomUUID(), at: now(), state: "running", sources: [], total: 0, added: 0, ready: 0, held: 0 };
   store.put("client_runs", run);
   try {
@@ -266,6 +299,10 @@ export async function findClients(work: Search, signal: AbortSignal) {
       store.put("client_runs", run);
     });
     await pursue(work, run, signal);
+    run.full = unsentPitches(store) >= unsentLimit;
+    if (run.full && !previous?.full) {
+      activity("Enough emails are waiting", "Kite looks further once you have decided and fewer than five are unsent.", false, "scout");
+    }
     run.state = failed ? "partial" : "completed";
   } catch (error) {
     run.state = signal.aborted ? "cancelled" : "failed";
