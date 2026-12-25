@@ -1,4 +1,4 @@
-import { memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useDeferredValue, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Search as Magnifier } from "lucide-react";
 import { approach } from "../core/approach.ts";
 import { canPrepare } from "../core/freshness.ts";
@@ -55,6 +55,52 @@ export function useFilter(page: "Jobs" | "Clients", queries: ListProps["list"]) 
       name="filter" autoComplete="off" placeholder="Company, skill or title…" value={query}
       onChange={e => queries.hold(page, e.target.value)}/></label>,
   };
+}
+
+const pageSize = 100;
+
+export function Results<T extends { id: string }>({ rows, list, render }: {
+  rows: T[]; list: ListProps["list"]; render: (row: T) => ReactNode;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const [back] = useState(() => {
+    const id = list.peek("row");
+    return id ? rows.findIndex(row => row.id === id) : -1;
+  });
+  function batch(limit: number) {
+    return { limit, total: rows.length, last: rows[limit - 1]?.id };
+  }
+  const [end, setEnd] = useState(() => batch(Math.max(Number(list.peek("limit") ?? pageSize), back + 1)));
+  const focus = useRef(back);
+  // Keep the last visible row mounted when a scan inserts openings ahead of it.
+  const last = end.last && rows.length > end.total ? rows.findIndex(row => row.id === end.last) + 1 : 0;
+  const shown = Math.min(rows.length, Math.max(end.limit, last));
+  const left = rows.length - shown;
+  useLayoutEffect(() => {
+    const index = focus.current;
+    focus.current = -1;
+    if (list.peek("row")) {
+      list.hold("row", undefined);
+      list.hold("limit", undefined);
+    }
+    if (index >= 0) root.current?.children[index]?.querySelector<HTMLElement>(".job-row")?.focus();
+  }, [list, shown]);
+  return <>
+    <div className="list" ref={root} onClickCapture={event => {
+      const row = event.target instanceof Element && event.target.closest(".job-row")?.parentElement;
+      if (row && row.dataset.id) {
+        list.hold("row", row.dataset.id);
+        list.hold("limit", String(Math.max(end.limit, shown)));
+      }
+    }}>{rows.slice(0, shown).map(render)}</div>
+    {rows.length > pageSize && <div className="list-more">
+      <span role="status">Showing {shown} of {rows.length}</span>
+      {left > 0 && <button className="button" onClick={() => {
+        focus.current = shown;
+        setEnd(batch(shown + pageSize));
+      }}>Show {Math.min(pageSize, left)} more <span className="muted">({left} left)</span></button>}
+    </div>}
+  </>;
 }
 
 export function Filters({ page, view, tabs, counts, total }: {
@@ -164,7 +210,7 @@ export const OpeningRow = memo(function OpeningRow({ job, label, detail, tab }: 
   const { show } = useActions();
   const plan = planFor(job);
   const next = job.matches[0]?.concerns[0] ?? plan.evidence ?? plan.instruction;
-  return <div className="row-wrap">
+  return <div className="row-wrap" data-id={job.id}>
     <Row job={job} label={label} action={() => show(job, tab)} detail={detail}
       subtitle={job.title + (current(job) ? " · " + next : "")}/>
     <Save job={job}/>

@@ -1,8 +1,9 @@
 import { ArrowLeft, ArrowUpRight, Plus } from "lucide-react";
 import { memo, useMemo, useState } from "react";
+import { projectOpening } from "../core/approach.ts";
 import type { Prospect } from "../core/clients/model.ts";
 import type { Opportunity } from "../core/model.ts";
-import { type ListProps, canPitch, Filters, listed, OpeningForm, OpeningRow, planFor, searchText, useFilter } from "./openings.tsx";
+import { type ListProps, canPitch, Filters, listed, OpeningForm, OpeningRow, Results, searchText, useFilter } from "./openings.tsx";
 import { AddressForm } from "./approvals.tsx";
 import { MailText, Sequence, type OutboxItem } from "./message.tsx";
 import { hasMessage } from "./queue.ts";
@@ -38,7 +39,7 @@ const Company = memo(function Company({ client, sent }: { client: Prospect; sent
   const reply = client.reply?.at;
   const byHand = client.stage === "ready" && client.draft;
   const event = reply && reply > (sent ?? 0) ? "Reply · " + date(reply) : sent ? "Sent · " + date(sent) : "Found · " + date(client.firstSeen);
-  return <div className="row-wrap"><button className="job-row" onClick={() => openClient(client.id)}>
+  return <div className="row-wrap" data-id={client.id}><button className="job-row" onClick={() => openClient(client.id)}>
     <Avatar company={client.company}/>
     <span className="grow"><strong>{client.company}</strong> <span className="secondary">{displaySite(client.signal.text)}</span>
       {byHand && <small className="client-hold">Send it yourself</small>}
@@ -62,7 +63,7 @@ export function Clients({ view = "all", list }: ListProps) {
     [agents.researcher, agents.writer, agents.reviewer].every(agent => agent.autonomy === "automatic"));
   const { needle, input, clear } = useFilter("Clients", list);
   const [adding, add] = useState(false);
-  const { rows, counts } = useMemo(() => {
+  const { rows, counts, sent } = useMemo(() => {
     const sent = new Map<string, number>();
     for (const { owner, sent: receipts } of outbox) {
       const at = receipts.at(-1)?.at;
@@ -77,15 +78,9 @@ export function Clients({ view = "all", list }: ListProps) {
     }
     const companies = prospects.filter(p => (!needle || [p.company, p.website, p.signal.text, p.research?.need]
       .join(" ").toLowerCase().includes(needle)) && include(p.stage));
-    const projects = jobs.filter(job => job.source.id !== "application-record" && planFor(job).project &&
+    const projects = jobs.filter(job => job.source.id !== "application-record" && projectOpening(job) &&
       (job.stage === "closed" || listed(job) || job.verificationFailed) && searchText(job).includes(needle) && include(projectStage(job), true));
-    const rows = companies.map(p => <Company key={p.id} client={p} sent={p.contactedAt ?? sent.get(p.id)}/>);
-    for (const job of projects) {
-      const pitch = canPitch(job);
-      const label = pitch ? job.introduction ? "View pitch" : "Plan pitch" : "View project";
-      rows.push(<OpeningRow job={job} key={job.id} detail={projectDetail(job)} label={label} tab={pitch ? "Contact" : undefined}/>);
-    }
-    return { counts, rows };
+    return { counts, rows: [...companies, ...projects], sent };
   }, [prospects, jobs, outbox, view, needle]);
   return <>
     <Heading title="Clients">
@@ -109,7 +104,12 @@ export function Clients({ view = "all", list }: ListProps) {
     {!automatic && <p>Client searches won’t start on their own. Set Researcher, Writer and Reviewer to automatic in{" "}
       <button className="link" onClick={() => go("Team")}>Team</button>.</p>}
     <Filters page="Clients" view={view} tabs={filters} counts={counts} total={rows.length}/>
-    {rows.length ? <div className="list">{rows}</div> :
+    {rows.length ? <Results key={JSON.stringify([view, needle])} list={list} rows={rows} render={row => {
+      if ("signal" in row) return <Company key={row.id} client={row} sent={row.contactedAt ?? sent.get(row.id)}/>;
+      const pitch = canPitch(row);
+      const label = pitch ? row.introduction ? "View pitch" : "Plan pitch" : "View project";
+      return <OpeningRow job={row} key={row.id} detail={projectDetail(row)} label={label} tab={pitch ? "Contact" : undefined}/>;
+    }}/> :
       needle ? <Empty title="No matching clients" copy="Try a different name, title or skill.">
         <button className="button" onClick={clear}>Clear filters</button></Empty> :
       <Empty title={view === "all" ? "No clients yet" : "No clients in this stage"}

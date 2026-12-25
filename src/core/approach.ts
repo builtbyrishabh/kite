@@ -79,6 +79,10 @@ export function contactSuggestion(job: Opportunity, hit: WebHit) {
   return candidate;
 }
 
+export function projectOpening(job: Opportunity) {
+  return isProject(job) || job.source.id === "hn-freelance";
+}
+
 // directAllowed describes wording in the listing. It never grants permission to send.
 export function approach(job: Opportunity): Approach {
   const limit = applicationLimit(job.title + "\n" + job.description);
@@ -86,7 +90,7 @@ export function approach(job: Opportunity): Approach {
   const restriction = [job.title, ...sentences].find(s => noContact.test(s) || denied.test(s) ||
     noEmailApplications.test(s) || applicationOnly.test(s) || (requiredForm.test(s) && form.test(s)));
   const evidence = restriction ?? sentences.find(s => method.test(s)) ?? sentences.find(s => materials.test(s));
-  const project = isProject(job) || job.source.id === "hn-freelance";
+  const project = projectOpening(job);
   const route = !restriction && job.invitation ? "email" : job.applyUrl || sentences.some(s => form.test(s)) ? "form" :
     /^(?:hn-|social-)/.test(job.source.id) ? "post" : "listing";
   const instruction = {
