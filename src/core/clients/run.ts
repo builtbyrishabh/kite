@@ -293,14 +293,14 @@ export function awaitingAnswer({ store, settings, now }: Pick<Work, "store" | "s
 async function answer(work: Work, { id, company, reply, outgoing }: Prospect, signal: AbortSignal) {
   const { store, settings, agents, progress, activity, now } = work;
   const first = outgoing && store.get("outbox", outgoing);
-  if (!reply || !first || !first.thread) throw new Error("The conversation is incomplete.");
+  if (!reply?.from || !reply.id || !first || !first.thread) throw new Error("The conversation is incomplete.");
   const { review, decide, messages } = await writeAnswer(company, reply.text, first, { settings, agents, progress, signal });
   activity("Message reviewed", company + " · " + review.verdict, false, "reviewer");
   if (review.verdict !== "pass") throw new Error("The answer didn’t pass its own check.");
   const item: Outgoing = {
-    id: crypto.randomUUID(), version: crypto.randomUUID(), kind: "reply", owner: first.owner, label: company, to: first.to, source: first.source,
+    id: crypto.randomUUID(), version: crypto.randomUUID(), kind: "reply", owner: first.owner, label: company, to: reply.from, source: first.source,
     thread: first.thread, messages, proof: first.proof, attachments: false, state: "waiting", sent: [],
-    createdAt: reply.at, // The outbox holds an answer that is older than their latest message
+    createdAt: now(), answering: reply.id, originalTo: first.to, mailbox: first.mailbox,
   };
   queue(work, item, review, () => advance(store, id, "replied", { answer: item.id, decide }));
   activity("Draft prepared", company, false, "writer");
@@ -324,9 +324,9 @@ export async function draftAnswers(work: Work, signal: AbortSignal) {
 }
 
 // Runs inside the transaction in which the outbox records the change.
-export function prospectEvent(store: Store, { item, type, at, text }: OutboxEvent) {
+export function prospectEvent(store: Store, { item, type, latest }: OutboxEvent) {
   store.update("prospects", item.owner.id, current => {
-    const reply = text === undefined ? current.reply : { at, text };
+    const reply = latest ?? current.reply;
     // Won and closed are the user's own decisions.
     const decided = current.stage === "won" || current.stage === "closed";
     const move = (stage: Prospect["stage"], held?: string): Prospect =>
@@ -339,10 +339,12 @@ export function prospectEvent(store: Store, { item, type, at, text }: OutboxEven
       case "outdated": // The profile, a permission or the mailbox changed. That says nothing about the company, so Kite writes again.
         if (current.stage === "ready") return { ...current, stage: "found", outgoing: undefined };
         return current.stage === "replied" && item.id === current.answer ? { ...current, answer: undefined, decide: undefined } : current;
-      case "reply": return { ...move("replied", text ? undefined : "Read their reply in Gmail."), answer: undefined, decide: undefined, retryAt: undefined };
+      case "screening":
+      case "reply": return { ...move("replied", latest?.text ? undefined : "Read their reply in Gmail."), answer: undefined, decide: undefined, retryAt: undefined };
       case "declined": return move("closed", "They said no.");
       case "optout": return move("closed", "They asked not to be contacted again.");
       case "bounced": return move("held", "The email could not be delivered. Look for another way to reach them on their website.");
+      case "acknowledged":
       case "finished": return current;
     }
   });

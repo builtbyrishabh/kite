@@ -1,0 +1,79 @@
+import type { Store } from "../storage/store.ts";
+import type { MailAdapter, ThreadState } from "./ports.ts";
+import type { Outgoing, OutboxEvent } from "./outbox.ts";
+
+const publicMail = /^(?:(?:gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|proton|protonmail|gmx|aol|fastmail|mail|yandex|tutanota|tuta|hey)\.(?:[a-z]{2,4}|co\.[a-z]{2}|com\.[a-z]{2})|web\.de|pm\.me|qq\.com|163\.com)$/;
+export function recipientKeys(to: string) {
+  const address = to.toLowerCase().replace(/\+[^@]*(?=@)/, "");
+  const domain = address.slice(address.lastIndexOf("@") + 1);
+  return [address, publicMail.test(domain) ? "" : domain] as const;
+}
+
+const hour = 3_600_000;
+const unavailable = "Kite can’t read this conversation and will check Gmail again later.";
+const reasons = {
+  optout: "They asked not to be contacted again.",
+  bounced: "Gmail could not deliver this email.",
+  declined: "They declined this message.",
+  reply: "They replied, so check the conversation before writing again.",
+  screening: "They sent a screening request.",
+};
+
+export function checks(items: Outgoing[], now: number, binding: string) {
+  return items.filter(item => {
+    const last = item.sent.at(-1);
+    if (!last || !item.thread || (item.mailbox && item.mailbox !== binding) || now < last.at || now - last.at > 720 * hour) return false;
+    return item.checkedAt === undefined || now - item.checkedAt >= Math.max(hour, (item.checkedAt - last.at) / 12);
+  }).sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0)).slice(0, 10);
+}
+
+export function suppress(store: Store, to: string, status: "optout" | "bounced", at: number) {
+  const [address, domain] = recipientKeys(to);
+  store.suppress(address, status, at);
+  if (domain && status === "optout") store.suppress(domain, status, at);
+}
+
+export async function readConversation(store: Store, item: Outgoing, mail: MailAdapter, signal: AbortSignal,
+  now: () => number, event: (event: OutboxEvent) => void) {
+  let result: ThreadState | undefined;
+  try { result = await mail.readThread(item.thread!, signal); } catch { /* Keep the next message on hold. */ }
+  if (signal.aborted) return false;
+  return store.atomic(() => {
+    const at = now();
+    const current = store.get("outbox", item.id)!;
+    if (current.version !== item.version || current.state !== item.state) return false;
+    const checked = { ...current, checkedAt: at };
+    if (!result) {
+      if (item.problem !== unavailable) store.put("activity", { at, error: true, title: "Reply check unavailable", detail: item.label + " · " + unavailable });
+      store.put("outbox", { ...checked, problem: unavailable });
+      return undefined;
+    }
+    const { status, latest } = result;
+    if (checked.problem === unavailable) delete checked.problem;
+    const answering = item.kind === "reply" && !item.sent.length;
+    const same = latest && latest.id === item.answering && latest.from === item.to.toLowerCase();
+    const incoming = status === "reply" || status === "screening";
+    if ((!answering && (status === "none" || status === "acknowledged")) || (incoming && same)) {
+      store.put("outbox", checked);
+      if (status === "acknowledged") event({ item: checked, type: "acknowledged", at });
+      return true;
+    }
+    if (status === "bounced" || status === "optout") {
+      suppress(store, item.to, status, at);
+      if (status === "optout") {
+        if (latest) suppress(store, latest.from, status, at);
+        if (item.originalTo) suppress(store, item.originalTo, status, at);
+      }
+    }
+    const type = status === "none" || status === "acknowledged" ? "stopped" : status;
+    const stopped = type === "stopped" ? "The conversation changed, so check Gmail before answering." : reasons[type];
+    const inbound = status + ":" + (latest?.id ?? "");
+    const next: Outgoing = { ...checked, state: "stopped", stopped, inbound };
+    store.put("outbox", next);
+    if (inbound !== current.inbound) {
+      if (current.state !== "stopped") store.put("activity", { at, error: false, title: "Email stopped", detail: item.label + " · " + stopped });
+      event({ item: next, type, at, latest });
+    }
+    return false;
+  });
+}

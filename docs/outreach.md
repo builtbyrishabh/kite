@@ -6,8 +6,8 @@ Keep the desktop app running. Closing the window on macOS keeps the scheduler al
 
 1. Confirm your profile, evidence, locations and pay filters. Mark previous submissions on existing openings. Under **Opportunities → Pipeline → Track an application**, log any applications found elsewhere. Enter a public listing URL. Keep private invitation links out of this field. Kite holds automatic emails when the same company and title are already in the pipeline. Treat different titles and different employer names as separate leads when checking for duplicates.
 2. Under Specialists, enable automatic Scout, Writer and Reviewer. Give Writer and Reviewer listing and evidence access. Set a daily writing budget above zero. Public posts share that budget with applications. A failed attempt still uses a slot.
-3. Under Connections, enable the channels you want. Email and group outreach share a save button. LinkedIn has its own permission. Saving a permission authorizes future messages without a per-message prompt.
-4. Check Activity for source results and agent decisions. Connections shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Check them at the provider. An unconfirmed email pauses automatic applications for that opening and recognized reposts. Check Sent in Gmail. If the email is there, mark the opening as applied. If not, choose **I checked, it wasn’t sent** on the opening. Changing the stage does not release the hold.
+3. Under Connections, enable the channels you want. Email and group outreach share a save button. LinkedIn has its own permission. Group replies and public posts can run under those permissions. Email permission lets Kite prepare applications. You approve each application, pitch sequence and answer before it goes out. You have ten minutes to undo approval.
+4. Check Activity for source results and agent decisions. Connections shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Check them at the provider. An unconfirmed email stops the sequence and keeps the recipient claimed. Check your Sent folder in Gmail before approving a repost with a previous delivery warning. If the application was sent, mark the opening as applied.
 
 ## Client work and follow-ups
 
@@ -32,17 +32,17 @@ Kite starts up to five companies in 24 hours, three by default. A failed attempt
 
 Kite emails companies in the United States, Canada, New Zealand, Ireland, France, Finland and Norway. In the United Kingdom, the website must show that the company is Ltd, PLC or LLP. The [rules and their sources](../src/core/clients/qualify.ts) are not legal advice. Check the law that applies to you.
 
-A reply stops the follow-ups. Writer drafts an answer and lists prices, dates and other decisions for you. It waits for your approval too. If Kite can’t draft one, answer in Gmail. Mark a company as won or closed to stop every email that hasn’t left.
+A reply stops the follow-ups. Writer drafts an answer and lists prices, dates and other decisions for you. The answer goes to the person who replied and waits for your approval. If the sender uses another company’s domain or a different public mailbox, check both addresses in the warning. A newer message stops the queued answer. If Kite can’t draft one, answer in Gmail. Mark a company as won or closed to stop every email that hasn’t left.
 
 ## Gmail
 
-[Connect Composio](composio.md) and choose a searchable résumé PDF under Connections. Check the file before enabling automatic applications. Replacing or removing the PDF pauses sending. The profile importer never selects a file for employers.
+[Connect Composio](composio.md) and choose a searchable résumé PDF under Connections. Check the file before enabling application drafts. Replacing or removing the PDF pauses sending. The profile importer never selects a file for employers.
 
 Every scan checks for a strong match first seen after activation. The listing must be from Hacker News or Himalayas, published or updated within seven days and confirmed through its detail endpoint. Only one explicit invitation to email an application qualifies. The address stays out of the agent request. Special subject lines, additional materials, web forms and any mention of PDFs or attachments need manual handling. If Kite detects a ban on automated submissions, the opening goes to **Worth checking** and you can still request a draft. If the instructions require your own words or reject AI-written applications, Kite also pauses the application writers. Always check the original wording because the rules recognize only common phrases.
 
 Writer drafts against one confirmed example. Reviewer must pass the exact draft. Kite signs the note with the profile name and renders the same text as a cover letter in a hidden view. Both the résumé and cover letter go with each live draft or application. Kite attempts each address once and records Applied when Gmail accepts a send. Changing accounts clears permission.
 
-While the permission is active, scans check pending threads for up to 30 days. Automatic receipts leave an application open. A screening request can surface later. Likely declines and failed deliveries have their own stages. Kite also searches for separate Google failure notices naming the recipient after the attempt. These checks use message metadata and text. Verify the result in Gmail, especially for archived replies, other languages, new threads or missing thread IDs. Kite never follows up on an email or submits a web form automatically.
+With the same mailbox connected, Kite checks threads for 30 days after the last email, including stopped sequences. Automatic receipts leave an application open. A screening request can surface later. Likely declines and failed deliveries have their own stages. Kite also searches for separate Google failure notices naming the recipient after the attempt. These checks use message metadata and text. Verify the result in Gmail, especially for archived replies, other languages, new threads or missing thread IDs. Only approved pitch sequences include follow-ups. Kite never submits a web form automatically.
 
 ## Employer forms
 
@@ -73,4 +73,4 @@ Choose only public examples and save publishing permissions. Kite attempts one p
 
 ## Limits
 
-All three channels together allow at most five outbound attempts per rolling 24 hours. A full budget can leave an application or post as a manual task. No backlog is bulk-sent. WhatsApp uses fixed questions outside the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.
+All three channels together allow at most five outbound attempts per rolling 24 hours. When the budget is full, approved email waits for the next slot shown in Activity. Kite retries a failed connection after 15 minutes and an unavailable job board after one hour. A failed document upload needs your approval again. WhatsApp uses fixed questions outside the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.

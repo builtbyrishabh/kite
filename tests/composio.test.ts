@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { samplePDF } from "./pdf.ts";
-import type { Mail } from "../src/core/ports.ts";
+import { MailNotSent, type Mail } from "../src/core/ports.ts";
 
 const options = {
   apiKey: "test-key",
@@ -559,4 +559,33 @@ test("empty threads fail and inbound message and page limits stop without a repl
   calls = 0;
   assert.deepEqual(await read(), { status: "reply" });
   assert.equal(calls, 50);
+});
+
+test("only a connection setup failure proves that Gmail never received a request", async t => {
+  let code = "";
+  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed", { cause: { code } }); });
+  const adapter = createComposio(options);
+  for (code of ["ENOTFOUND", "ECONNREFUSED", "ENETUNREACH", "EAI_AGAIN"]) {
+    await assert.rejects(adapter.sendOutreach(application, signal), error => error instanceof MailNotSent && error.retryAfter === 900_000);
+  }
+  for (code of ["ECONNRESET", "ETIMEDOUT", "UND_ERR_SOCKET"]) {
+    await assert.rejects(adapter.reply("abc", application, signal), error => error instanceof Error && !(error instanceof MailNotSent));
+  }
+});
+
+test("cancelling the pass cannot abort an in-flight Gmail send or reply", async t => {
+  const adapter = createComposio(options);
+  for (const reply of [false, true]) {
+    const controller = new AbortController();
+    let aborted = true;
+    const mock = t.mock.method(globalThis, "fetch", async (request: Request) => {
+      controller.abort();
+      aborted = request.signal.aborted;
+      return Response.json({ successful: true, data: { id: "message", threadId: "abc" } });
+    });
+    const receipt = await (reply ? adapter.reply("abc", application, controller.signal) : adapter.sendOutreach(application, controller.signal));
+    assert.equal(receipt.id, "message");
+    assert.equal(aborted, false);
+    mock.mock.restore();
+  }
 });
