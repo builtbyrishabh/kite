@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowUpRight, Plus } from "lucide-react";
+import { ArrowLeft, ArrowUpRight, Clipboard, Plus } from "lucide-react";
 import { memo, useMemo, useState } from "react";
 import type { Prospect } from "../core/clients/model.ts";
 import type { Opportunity } from "../core/model.ts";
@@ -6,6 +6,7 @@ import { canPitch, Filters, listed, OpeningForm, OpeningRow, planFor, searchText
 import { BeforeSending } from "./approvals.tsx";
 import { Sequence, type OutboxItem } from "./message.tsx";
 import { Avatar, Empty, Heading, Section, date, pay, stageLabel, useActions, useKeepFocus } from "./ui.tsx";
+import { counted } from "./words.ts";
 import { useData } from "./workspace.ts";
 import "./clients.css";
 
@@ -32,10 +33,12 @@ function projectDetail(job: Opportunity) {
 const Company = memo(function Company({ client, sent }: { client: Prospect; sent?: number }) {
   const { openClient } = useActions();
   const reply = client.reply?.at;
+  const byHand = client.stage === "ready" && client.draft;
   const event = reply && reply > (sent ?? 0) ? "Reply · " + date(reply) : sent ? "Sent · " + date(sent) : "Found · " + date(client.firstSeen);
   return <div className="row-wrap"><button className="job-row" onClick={() => openClient(client.id)}>
     <Avatar company={client.company}/>
     <span className="grow"><strong>{client.company}</strong> <span className="secondary">{client.signal.text}</span>
+      {byHand && <small className="client-hold">Send it yourself</small>}
       {client.held && <small className="client-hold">{client.held}</small>}</span>
     <span className="client-event"><span className="state">{stages[client.stage]}</span><small>{event}</small></span>
   </button></div>;
@@ -50,6 +53,7 @@ export function Clients({ view = "all" }: { view?: string }) {
   const paused = useData(data => data.paused);
   const enabled = useData(data => data.settings.clients.enabled);
   const last = useData(data => data.clientRun);
+  const byHand = last?.byHand ?? 0;
   const address = useData(data => data.settings.clients.address);
   const automatic = useData(({ settings: { agents } }) =>
     [agents.researcher, agents.writer, agents.reviewer].every(agent => agent.autonomy === "automatic"));
@@ -90,11 +94,12 @@ export function Clients({ view = "all" }: { view?: string }) {
     {adding && <OpeningForm close={() => add(false)} initial={{ project: true, title: "", url: "" }}/>}
     {paused ? <button className="link" onClick={() => go("Today")}>Kite is paused. Resume on Today</button> :
       !enabled ? <button className="link" onClick={() => go("You", "business")}>Turn on client finding in You</button> :
-      last && <p className="muted">Last search · {date(last.at)} · {last.state} · {last.ready} ready · {last.held} held</p>}
+      last && <p className="muted">Last search · {date(last.at)} · {last.state} · {counted(last.ready - byHand, "email")}
+        {byHand > 0 && " and " + counted(byHand, "message") + " to send yourself"} · {last.held} held</p>}
     {last?.full && <p className="warning">Five messages are still unsent. Review them on{" "}
       <button className="link" onClick={() => go("Today")}>Today</button> before Kite looks for more companies.</p>}
     {last?.collected && !address && <div className="warning stack">
-      <p>Kite saved the companies it found. It needs your postal address before it can write any emails.</p>
+      <p>Add your postal address so Kite can prepare emails. You can still send messages yourself.</p>
       <details><summary className="link">Add your postal address</summary><BeforeSending address mailbox={false}/></details>
     </div>}
     {!automatic && <p>Client searches won’t start on their own. Set Researcher, Writer and Reviewer to automatic in{" "}
@@ -115,6 +120,7 @@ function Timeline({ client, messages }: { client: Prospect; messages: OutboxItem
   const events = [{ at: client.firstSeen, label: "Found on " + client.source.name },
     ...messages.flatMap(item => item.sent.map(({ at }, i) => ({ at, label:
       item.kind === "reply" ? "Sent your answer" : i ? "Sent follow-up " + i : "Sent the pitch" })))];
+  if (client.draft) events.push({ at: client.draft.at, label: "Prepared your message" });
   if (client.reply) events.push({ at: client.reply.at, label: "Received a reply" });
   return <Section title="Timeline"><ol className="client-history">
     {events.sort((a, b) => b.at - a.at).map(({ at, label }, i) => <li key={i}><small>{date(at)}</small> {label}</li>)}
@@ -122,14 +128,21 @@ function Timeline({ client, messages }: { client: Prospect; messages: OutboxItem
 }
 
 export function ClientPage({ prospect: client, back }: { prospect: Prospect; back: () => void }) {
-  const { run, go } = useActions();
+  const { run, go, toast } = useActions();
   const busy = useData(data => data.busy);
   const { id, signal, research, contact, stage, reply, decide } = client;
+  const draft = client.draft;
+  const ready = stage === "ready" && draft;
   const recipient = contact && "to" in contact ? contact.to : undefined;
   const messages = useData(data => data.outbox).filter(item => item.owner.type === "prospect" && item.owner.id === id);
   function link(target: "website" | "signal" | "contact", label: string) {
     return <button className="link"
       onClick={() => void run({ type: "openProspect", id, target })}>{label}<ArrowUpRight size={14} aria-hidden/></button>;
+  }
+  const openContact = link("contact", contact ? "Open contact page" : "Open website");
+  function recordContact() {
+    if (!draft && !confirm("Record that you contacted this company yourself? Kite won’t email them. This can’t be undone.")) return;
+    void run({ type: "prospect", id, stage: "contacted" }, "Contact recorded");
   }
   function mark(stage: "won" | "closed") {
     if (confirm(`Mark ${client.company} as ${stages[stage].toLowerCase()}? This stops any remaining emails.`))
@@ -152,7 +165,8 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
     <Heading title={client.company}>{link("website", client.website)}</Heading>
     {client.held && <div className="warning stack"><p>{client.held}</p>
       <div className="inline wrap">
-        {contact && link("contact", "Open contact page")}
+        {openContact}
+        {stage === "held" && <button className="button" disabled={!!busy} onClick={recordContact}>I sent it</button>}
         {(stage === "held" || stage === "replied") && <button className="button" disabled={!!busy}
           onClick={() => void run({ type: "prospect", id, stage: "found" }, "Kite will try again on the next search.")}>Try again</button>}
       </div>
@@ -161,6 +175,24 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
       <div className="stack">
         {reply && <Section title="Their reply"><small>{reply.from !== recipient && reply.from + " · "}{date(reply.at)}</small><blockquote className="mail-body">{reply.text}</blockquote></Section>}
         {messages.filter(item => item.kind === "reply").map(message)}
+        {draft && <Section title={ready ? "Ready to send yourself" : "Your message"}>
+          <div className="stack">
+            {client.manual && <p className="muted">{client.manual}</p>}
+            {ready && <div className="inline wrap">
+              <button className="primary" onClick={async () => {
+                try { await navigator.clipboard.writeText(draft.body); toast("Message copied"); }
+                catch { toast("Couldn’t copy. Select the message and copy it yourself.", true); }
+              }}><Clipboard size={15} aria-hidden/>Copy</button>
+              {openContact}
+              <button className="button" disabled={!!busy} onClick={recordContact}>I sent it</button>
+            </div>}
+            {stage === "contacted" && <div className="inline wrap">You marked this message as sent.
+              <button className="link" disabled={!!busy}
+                onClick={() => void run({ type: "prospect", id, stage: "ready" }, "Message returned to Ready")}>Undo</button>
+            </div>}
+            <div className="mail"><strong>{draft.subject}</strong><p className="mail-body">{draft.body}</p></div>
+          </div>
+        </Section>}
         <Section title="Why now">
           <p>{signal.text}</p>{link("signal", client.source.name)} <small>{date(Date.parse(signal.at))} · {signal.url}</small>
         </Section>
@@ -172,7 +204,7 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
       <aside className="aside">
         {contact && <div className="panel stack"><h2>Contact</h2>
           {"to" in contact && <strong>{contact.to}</strong>}<small>{"to" in contact ? contact.page : contact.form}</small>
-          {!client.held && link("contact", "Open contact page")}</div>}
+          {!client.held && !ready && openContact}</div>}
         <Timeline client={client} messages={messages}/>
       </aside>
     </div>

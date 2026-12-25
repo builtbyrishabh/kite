@@ -988,11 +988,77 @@ test("client search explains the unsent limit and opens the missing postal addre
     });
     assert.equal(result.error, undefined);
     await button(page, "Find clients now").press("Enter");
-    await page.getByText("Add your postal address").press("Enter");
+    await page.getByText("Add your postal address", { exact: true }).press("Enter");
     const address = page.getByLabel("Your postal address");
     await address.fill("15 Sample Street, Example City");
     await button(page, "Save address").press("Enter");
     await page.getByText("Address saved").waitFor();
     assert.equal(await address.count(), 0);
+  });
+});
+
+test("a client message to send yourself stays visible and Undo restores it without a delivery", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Clients").press("Enter");
+    await button(page, "Ready").press("Enter");
+    const row = page.getByRole("button", { name: /Dune Ledger.*Send it yourself/ });
+    await row.press("Enter");
+    const before = await page.evaluate(() => window.kite.snapshot());
+    const client = before.prospects.find(item => item.company === "Dune Ledger");
+    assert.ok(client?.draft && client.manual);
+    await page.getByRole("heading", { name: "Ready to send yourself" }).waitFor();
+    await page.getByText(client.manual, { exact: true }).waitFor();
+    const main = await page.locator("main").boundingBox();
+    async function visible(label: string) {
+      const box = await button(page, label).boundingBox();
+      assert.ok(box && main && box.y >= main.y && box.y + box.height <= main.y + main.height, label);
+    }
+    await visible("Copy");
+    await visible("Open contact page");
+    await visible("I sent it");
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async text => { document.body.dataset.copied = text; };
+    });
+    await button(page, "Copy").press("Enter");
+    assert.equal(await page.evaluate(() => document.body.dataset.copied), client.draft.body);
+    await button(page, "Open contact page").press("Enter");
+    await page.getByText("Sample links stay offline.").waitFor();
+    assert.equal(await page.locator(".mail-body").textContent(), client.draft.body);
+    await button(page, "I sent it").press("Enter");
+    await visible("Undo");
+    const after = await page.evaluate(() => window.kite.snapshot());
+    assert.equal(after.prospects.find(item => item.id === client.id)?.stage, "contacted");
+    assert.equal(after.sentToday, before.sentToday);
+    assert.deepEqual(after.deliveries, before.deliveries);
+    await button(page, "Undo").press("Enter");
+    await button(page, "I sent it").waitFor();
+    await button(page, "Back").press("Enter");
+    await row.waitFor();
+    const undone = await page.evaluate(() => window.kite.snapshot());
+    assert.deepEqual(undone.prospects.find(item => item.id === client.id)?.draft, client.draft);
+    assert.equal(undone.sentToday, before.sentToday);
+    assert.deepEqual(undone.deliveries, before.deliveries);
+  });
+});
+
+test("without a contact page the client action opens the website and a held contact has no Undo", async t => {
+  await workspace(t, store => {
+    const now = Date.now(), website = "https://harbor.example.test";
+    store.put("prospects", { id: "harbor.example.test", company: "Harbor Tools", website, firstSeen: now, lastSeen: now,
+      signal: { kind: "launch", text: "Released a studio planner.", url: website, at: new Date(now).toISOString() },
+      source: { id: "demo", name: "Sample launches" }, reasons: [], score: 70, stage: "held", held: "Kite cannot email this company." });
+  })(async page => {
+    await button(page, "Clients").press("Enter");
+    await page.getByText(/3 emails and 1 message to send yourself/).waitFor();
+    await button(page, "Held").press("Enter");
+    await page.getByRole("button", { name: /Harbor Tools/ }).press("Enter");
+    await button(page, "Open website").press("Enter");
+    await page.getByText("Sample links stay offline.").waitFor();
+    assert.equal(await button(page, "Open contact page").count(), 0);
+    page.once("dialog", dialog => void dialog.accept());
+    await button(page, "I sent it").press("Enter");
+    await page.getByText("Contacted", { exact: true }).waitFor();
+    assert.equal(await button(page, "Undo").count(), 0);
   });
 });
