@@ -149,15 +149,12 @@ const tabs = [["business", "Business"], ["searches", "Searches and sources"], ["
 // A view is a tab, or a place inside Searches and sources: "searches", "add", "suggest", "sources",
 // "web", "clients", "jobs", "reddit" or "agent".
 export function You({ view = "business" }: { view?: string }) {
-  const { go, toast } = useActions();
+  const { go, openWorkspace } = useActions();
   const demo = useData(data => data.demo);
   const tab = view === "business" || view === "accounts" ? view : "searches";
   return <>
     <Heading title="You" copy="What Kite knows about you, where it looks and which accounts it may use.">
-      <button className="button" onClick={async () => {
-        const response = await window.kite.workspace(!demo);
-        if (response.error) toast(response.error, true);
-      }}>{demo ? "Open my workspace" : "Explore sample workspace"}</button>
+      <button className="button" onClick={() => void openWorkspace(!demo)}>{demo ? "Open my workspace" : "Explore sample workspace"}</button>
     </Heading>
     <div className="tabs">{tabs.map(([id, label]) =>
       <button key={id} aria-pressed={tab === id} onClick={() => go("You", id)}>{label}</button>)}</div>

@@ -505,6 +505,21 @@ test("switching application emails off never asks WhatsApp and never allows anot
   assert.equal(f.state.outreach.group, undefined);
 });
 
+test("the last decision about the group holds, also while WhatsApp is still being asked", async t => {
+  const f = await watch(t);
+  const other = "666666@g.us";
+  // Stopped with a group on, and with none on yet.
+  for (const before of [group, null]) {
+    await f.watch(before);
+    f.checking = () => { f.checking = () => {}; void f.watch(null); };
+    assert.match((await f.watch(other)).error ?? "", /^You changed this while Kite was asking WhatsApp, so your latest choice counts\.$/);
+    assert.equal(f.state.outreach.group, undefined);
+    assert.equal(f.state.activity[0]?.title, "Needs attention");
+  }
+  assert.deepEqual(await f.watch(other), {});
+  assert.equal(f.state.outreach.group, other);
+});
+
 test("a request survives turning the group off and on, and a check that ends afterwards finds nothing", async t => {
   const f = await watch(t);
   await f.poll([message("ask")]);

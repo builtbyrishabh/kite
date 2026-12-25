@@ -10,7 +10,6 @@
 .approval .hint, .approval > .warning { margin-top: 0; }
 .approval .why strong { margin-right: 5px; }
 .approval .why .link { padding: 0; margin-left: 4px; }
-.approval :is(button, input, textarea, summary) { scroll-margin-block: 20px 110px; }
 .approve-bar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px;
   margin-top: 10px; padding: 12px 16px; border: 1px solid var(--rule); border-radius: 12px; background: white;
@@ -25,8 +24,3 @@
 .before-sending { gap: 12px; }
 .before-sending p { font-size: 13px; color: #415360; }
 .before-sending .grow { flex-basis: 260px; }
-/* Reading an email needs the height, so the recruiter waits in the top bar meanwhile. */
-.workspace:has(.approve-bar.ready) > footer:not(:focus-within) { display: none; }
-@media (min-height: 560px) {
-  .approve-bar.ready { position: sticky; bottom: 0; z-index: 2; box-shadow: 0 -4px 16px #24394a0f; }
-}
