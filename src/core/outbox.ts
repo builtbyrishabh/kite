@@ -105,6 +105,7 @@ export class Outbox {
   #options: Options;
   #db: Store;
   #controller?: AbortController;
+  #idle?: PromiseWithResolvers<void>;
   #limitNotice?: number;
   #resumeAt = 0;
 
@@ -120,6 +121,7 @@ export class Outbox {
   }
 
   get busy() { return !!this.#controller; }
+  get idle() { return this.#idle?.promise; }
   cancel() { this.#controller?.abort(); }
 
   #get(id: string) {
@@ -183,7 +185,7 @@ export class Outbox {
     let retryAt = item.retryAt;
     if (!item.pending && (item.state === "approved" || item.state === "active")) {
       const now = this.#options.now();
-      const slot = this.#db.nextOutreachSlot(5) ?? 0;
+      const slot = due(item, now) ? this.#db.nextOutreachSlot(5) ?? 0 : 0;
       if (!this.#options.mailbox().binding) problem = "Reconnect Gmail to send this message.";
       else if (this.#db.outreach().paused) problem = "Resume Kite to send this message.";
       else if (this.#resumeAt > now) problem = "Kite waits an hour after an unconfirmed delivery.";
@@ -214,14 +216,6 @@ export class Outbox {
       if (item.state !== "approved" || item.pending) throw new Error("This message can no longer be undone.");
       this.#withdraw(item);
     });
-  }
-
-  checkSkills(settings: Settings) {
-    for (const item of this.#db.list("outbox")) {
-      if (item.state !== "approved" || item.pending) continue;
-      const problem = textProblem(item, settings);
-      if (problem) this.#withdraw(item, problem);
-    }
   }
 
   invalidate(matches: (item: Outgoing) => boolean, reason: string) {
@@ -280,6 +274,7 @@ export class Outbox {
     const { mail, binding } = this.#options.mailbox();
     if (!mail || !binding) return;
     const { now, changed, event } = this.#options;
+    this.#idle = Promise.withResolvers<void>();
     const { signal } = this.#controller = new AbortController();
     const stopped = () => signal.aborted || this.#db.outreach().paused;
     try {
@@ -320,6 +315,8 @@ export class Outbox {
       if (checked.size) changed();
     } finally {
       this.#controller = undefined;
+      this.#idle.resolve();
+      this.#idle = undefined;
     }
   }
 
@@ -364,7 +361,7 @@ export class Outbox {
       this.#save({ ...released, problem: error.message });
     } else if (error instanceof MailNotSent && error.retryAfter) {
       this.#save({ ...released, retryAt: this.#options.now() + error.retryAfter, problem: error.message });
-      this.#log(item, "Email delayed", error.message);
+      if (item.problem !== error.message) this.#log(item, "Email delayed", error.message);
     } else {
       this.#withdraw(released, error instanceof MailNotSent ? error.message : "Check both PDF files and approve again.");
     }

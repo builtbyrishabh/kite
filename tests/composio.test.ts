@@ -611,3 +611,9 @@ test("Composio HTTP authorization and rate limits are explicit pre-dispatch refu
     await assert.rejects(adapter.reply("abc", application, signal), refused);
   }
 });
+
+test("Composio retry delays are bounded to one day", async t => {
+  t.mock.method(globalThis, "fetch", async () => new Response(null, { status: 429, headers: { "Retry-After": "999999999" } }));
+  await assert.rejects(createComposio(options).sendOutreach(application, signal),
+    error => error instanceof MailNotSent && error.retryAfter === 86_400_000);
+});
