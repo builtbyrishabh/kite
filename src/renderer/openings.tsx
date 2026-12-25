@@ -7,6 +7,7 @@ import { existingOpening, publicOpeningUrl } from "../core/opening-key.ts";
 import { Row, Save, Sheet, current, useActions, useKite, stageLabel, type JobTab } from "./ui.tsx";
 import { type kept, unsaved, useSaving } from "./unsaved.ts";
 import { counted } from "./words.ts";
+import { useFocusAfter } from "./focus.ts";
 import "./jobs.css";
 
 const plans = new WeakMap<Opportunity, ReturnType<typeof approach>>();
@@ -47,11 +48,12 @@ export function searchText(job: Opportunity) {
 
 export type ListProps = { view?: string; list: ReturnType<typeof kept<string>> };
 export function useFilter(page: "Jobs" | "Clients", queries: ListProps["list"]) {
+  const field = useRef<HTMLInputElement>(null);
   const query = queries.useHeld(page) ?? "";
   return {
     needle: useDeferredValue(query.trim().toLowerCase()),
-    clear: () => queries.hold(page, undefined),
-    input: <label className="filter-input"><Magnifier size={16} aria-hidden/><input aria-label={"Filter " + page.toLowerCase()}
+    clear: () => { queries.hold(page, undefined); field.current?.focus(); },
+    input: <label className="filter-input"><Magnifier size={16} aria-hidden/><input ref={field} aria-label={"Filter " + page.toLowerCase()}
       name="filter" autoComplete="off" placeholder="Company, skill or title…" value={query}
       onChange={e => queries.hold(page, e.target.value)}/></label>,
   };
@@ -62,45 +64,52 @@ const pageSize = 100;
 export function Results<T extends { id: string }>({ rows, list, render }: {
   rows: T[]; list: ListProps["list"]; render: (row: T) => ReactNode;
 }) {
-  const root = useRef<HTMLDivElement>(null);
+  const follow = useFocusAfter<HTMLDivElement>((root, index) =>
+    (root.children[index] ?? root.lastElementChild)?.querySelector<HTMLElement>(".job-row"));
   const [back] = useState(() => {
     const id = list.peek("row");
-    return id ? rows.findIndex(row => row.id === id) : -1;
+    if (!id) return -1;
+    const index = rows.findIndex(row => row.id === id);
+    return index >= 0 ? index : Math.min(Number(list.peek("index")), rows.length - 1);
   });
-  function batch(limit: number) {
-    return { limit, total: rows.length, last: rows[limit - 1]?.id };
-  }
-  const [end, setEnd] = useState(() => batch(Math.max(Number(list.peek("limit") ?? pageSize), back + 1)));
+  const [limit, setLimit] = useState(() => Math.max(Number(list.peek("limit") ?? pageSize), back + 1));
   const focus = useRef(back);
-  // Keep the last visible row mounted when a scan inserts openings ahead of it.
-  const last = end.last && rows.length > end.total ? rows.findIndex(row => row.id === end.last) + 1 : 0;
-  const shown = Math.min(rows.length, Math.max(end.limit, last));
+  // Scans can replace rows without changing the count. Only extend the page for the focused row.
+  const [anchor, setAnchor] = useState<string>();
+  const last = anchor ? rows.findIndex(row => row.id === anchor) + 1 : 0;
+  const shown = Math.min(rows.length, Math.max(limit, last));
   const left = rows.length - shown;
   useLayoutEffect(() => {
     const index = focus.current;
     focus.current = -1;
     if (list.peek("row")) {
       list.hold("row", undefined);
+      list.hold("index", undefined);
       list.hold("limit", undefined);
     }
-    if (index >= 0) root.current?.children[index]?.querySelector<HTMLElement>(".job-row")?.focus();
-  }, [list, shown]);
-  return <>
-    <div className="list" ref={root} onClickCapture={event => {
-      const row = event.target instanceof Element && event.target.closest(".job-row")?.parentElement;
-      if (row && row.dataset.id) {
-        list.hold("row", row.dataset.id);
-        list.hold("limit", String(Math.max(end.limit, shown)));
-      }
-    }}>{rows.slice(0, shown).map(render)}</div>
+    if (index >= 0) follow.ref.current?.children[index]?.querySelector<HTMLElement>(".job-row")?.focus();
+  }, [list, shown, follow.ref]);
+  return <div onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setAnchor(undefined);
+  }}>
+    <div className="list" {...follow}
+      onFocusCapture={event => setAnchor(event.target.closest<HTMLElement>(".row-wrap")?.dataset.id)}
+      onClickCapture={event => {
+        const row = event.target instanceof Element && event.target.closest(".job-row")?.parentElement;
+        if (row && row.dataset.id) {
+          list.hold("row", row.dataset.id);
+          list.hold("index", String([...event.currentTarget.children].indexOf(row)));
+          list.hold("limit", String(limit));
+        }
+      }}>{rows.slice(0, shown).map(render)}</div>
     {rows.length > pageSize && <div className="list-more">
       <span role="status">Showing {shown} of {rows.length}</span>
       {left > 0 && <button className="button" onClick={() => {
         focus.current = shown;
-        setEnd(batch(shown + pageSize));
+        setLimit(shown + pageSize);
       }}>Show {Math.min(pageSize, left)} more <span className="muted">({left} left)</span></button>}
     </div>}
-  </>;
+  </div>;
 }
 
 export function Filters({ page, view, tabs, counts, total }: {
