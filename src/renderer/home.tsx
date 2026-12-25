@@ -303,10 +303,10 @@ export function Inbox() {
       })}
       <div className="inline">
         {!item.read && <button className="button" onClick={() => void run({ type: "read", id: item.id })}>Mark read</button>}
-        <button className="button" disabled={data.mail.mode === "unavailable" || !!data.busy} onClick={() => {
+        {!!item.opportunityIds.length && <button className="button" disabled={data.mail.mode === "unavailable" || !!data.busy} onClick={() => {
           if (data.mail.mode !== "live" || confirm(`Email this shortlist to ${data.mail.recipient}?`))
             void run({ type: "digest", id: item.id }, data.mail.mode === "live" ? "Digest sent" : "Digest simulated. No email sent.");
-        }}>{data.mail.mode === "live" ? "Email this to me" : "Simulate email digest"}</button>
+        }}>{data.mail.mode === "live" ? "Email this to me" : "Simulate email digest"}</button>}
       </div>
     </section>)}
   </>;

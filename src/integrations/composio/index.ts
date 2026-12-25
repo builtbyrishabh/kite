@@ -3,7 +3,7 @@ import { messageLimit, optedOut, replyText } from "./replies.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
 import { pdfBytes } from "../../core/commands.ts";
-import { AttachmentError } from "../../core/ports.ts";
+import { MailNotSent } from "../../core/ports.ts";
 import type { Mail, MailAdapter, MailPdf, MailReceipt, ThreadState, ThreadStatus } from "../../core/ports.ts";
 
 const endpoint = "https://backend.composio.dev/api/v3/tools/execute/";
@@ -220,7 +220,14 @@ export function createComposio(options?: Options): MailAdapter {
 
   function requestData(request: Request): Promise<unknown> {
     return withDeadline(request.signal, async () => {
-      const response = await (live ? fetch(request) : emulate(request));
+      const response = await (live ? fetch(request) : emulate(request)).catch(error => {
+        // Only connection setup can prove that the request never reached Composio.
+        const code = error.cause?.code ?? error.code;
+        if (["ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "ENETDOWN", "UND_ERR_CONNECT_TIMEOUT"].includes(code)) {
+          throw new MailNotSent("Could not connect to Gmail, so Kite will try again in 15 minutes.", 900_000);
+        }
+        throw error;
+      });
       if (!response.ok || (request.url.startsWith(endpoint) && response.status !== 200)) throw new Error();
       return request.method === "PUT" ? response.body?.cancel() : response.json();
     });
@@ -249,22 +256,22 @@ export function createComposio(options?: Options): MailAdapter {
   }
 
   function checkThread(thread: string) {
-    if (live ? !/^[a-f0-9]+$/i.test(thread) : !demoThread.safeParse(thread).success) throw new Error("Invalid thread.");
+    if (live ? !/^[a-f0-9]+$/i.test(thread) : !demoThread.safeParse(thread).success) throw new MailNotSent("Invalid thread.");
   }
 
   async function execute(action: "digest" | "outreach" | "draft" | { thread: string }, message: Mail, signal: AbortSignal) {
     const replying = typeof action === "object";
     const tool = action === "draft" ? draft : replying ? reply : send;
     const mail = mailSchema.safeParse(message);
-    if (!mail.success) throw new Error("Enter one email address, a single-line subject and a message.");
+    if (!mail.success) throw new MailNotSent("Enter one email address, a single-line subject and a message.");
     if (action === "digest" && live && mail.data.to !== live.digestRecipient) {
-      throw new Error("Digests can only go to the configured recipient.");
+      throw new MailNotSent("Digests can only go to the configured recipient.");
     }
-    if (signal.aborted) throw new Error("Cancelled before contacting Gmail.");
-    if (action === "digest" && mail.data.attachments) throw new Error("Digests cannot include files.");
+    if (signal.aborted) throw new MailNotSent("Cancelled before contacting Gmail.");
+    if (action === "digest" && mail.data.attachments) throw new MailNotSent("Digests cannot include files.");
     if (replying) {
       checkThread(action.thread);
-      if (mail.data.attachments) throw new Error("Replies cannot include files.");
+      if (mail.data.attachments) throw new MailNotSent("Replies cannot include files.");
     }
     const attachment = [];
     if (mail.data.attachments) {
@@ -275,15 +282,16 @@ export function createComposio(options?: Options): MailAdapter {
           attachment.push(await upload(file, tool, stop));
         }
         stop.throwIfAborted();
-      } catch {
-        throw new AttachmentError("Document upload failed. No request was sent to Gmail.");
+      } catch (error) {
+        if (error instanceof MailNotSent) throw error;
+        throw new MailNotSent("Document upload failed. No request was sent to Gmail.");
       }
     }
 
     const request = new Request(endpoint + tool, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+      signal: action === "outreach" || replying ? AbortSignal.timeout(20_000) : AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       headers: { "content-type": "application/json", "x-api-key": apiKey },
       body: JSON.stringify({
         version,
@@ -306,7 +314,8 @@ export function createComposio(options?: Options): MailAdapter {
       const result = parseReceipt(await requestData(request));
       if (replying && result.threadId !== action.thread) throw new Error();
       return result;
-    } catch {
+    } catch (error) {
+      if (error instanceof MailNotSent) throw error;
       // Transport errors and validation reports can contain headers or message content.
       throw new Error("Mail action unconfirmed. Check Gmail before trying again.");
     }

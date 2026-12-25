@@ -11,9 +11,12 @@ import { demoAgent } from "../integrations/agents/demo.ts";
 import { whatsapp } from "../integrations/whatsapp.ts";
 import { linkedIn } from "../integrations/linkedin.ts";
 import { createSources, exploration } from "../integrations/sources/index.ts";
+import { createLeadSources } from "../integrations/leads/index.ts";
+import { demoSite } from "../integrations/web/demo.ts";
+import { siteReader } from "../integrations/web/site-reader.ts";
 import { isManagedMail, loadMail, saveMail } from "./mail.ts";
 import { loadSources, saveSource } from "./sources.ts";
-import type { JobSource } from "../core/ports.ts";
+import type { JobSource, LeadSource } from "../core/ports.ts";
 
 process.umask(0o077);
 app.setName("Kite");
@@ -61,6 +64,7 @@ async function workspace(sample: boolean) {
   const connections = await loadSources(home, sample);
   const db = new Store(join(home, sample ? "sample.sqlite" : "kite.sqlite"));
   const boards = new Map<string, JobSource>();
+  const leads = new Map<string, LeadSource>();
   const next = new Kite({
     renderLetter, renderCv, connections,
     publisher: sample ? undefined : linkedIn(process.env.KITE_LINKEDIN_MEMBER, process.env.KITE_LINKEDIN_TOKEN),
@@ -71,6 +75,8 @@ async function workspace(sample: boolean) {
       return createSources({ ...plan, demo: sample, cache: boards,
         explore: sample ? [] : exploration(db.list("scans", 20), db.list("opportunities")) });
     },
+    leads: () => createLeadSources({ demo: sample, cache: leads }),
+    site: sample ? demoSite() : siteReader(),
     notify(title, body) {
       if (hiddenTest || sample || !Notification.isSupported()) return;
       const notification = new Notification({ title, body, silent: true });
