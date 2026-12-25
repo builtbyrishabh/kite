@@ -302,7 +302,7 @@ dialog::backdrop { background: #1c304432; }
   :root { --edge: 21px; }
   .top { padding-inline: 18px; gap: 12px; }
   .brand { height: 66px; }
-  .hero { background-image: url("./assets/hills.webp"); }
+  .hero { background-image: linear-gradient(90deg, #eaf3f9 40%, #eaf3f900 55%), url("./assets/hills.webp"); background-size: 100% 100%, 60% 100%; }
   .hero h1 { font-size: 29px; }
   .hero p { font-size: 13px; max-width: 62%; }
   .row-pay { display: none; }
