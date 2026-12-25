@@ -6,12 +6,12 @@ import { useFocusAfter } from "./focus.ts";
 import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
 import { batches, batchSize, chosen, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
 import { day, moment, useActions } from "./ui.tsx";
-import { unsaved } from "./unsaved.ts";
+import { kept, unsaved } from "./unsaved.ts";
 import { counted, displaySite } from "./words.ts";
 import "./approvals.css";
 
 // A tick belongs to the version that was on screen. When an email changes, the tick is gone.
-const choices = unsaved<Choice>();
+const choices = kept<Choice>();
 
 function Tick({ item }: { item: OutboxItem }) {
   const { id, fingerprint, canApprove, label } = item;
@@ -178,7 +178,7 @@ export function Approvals({ items, noun, approved, children }: {
   return <div className="approvals">
     <ul className="list" {...useFocusAfter<HTMLUListElement>((list, row) =>
       (list.children[row] ?? list.lastElementChild)?.querySelector<HTMLElement>("input:enabled, button:enabled"))}>{children}</ul>
-    {items.some(item => item.canApprove) && <div className={next ? "approve-bar ready" : "approve-bar"}>
+    {items.some(item => item.canApprove) && <div className="approve-bar">
       {tooMany ? <p>Kite takes {batchSize} at a time. Untick {ticked.length - batchSize} and approve them afterwards.</p> : <Consequence items={ticked} noun={noun}/>}
       <button className="primary" aria-disabled={idle} onClick={() => void approve()}>
         <Send size={15} aria-hidden/>Approve and send{next && ` ${counted(ticked.length, noun)}`}</button>

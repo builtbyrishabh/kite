@@ -25,7 +25,7 @@ The window lives in [`src/renderer/`](../src/renderer/), with one file for each 
 | Clients and Jobs | [clients](../src/renderer/clients.tsx), [jobs](../src/renderer/jobs.tsx), and what both share in [openings](../src/renderer/openings.tsx). One opening: [opportunity](../src/renderer/opportunity.tsx), [contact](../src/renderer/contact.tsx), [documents](../src/renderer/documents.tsx). |
 | Team | [team](../src/renderer/team.tsx), [log](../src/renderer/log.tsx) |
 | First run and You | [first-run](../src/renderer/first-run.tsx), [you](../src/renderer/you.tsx). Both use [intake](../src/renderer/intake.tsx) to read a text and [business](../src/renderer/business.tsx) for the form. The other tabs of You: [searches](../src/renderer/searches.tsx), [source settings](../src/renderer/source-settings.tsx), [accounts](../src/renderer/accounts.tsx). |
-| Everywhere | [workspace](../src/renderer/workspace.ts) keeps the last snapshot and lets each part read only what it shows. [unsaved](../src/renderer/unsaved.ts) and [edits](../src/renderer/edits.ts) keep typed text when someone leaves a page. |
+| Everywhere | [workspace](../src/renderer/workspace.ts) keeps the last snapshot and lets each part read only what it shows. [unsaved](../src/renderer/unsaved.ts) and [edits](../src/renderer/edits.ts) keep typed text when someone leaves a page. It lives in the window only, so Kite asks before it switches between the sample and your workspace. Closing the window or quitting drops it. |
 
 ## Review the product in order
 

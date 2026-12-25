@@ -5,7 +5,7 @@ import { canPrepare } from "../core/freshness.ts";
 import { channels, type Opportunity } from "../core/model.ts";
 import { existingOpening, publicOpeningUrl } from "../core/opening-key.ts";
 import { Row, Save, Sheet, current, useActions, useKite, stageLabel, type JobTab } from "./ui.tsx";
-import { unsaved, useSaving } from "./unsaved.ts";
+import { type kept, unsaved, useSaving } from "./unsaved.ts";
 import { counted } from "./words.ts";
 import "./jobs.css";
 
@@ -45,7 +45,7 @@ export function searchText(job: Opportunity) {
   return text;
 }
 
-export type ListProps = { view?: string; list: ReturnType<typeof unsaved<string>> };
+export type ListProps = { view?: string; list: ReturnType<typeof kept<string>> };
 export function useFilter(page: "Jobs" | "Clients", queries: ListProps["list"]) {
   const query = queries.useHeld(page) ?? "";
   return {

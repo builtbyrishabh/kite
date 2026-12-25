@@ -1,8 +1,7 @@
 import { useSyncExternalStore } from "react";
 
-// Holds what someone typed but has not saved. It outlives the page, so leaving, a new snapshot
-// or a failed command never discards text. Pass undefined to let go of it.
-export function unsaved<T>() {
+// Values by key that outlive the page showing them. Pass undefined to let go of one.
+export function kept<T>() {
   let held: ReadonlyMap<string, T> = new Map();
   const listeners = new Set<() => void>();
   function subscribe(listener: () => void) {
@@ -20,13 +19,26 @@ export function unsaved<T>() {
       listeners.forEach(listener => listener());
     },
     peek: (key: string) => held.get(key),
+    any: () => held.size > 0,
     useHeld: (key: string) => useSyncExternalStore(subscribe, () => held.get(key)),
     useAll: () => useSyncExternalStore(subscribe, () => held),
   };
 }
 
+const typed: (() => boolean)[] = [];
+
+// Holds what someone typed but has not saved. Leaving the page, a new snapshot or a failed command never discards it.
+export function unsaved<T>() {
+  const store = kept<T>();
+  typed.push(store.any);
+  return store;
+}
+
+// All of it lives in this window and is gone when the window loads again.
+export const somethingUnsaved = () => typed.some(any => any());
+
 // A successful save replaces the version. Keep its editor locked even if the page remounts.
-const saving = unsaved<boolean>();
+const saving = kept<boolean>();
 export function useSaving(key: string) {
   return {
     saving: !!saving.useHeld(key),

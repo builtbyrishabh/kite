@@ -33,7 +33,10 @@ const texts = unsaved<Texts>();
 // The person's own words and the text of a résumé. They outlive the page, until what was read from them is saved.
 export function useIntake(place: "first run" | "update") {
   const { about, file } = texts.useHeld(place) ?? empty;
-  const keep = (change: Partial<Texts>) => texts.hold(place, { ...empty, ...texts.peek(place), ...change });
+  function keep(change: Partial<Texts>) {
+    const next = { ...empty, ...texts.peek(place), ...change };
+    texts.hold(place, next.about.text || next.file ? next : undefined);
+  }
   const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState("");
   async function open(chosen: File) {

@@ -23,7 +23,7 @@ function Step({ title, copy, children }: { title: string; copy: ReactNode; child
 
 // Everything typed lives here, so going back a step or reading again never loses it.
 export function FirstRun() {
-  const { data, run, go, toast } = useKite();
+  const { data, run, go, openWorkspace } = useKite();
   const intake = useIntake("first run");
   const [step, setStep] = useState<"describe" | "read" | "check">("describe");
   const [reading, setReading] = useState<Reading>({ business: blank, notes: "" });
@@ -62,11 +62,7 @@ export function FirstRun() {
       <Continue intake={intake} next={() => setStep("read")}><ArrowRight size={15}/></Continue>
       <button className="link" onClick={() => setStep("check")}>Type in the details myself</button>
       <div className="spacer"/>
-      <button className="link" onClick={async () => {
-        if ((intake.sources.length || business !== blank) && !confirm("Open the sample? What you entered here is not saved yet and will be lost.")) return;
-        const result = await window.kite.workspace(true);
-        if (result.error) toast(result.error, true);
-      }}>Explore with sample data</button>
+      <button className="link" onClick={() => void openWorkspace(true, business !== blank)}>Explore with sample data</button>
     </div></div>
   </Step>;
 

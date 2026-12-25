@@ -17,7 +17,8 @@ export type Actions = {
   show: (job: Opportunity, tab?: JobTab) => void;
   openClient: (id: string) => void;
   toast: (text: string, error?: boolean) => void;
-  chat: (question?: string) => void;
+  chat: (question?: string) => Promise<boolean>; // Whether the question was answered
+  openWorkspace: (sample: boolean, typed?: boolean) => Promise<void>;
 };
 export const ActionsContext = createContext<Actions | null>(null);
 export function useActions() {

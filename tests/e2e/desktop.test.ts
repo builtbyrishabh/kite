@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFil
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { _electron as electron, type Locator, type Page } from "playwright";
+import { _electron as electron, type Dialog, type Locator, type Page } from "playwright";
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { initialSettings } from "../../src/core/model.ts";
@@ -89,10 +89,10 @@ async function ask(page: Page, question: string) {
 // Puts text into a field in the moment its form is saving, before Kite can answer.
 async function typeWhileSaving(field: Locator, text: string) {
   await field.evaluate(async (element, value) => {
-    if (!(element instanceof HTMLTextAreaElement)) throw new Error("Not a text field");
+    if (!(element instanceof HTMLTextAreaElement || element instanceof HTMLInputElement)) throw new Error("Not a text field");
     element.form?.requestSubmit();
     await Promise.resolve();
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(element, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")?.set?.call(element, value);
     element.dispatchEvent(new Event("input", { bubbles: true }));
   }, text);
 }
@@ -493,7 +493,10 @@ test("Today sends only the emails that were ticked, keeps an unsaved edit and of
     const sent = () => page.evaluate(async () => (await window.kite.snapshot()).outbox.filter(item => item.sent.length).map(item => `${item.kind} ${item.label}`).sort());
     const card = (company: string) => page.getByRole("listitem").filter({ has: page.getByRole("checkbox", { name: company, exact: true }) });
     await reopenWithEmails(page);
-    await button(page, "Approve and send 3 emails").waitFor();
+    // The button comes after the last email, so nobody meets it before the texts it sends.
+    const emails = page.locator(".approvals").filter({ has: button(page, "Approve and send 3 emails") });
+    const [last, approve] = [await emails.getByRole("listitem").last().boundingBox(), await button(emails, "Approve and send 3 emails").boundingBox()];
+    assert.ok(last && approve && last.y > 620 && approve.y > last.y + last.height);
     const trellis = card("Trellis Bay");
     await trellis.getByText("hello@trellisbay.example.test", { exact: true }).waitFor();
     await trellis.getByText("trellisbay.example.test/contact").waitFor();
@@ -643,7 +646,15 @@ test("pause everything, keep unsaved instructions for the scout and speak to the
 
     await page.getByRole("button", { name: /^Today/ }).click();
     await ask(page, "Which job should I look at first?");
-    await page.getByRole("dialog").getByText(/I’d start with/).waitFor();
+    const recruiter = page.getByRole("dialog");
+    const question = recruiter.getByLabel("Ask Kite");
+    await recruiter.getByText(/I’d start with/).waitFor();
+    await t.waitFor(async () => assert.equal(await question.inputValue(), ""));
+    await question.fill("Which client should I pitch first?");
+    await typeWhileSaving(question, "And who is the contact?");
+    await recruiter.locator(".question").filter({ hasText: "Which client should I pitch first?" }).waitFor();
+    await button(recruiter, "Send question").and(page.locator(":enabled")).waitFor();
+    assert.equal(await question.inputValue(), "And who is the contact?");
     await page.keyboard.press("Escape");
     await button(page, "Find a job or client").click();
     await page.getByLabel("Find by name").fill("Northstar");
@@ -975,6 +986,31 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     await openProject(page);
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
+    // Going back loads the window again, so Kite asks while anything on any page is not saved.
+    const questions: string[] = [];
+    const stay = (dialog: Dialog) => { questions.push(dialog.message()); void dialog.dismiss(); };
+    page.on("dialog", stay);
+    const notes = page.getByLabel("Private notes");
+    await button(page, "Notes").click();
+    await notes.fill("Call them on Monday");
+    await button(page, "Team").click();
+    await button(page, "Sample workspace").click();
+    await openProject(page);
+    await button(page, "Notes").click();
+    assert.equal(await notes.inputValue(), "Call them on Monday");
+    await button(page, "Save notes").click();
+    await page.getByText("Notes saved").waitFor();
+    await openYou(page);
+    await page.getByLabel("Name", { exact: true }).fill("Alex Unsaved");
+    await button(page, "Accounts and limits").click();
+    await button(page, "Open my workspace").click();
+    await button(page, "Business").click();
+    assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Alex Unsaved");
+    assert.deepEqual(questions, Array(2).fill("Open your workspace? What you have not saved yet will be lost."));
+    page.off("dialog", stay);
+    page.once("dialog", dialog => void dialog.accept());
+    await button(page, "Discard").click();
+    // Nothing is unsaved now, so there is nothing to ask.
     await button(page, "Sample workspace").click();
     await about.waitFor();
     const state = await page.evaluate(() => window.kite.snapshot());
@@ -1046,6 +1082,11 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     assert.deepEqual(live.jobs.map(j => j.company), ["Bluebird Studio"]);
     assert.doesNotMatch(JSON.stringify(live), /private workshop/);
     assert.deepEqual(live.deliveries, []);
+
+    // Without a subscription nobody can answer, so the question stays where it was typed.
+    await ask(page, "Is this project worth a pitch?");
+    await page.getByRole("dialog").getByRole("alert").waitFor();
+    assert.equal(await page.getByRole("dialog").getByLabel("Ask Kite").inputValue(), "Is this project worth a pitch?");
   } finally { await app.close(); }
 });
 

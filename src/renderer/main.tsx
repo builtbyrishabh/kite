@@ -12,7 +12,7 @@ import { acceptBrief } from "./requests.ts";
 import { canPrepare } from "../core/freshness.ts";
 import { QueueBadge, QueueProvider, Today } from "./today.tsx";
 import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
-import { unsaved } from "./unsaved.ts";
+import { kept, somethingUnsaved, unsaved } from "./unsaved.ts";
 import { displaySite } from "./words.ts";
 import { latest, receive, useData, useSnapshot } from "./workspace.ts";
 
@@ -45,7 +45,7 @@ function Side({ current, collapse }: { current: Page; collapse: () => void }) {
 }
 
 function Top({ page, collapsed, expand, find }: { page: Page; collapsed: boolean; expand: () => void; find: () => void }) {
-  const { run, toast, go, chat } = useActions();
+  const { run, go, chat, openWorkspace } = useActions();
   const demo = useData(data => data.demo);
   const busy = useData(data => data.busy);
   const paused = useData(data => data.paused);
@@ -54,10 +54,7 @@ function Top({ page, collapsed, expand, find }: { page: Page; collapsed: boolean
   return <header className="top">
     {collapsed && <button aria-label="Show sidebar" className="icon" onClick={expand}><PanelLeft size={17}/></button>}
     <strong>{page}</strong><div className="spacer"/>
-    {demo && <button className="state" onClick={async () => {
-      const response = await window.kite.workspace(false);
-      if (response.error) toast(response.error, true);
-    }}>Sample workspace</button>}
+    {demo && <button className="state" onClick={() => void openWorkspace(false)}>Sample workspace</button>}
     {paused && <button className="state" onClick={() => go("Today")}><CirclePause size={14} aria-hidden/>Paused</button>}
     {busy ? <button className="button stop" title="Stop" onClick={() => void run({ type: "cancel" })}>
       <LoaderCircle className="spinner" size={15}/><span className="truncate">{busy}</span><Square size={13}/>
@@ -102,12 +99,12 @@ function Composer({ focus, job, page }: { focus?: boolean; job?: Opportunity; pa
   const busy = useData(data => data.busy);
   const key = job?.id ?? "";
   const text = questions.useHeld(key) ?? "";
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
     if (busy || !text.trim()) return;
-    chat(text); questions.hold(key, undefined);
+    if (await chat(text)) questions.clear(key, text);
   }
-  return <form className="ask" onSubmit={submit}>
+  return <form className="ask" onSubmit={event => void submit(event)}>
     <button type="button" aria-label="Open recruiter" className="icon" onClick={() => chat()}><Logo size={25}/></button>
     <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => questions.hold(key, e.target.value || undefined)} placeholder={hint(page, job)} />
     {!focus && <button type="button" className="key" onClick={() => chat()}>⌘ J</button>}
@@ -161,7 +158,7 @@ function Conversation({ close, job, page, prepare }: {
   </Sheet>;
 }
 
-type Place = { list: ReturnType<typeof unsaved<string>>; page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; revision?: number }; from?: Place };
+type Place = { list: ReturnType<typeof kept<string>>; page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; revision?: number }; from?: Place };
 
 function Toast({ className, text, dismiss }: { className: string; text: string; dismiss: () => void }) {
   return <div className={className}>{text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X size={14}/></button></div>;
@@ -173,7 +170,7 @@ function Failed() {
 
 function App() {
   const data = useSnapshot();
-  const [place, move] = useState<Place>(() => ({ page: "Today", list: unsaved<string>() }));
+  const [place, move] = useState<Place>(() => ({ page: "Today", list: kept<string>() }));
   const [modal, setModal] = useState<"find" | "chat">();
   const [collapsed, setCollapsed] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean }>();
@@ -254,13 +251,19 @@ function App() {
     return {
       run, toast,
       go: (page, view) => navigate(current => ({
-        page, view, list: view && current.page === page && !current.job && !current.client ? current.list : unsaved<string>(),
+        page, view, list: view && current.page === page && !current.job && !current.client ? current.list : kept<string>(),
       })),
       show: (job, tab) => navigate(current => open(current, { job: { id: job.id, tab } })),
       openClient: client => navigate(current => open(current, { client })),
-      chat(question) {
+      async chat(question) {
         setModal("chat");
-        if (question?.trim()) void run({ type: "chat", question, id: shown.current.job?.id });
+        return !!question?.trim() && !!await run({ type: "chat", question, id: shown.current.job?.id });
+      },
+      // The window loads again. Pass whether something is typed that no unsaved store knows of.
+      async openWorkspace(sample, typed = false) {
+        if ((typed || somethingUnsaved()) && !confirm(`Open ${sample ? "the sample" : "your workspace"}? What you have not saved yet will be lost.`)) return;
+        const { error } = await window.kite.workspace(sample);
+        if (error) toast(error, true);
       },
     };
   }, [toast]);
