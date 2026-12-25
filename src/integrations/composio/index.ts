@@ -113,9 +113,11 @@ const automatic = /^(?:out of (?:the )?office|automatic reply|auto[- ]?reply|aut
 const receiptSubject = /^(?:thank(?:s| you) for applying|application (?:received|confirmation)|we(?:['’]ve)? received your application)\b/i;
 
 function senderAddress(message: Metadata) {
-  const sender = (message.sender || header(message, "from")).trim();
-  if (sender.indexOf("@") !== sender.lastIndexOf("@")) return "";
-  return (/^[^<>\r\n]*<([^<>]+)>$/.exec(sender)?.[1] ?? sender).toLowerCase();
+  const sender = (message.sender || header(message, "from")).trim().toLowerCase();
+  const parts = /^([^<>\r\n]*)<([^<>]+)>$/.exec(sender);
+  if (!parts) return sender.indexOf("@") !== sender.lastIndexOf("@") ? "" : sender;
+  const name = parts[1]!.trim().replace(/^"|"$/g, "");
+  return name.includes("@") && name !== parts[2] ? "" : parts[2]!;
 }
 
 function subjectOf(message: Metadata) {
@@ -137,18 +139,14 @@ function deliveryStatus(message: Metadata) {
   return "reply";
 }
 
-const noReply = /^no-?reply@/i;
-const absence = /^away[.!]?$|\b(?:out of (?:the )?office|away until|(?:am|are|currently|I['’]m) away|out until|on (?:leave|vacation|holiday)|travell?ing|(?:back|returning|return) (?:on|in)|nicht im büro|abwesend|urlaub|absente?|congés?|vacances|vacaciones|fuera de la oficina|afwezig)\b/i;
-const receiptText = /\b(?:(?:we(?: have|['’]ve)? received|we have) your (?:message|email|request)|your (?:message|email|request|ticket) (?:was|has been) received)\b/i;
-const sales = /\b(?:sales|advertis\w*|solicit\w*|remov\w*|not interested|no interest|werbung|kein interesse)\b/i;
+const noReply = /^(?:no-?|donot)reply@/i;
 
 function inbound(message: Metadata, text: string, subject: string, automated: boolean): ThreadStatus {
-  if (automated && (sales.test(text) || sales.test(subject))) return "reply";
   const answer = text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject);
   if (optedOut(answer, message.messageText ?? "")) return "optout";
-  if ((!automatic.test(subject) && /\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject)) ||
+  if (automated) return "acknowledged";
+  if (/\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject) ||
       /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
-  if (automated) return receiptSubject.test(subject) || absence.test(text) || receiptText.test(text) ? "acknowledged" : "reply";
   if (/\b(?:not (?:be )?(?:moving|proceeding) (?:forward )?with your (?:application|candidacy)|decided (?:not to (?:move forward|proceed)|to move forward with other)|your application (?:was|has been) (?:unsuccessful|declined))\b/i.test(text)) return "declined";
   return "reply";
 }
@@ -169,24 +167,17 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     if (older && !system) continue;
     scan.remaining -= Math.min(messageLimit, message.messageText?.length ?? 0);
     if (scan.remaining < 0) return;
-    const delivery = system ? deliveryStatus(message) : undefined;
-    if (delivery === "bounced") {
-      state.status = delivery;
-      return;
-    }
-    if (older) continue;
-    if (delivery === "acknowledged") {
-      if (state.status === "none") state.status = delivery;
-      continue;
-    }
-    if (message.messageText == null) throw new Error("Thread unavailable.");
-    const text = replyText(message.messageText);
+    const spam = message.labelIds.includes("SPAM");
+    const delivery = spam ? "reply" : system ? deliveryStatus(message) : undefined;
+    if (!delivery && message.messageText == null) throw new Error("Thread unavailable.");
+    const text = delivery ? "" : replyText(message.messageText!);
     const subject = subjectOf(message);
     const automated = automatic.test(subject) || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
       (noReply.test(from) && receiptSubject.test(subject));
     const status = delivery ?? inbound(message, text, subject, automated);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
-    if (system || automated || noReply.test(from) || message.labelIds.includes("SPAM")) continue;
+    if (status === "bounced") return;
+    if (delivery || automated || noReply.test(from)) continue;
     const id = message.messageId;
     if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
     else if (!state.latest || at > state.latest.at) state.latest = { id, at, from, text: text.slice(0, 8000) };
@@ -371,7 +362,7 @@ export function createComposio(options?: Options): MailAdapter {
           query, include_payload: true, verbose: true, max_results: 50,
         }, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
         for (const m of page.messages) {
-          if (outgoing(m)) continue;
+          if (outgoing(m) || m.labelIds?.includes("SPAM")) continue;
           if (m.messageText == null) throw new Error("Thread unavailable.");
           const text = m.messageText.slice(0, messageLimit);
           if (senderAddress(m) !== "mailer-daemon@googlemail.com" || deliveryStatus(m) !== "bounced") continue;
