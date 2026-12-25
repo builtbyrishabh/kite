@@ -1,4 +1,5 @@
 export const omitted = "[contact omitted]";
+export const briefLimit = 60_000; // Characters one reading may send
 const email = /(?<![\p{L}\d_.+'%-])[\p{L}\d_.+'%-]{1,100}(?:[@＠]|[ \t]*(?:\[at\]|\(at\))[ \t]*)(?:[\p{L}\d-]{1,63}\.){1,8}\p{L}{2,}/giu;
 const link = /(?:\b(?:https?:\/\/)?(?:www\.)?linkedin\.com\/in\/\s{0,3}|https?:\/\/|www\.|(?<![\w-])(?:[\w-]{1,63}\.){1,5}(?!js\/)[a-z]{2,}\/)[^\s|•·]*/g;
 const phone = /(?<![\p{L}\d+.,/-])(?:(?:\+|\(|0)(?:[()./\t\p{Zs}\p{Pd}]{0,3}\d){6,15}|(?:\d{1,2}[ .-])?\d{3}[ .-]\d{3}[ .-]\d{4})(?!\d)/gu;

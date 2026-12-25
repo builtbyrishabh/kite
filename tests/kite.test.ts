@@ -766,6 +766,35 @@ test("public posts use a selected fact once and wait 72 hours between publicatio
   assert.equal(new Set(posts).size, 2);
 });
 
+test("an example that leaves the profile takes its publishing permission along", async t => {
+  const posts: string[] = [];
+  const f = setup(t, { publisher: { member: "demo", async publish(text) { posts.push(text); return "ok"; } },
+    agents: [{ ...demoAgent(), async run(request) {
+      const input = request.input as { role?: string; evidence: string[] };
+      return input.role === "social" ? { body: input.evidence[0] + " Would that help your team?" }
+        : { verdict: "pass", findings: [], summary: "Supported" };
+    } }] });
+  f.feed([]);
+  const settings = { ...f.state.settings, dailyDrafts: 3 };
+  const [first, second] = settings.profile.evidence as [string, string];
+  const use = (...evidence: string[]) => f.act({ type: "configure", settings: { ...settings, profile: { ...settings.profile, evidence } } });
+  await use(first, second);
+  await f.act({ type: "publicPosts", examples: [first, second] });
+  await use(second, first);
+  assert.deepEqual(f.state.outreach.publicExamples, [0, 1]);
+  await use(first + " Twice.", second);
+  assert.deepEqual(f.state.outreach.publicExamples, [1]);
+  await use(first);
+  await use(first, second);
+  assert.deepEqual(f.state.outreach.publicExamples, []);
+  await f.act({ type: "scan" });
+  assert.equal(posts.length, 0);
+  await f.act({ type: "publicPosts", examples: [second] });
+  await f.act({ type: "scan" });
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0]?.startsWith(second));
+});
+
 test("a paused specialist leaves a public example unused, while a failed review spends it", async t => {
   const posts: string[] = [];
   let calls = 0;

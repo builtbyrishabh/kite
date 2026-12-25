@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react";
 import { Bot, Check, FilePenLine, FileUser, ScanSearch, ShieldCheck, Telescope } from "lucide-react";
 import { roles, skills, type Agent, type Role, type Skill } from "../core/model.ts";
 import { edits } from "./edits.ts";
-import { checking } from "./providers.ts";
 import { Heading, useKite } from "./ui.tsx";
 import { latest } from "./workspace.ts";
 
@@ -63,9 +62,9 @@ export function Specialists({ initial }: { initial?: string }) {
         </label>}
         <div className="two-fields">
           <label>Subscription<select value={agent.provider} onChange={event => edit({ provider: event.target.value })}>{data.providers.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
-          <label>Model override<input placeholder="CLI default" disabled={data.demo} value={agent.model} maxLength={120} onChange={event => edit({ model: event.target.value })}/></label>
+          <label>Model (optional)<input placeholder="Default" disabled={data.demo} value={agent.model} maxLength={120} onChange={event => edit({ model: event.target.value })}/></label>
         </div>
-        <small>{provider && checking(provider) ? "Checking this subscription…" : `${provider?.message}.`} {role === "scout" && "Scheduled scans use local filters. The CLI runs only when you ask for an extra fit check."}</small>
+        <small>{provider?.checking ? "Checking this subscription…" : provider?.message.replace(/\.?$/, ".")} {role === "scout" && "Scheduled scans use rules on this device. Your subscription is used only when you ask for an extra fit check."}</small>
         <label>Custom instructions<textarea rows={4} maxLength={2000} value={agent.instructions} onChange={event => edit({ instructions: event.target.value })} placeholder="What should this specialist pay attention to?"/></label>
         <fieldset className="stack"><legend>Skills</legend>
           {(Object.keys(skills) as Skill[]).map(id => <label key={id} className="check"><input type="checkbox" checked={agent.skills.includes(id)}

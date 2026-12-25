@@ -72,7 +72,7 @@ The app retains the group ID, hashed participant identifiers, timestamps, messag
 
 Launch with `KITE_LINKEDIN_MEMBER` set to the member ID without the URN prefix and `KITE_LINKEDIN_TOKEN` set to a [Share on LinkedIn](https://learn.microsoft.com/en-us/linkedin/consumer/integrations/self-serve/share-on-linkedin) OAuth token with `w_member_social`. Do not put tokens in source files or agent instructions. The app reads these at launch.
 
-Choose only public examples and save publishing permissions. Kite attempts one post per selected example, with at least 72 hours between publication attempts. Writer and Reviewer work from that example only. Posts go to the public feed. Deselect everything and save to stop. A failed check holds that example. Changing the member clears the grant.
+Choose only public examples and save publishing permissions. Kite attempts one post per selected example, with at least 72 hours between publication attempts. Writer and Reviewer work from that example only. Posts go to the public feed. Deselect everything and save to stop. A failed check holds that example. Changing the member clears the grant. An example that you change or remove loses its permission, even if you add the same sentence again.
 
 ## Limits
 

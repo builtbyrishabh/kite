@@ -1,7 +1,7 @@
 import { createContext, use, useId, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowUp, Plus, Trash2 } from "lucide-react";
-import type { Business, Example, Job } from "./business-draft.ts";
+import { changeExample, type Business, type Example, type Job } from "./business-draft.ts";
 import { CountrySelect, Field, Input, ListProblem, TextArea, type Problems } from "./fields.tsx";
 
 type Form = {
@@ -55,7 +55,7 @@ export function About() {
 
 export function Offer() {
   const offer = useText("offer");
-  return <Field label="What you offer, and for whom" problem={offer.problem} hint={[useSuggested("offer"), "Emails to clients start from this."].filter(Boolean).join(" ")}>
+  return <Field label="What you offer, and for whom" problem={offer.problem} hint={[useSuggested("offer"), "Emails and messages to clients start from this."].filter(Boolean).join(" ")}>
     <TextArea rows={2} placeholder="e.g. I redesign checkouts for small online shops." {...offer.control}/>
   </Field>;
 }
@@ -70,22 +70,22 @@ export function Skills() {
 export function Keywords() {
   const { problem, control } = useText("keywords");
   return <Field label="Words that show a company may need you" problem={problem}
-    hint="Kite contacts a company only when its public news or posts share at least one of them. Separate them with commas.">
+    hint="Kite picks a company only when its public news or posts share at least one of them. Separate them with commas.">
     <TextArea rows={2} placeholder="e.g. Shopify, checkout, redesign" {...control}/>
   </Field>;
 }
 
 export function PerDay() {
   const { problem, control } = useText("perDay");
-  return <Field label="Companies per day" problem={problem} hint="1 to 5. Each gets one email and up to two follow-ups.">
+  return <Field label="Companies per day" problem={problem} hint="1 to 5. Each gets one email with up to two follow-ups, or one message you send yourself.">
     <Input type="number" min={1} max={5} {...control}/>
   </Field>;
 }
 
 export function PostalAddress() {
   const { problem, control } = useText("address");
-  return <Field label="Postal address" problem={problem}
-    hint="Every sales email must say where it comes from, so Kite looks for companies only once this is filled in. It stands at the end of each email.">
+  return <Field label="Postal address (optional)" problem={problem}
+    hint="Every sales email has to show it. Add it so Kite can also email companies. Until then it prepares messages you send yourself.">
     <TextArea rows={2} autoComplete="off" placeholder="Street, city, postal code, country" {...control}/>
   </Field>;
 }
@@ -104,8 +104,7 @@ export function SkippedCompanies() {
 function ExampleRow({ row }: { row: Example }) {
   const { business, problems, edit } = useForm();
   const problem = problems["example " + row.id];
-  const change = (next: Partial<Example>) =>
-    edit({ examples: business.examples.map(other => other === row ? { ...row, ...next } : other) });
+  const change = (next?: Partial<Example>) => edit(changeExample(business, row, next));
   const changed = row.from && row.from.text !== row.text;
   const note = useId();
   return <div className="proof">
@@ -115,7 +114,7 @@ function ExampleRow({ row }: { row: Example }) {
     <button type="button" className="icon" aria-label="Remove example" title="Remove example"
       onClick={event => {
         event.currentTarget.closest("fieldset")?.querySelector<HTMLElement>(":scope > button")?.focus(); // This button goes with its row
-        edit({ examples: business.examples.filter(other => other !== row) });
+        change();
       }}><Trash2 size={15}/></button>
     {problem ? <small id={note} className="danger-text">{problem}</small> : row.from &&
       <small id={note}>{row.from.place}{changed && <> · It said “{row.from.text}”</>}</small>}
@@ -142,7 +141,7 @@ export function Examples() {
     document.getElementById("example " + id)?.focus();
   }
   return <fieldset className="stack"><legend>Proof of your work</legend>
-    <small>Kite quotes only the examples you tick. Untick what you don’t want to show, and correct any line in place.</small>
+    <small>Kite quotes only the examples you tick. Unticking or correcting one does the same to that line in your work history.</small>
     <div>{business.examples.map(row => <ExampleRow key={row.id} row={row}/>)}</div>
     <ListProblem>{problems.evidence}</ListProblem>
     <button type="button" className="button self" onClick={add}><Plus size={15}/>Add an example</button>
@@ -150,14 +149,18 @@ export function Examples() {
 }
 
 function JobRow({ job, index }: { job: Job; index: number }) {
-  const { business: { jobs }, problems, edit } = useForm();
+  const { business: { jobs, examples }, problems, edit } = useForm();
+  const waiting = examples.filter(row => !row.use && row.out?.some(place => place.job === job.id)).length;
   const change = (next: Partial<Job>) => edit({ jobs: jobs.map(other => other === job ? { ...job, ...next } : other) });
   return <fieldset className="stack" id={"job " + job.id}><legend>Role {index + 1}</legend>
     <Field label="Role, employer and dates" problem={problems[`job ${job.id} heading`]}>
       <Input placeholder="Designer · Example Studio · 2023–2025" value={job.heading} onChange={e => change({ heading: e.target.value })}/>
     </Field>
-    <Field label="What you did" hint="One fact per line, up to eight lines." problem={problems[`job ${job.id} bullets`]}>
-      <TextArea rows={2} value={job.bullets} onChange={e => change({ bullets: e.target.value })}/>
+    <Field label="What you did" problem={problems[`job ${job.id} bullets`]} hint={[
+      job.emptied ? "Kite leaves this role out until it has a line." : "One fact per line, up to eight lines.",
+      waiting > 0 && `${waiting} ${waiting === 1 ? "line returns" : "lines return"} when you tick ${waiting === 1 ? "its example" : "their examples"}.`,
+    ].filter(Boolean).join(" ")}>
+      <TextArea rows={2} value={job.bullets} onChange={e => change({ bullets: e.target.value, emptied: undefined })}/>
     </Field>
     <div className="inline">
       {index > 0 && <button type="button" className="link" aria-label={`Move role ${index + 1} up`}
@@ -175,13 +178,14 @@ function JobRow({ job, index }: { job: Job; index: number }) {
 export function WorkHistory() {
   const { business: { jobs }, problems, edit } = useForm();
   const contact = useText("contact"), education = useText("education");
+  const out = jobs.filter(job => job.emptied).length;
   function add() {
     const id = crypto.randomUUID();
     flushSync(() => edit({ jobs: [...jobs, { id, heading: "", bullets: "" }] }));
     document.getElementById("job " + id)?.querySelector("input")?.focus();
   }
   return <details>
-    <summary>Work history for tailored CVs <small>· {jobs.length ? `${jobs.length} ${jobs.length === 1 ? "role" : "roles"}` : "Optional"}</small></summary>
+    <summary>Work history for tailored CVs <small>· {jobs.length ? `${jobs.length} ${jobs.length === 1 ? "role" : "roles"}${out ? `, ${out} left out` : ""}` : "Optional"}</small></summary>
     <div className="stack fold">
       <small>Used only when you ask for a CV. Put your most recent role first.</small>
       {jobs.map((job, index) => <JobRow key={job.id} job={job} index={index}/>)}

@@ -6,3 +6,4 @@
 .step-actions { position: sticky; bottom: 0; z-index: 2; padding-block: 13px 16px; background: white; border-top: 1px solid var(--rule); display: grid; gap: 10px; }
 .step-actions .warning { margin: 0; }
 .sheet-body .step-actions { bottom: -24px; margin-bottom: -24px; }
+@media (max-height: 480px) { .step-actions, .sheet-body .step-actions { position: static; margin-bottom: 0; } }

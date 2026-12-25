@@ -3,7 +3,8 @@ import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
 import { initialSettings } from "../src/core/model.ts";
 import type { AgentProvider, AgentRequest } from "../src/core/ports.ts";
-import { historyYears, proposalSchema, readBrief } from "../src/core/setup.ts";
+import { proposalSchema, readBrief } from "../src/core/setup.ts";
+import { historyYears } from "../src/core/work-years.ts";
 import { withoutContacts } from "../src/core/contacts.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { Store } from "../src/storage/store.ts";
@@ -240,8 +241,8 @@ test("over-limit answers keep useful fields and count each omitted line", async 
 });
 
 test("years count completed months once, ignoring future dates", () => {
-  const years = (...lines: string[]) => historyYears(lines.map(heading => ({ heading, bullets: [] })));
-  assert.equal(historyYears([{ heading: "2012-2014, 2015-present", bullets: [] }], new Date(2025, 5)), 12);
+  const years = (...lines: string[]) => historyYears(lines.map(heading => ({ heading })));
+  assert.equal(historyYears([{ heading: "2012-2014, 2015-present" }], new Date(2025, 5)), 12);
   assert.equal(years("Jan 2018 – Dec 2020"), 3);
   assert.ok(years("Dez. 2018 – Jan. 2021") <= 2);
   assert.equal(years("January 2018 – November 2020"), 2);

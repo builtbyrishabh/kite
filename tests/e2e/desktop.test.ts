@@ -486,7 +486,15 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
     await button(page, "Continue").click();
     assert.match(await sheet.getByLabel("Text from sample.docx").inputValue(), /local-only fixture/);
     await button(page, "Read on this device").click();
-    await page.getByText(/^Added 1 example and 1 role/).waitFor();
+    await page.getByText("1 new example. Tick what Kite may show.").waitFor();
+    await page.getByText(/^New role: Engineer · Elm Works · 2019–2021\./).waitFor();
+    // What is new waits for the person, also after a look at another page.
+    await page.getByRole("button", { name: /^Today/ }).click();
+    await button(page, "Alex").click();
+    await page.getByText("Check what is new, then save.").waitFor();
+    const example = page.getByLabel(/^Use this example: Moved 40 shops/);
+    assert.equal(await example.isChecked(), false);
+    await example.check();
     await button(page, "Save").click();
     await page.getByText("Your details are saved", { exact: true }).waitFor();
     const snapshot = await page.evaluate(() => window.kite.snapshot());
@@ -620,7 +628,11 @@ if (process.argv.includes("auth")) {
     const page = await app.firstWindow();
     page.setDefaultTimeout(12_000);
     await page.setViewportSize({ width: 820, height: 620 });
-    await page.getByLabel("Describe your business").fill("I redesign checkouts. Write to shop@example.test.");
+    const about = page.getByLabel("Describe your business");
+    await about.focus();
+    await page.keyboard.insertText("x".repeat(31_000));
+    assert.equal((await about.inputValue()).length, 30_000);
+    await about.fill("I redesign checkouts. Write to shop@example.test.");
     await page.getByLabel("Résumé", { exact: true }).setInputFiles({ name: "taylor.md", mimeType: "text/markdown", buffer: Buffer.from([
       "Taylor Lake", "Product Designer", "taylor@example.test | +1 202 555 0123 | https://example.test/taylor", "", "Projects",
       "- Cut checkout errors by 30% for a bike shop.", "", "Skills", "Figma, UX research",
@@ -714,7 +726,12 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     assert.equal(await page.getByLabel("Country").evaluate(control => control === document.activeElement), true);
     await page.getByLabel("Country").selectOption({ label: "United Kingdom" });
     await page.getByLabel("Years of experience").fill("3");
+    // A choice for jobs hides the client fields. They do not get in the way, and nothing typed there is lost.
+    await page.getByLabel("Postal address").fill("12 Example Street, Leeds");
+    await page.getByRole("radio", { name: "Jobs" }).check();
+    assert.equal(await page.getByLabel("Postal address").count(), 0);
     await page.getByRole("radio", { name: "Clients" }).check();
+    assert.equal(await page.getByLabel("Postal address").inputValue(), "12 Example Street, Leeds");
     await button(page, "Back").click();
     await button(page, "Read on this device").click();
     assert.equal(await page.getByLabel("Country").inputValue(), "GB");
@@ -732,6 +749,49 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     assert.deepEqual(live.jobs.map(j => j.company), ["Bluebird Studio"]);
     assert.doesNotMatch(JSON.stringify(live), /private workshop/);
     assert.deepEqual(live.deliveries, []);
+  } finally { await app.close(); }
+});
+
+test("LinkedIn choices and a prepared résumé survive leaving the page, and the update works at 200 % zoom", { skip: !!executablePath }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "kite-kept-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const name of ["claude", "codex"]) writeFileSync(join(directory, name), signedOut, { mode: 0o700 });
+  const env = { ...isolatedEnvironment(directory), KITE_LINKEDIN_MEMBER: "demo", KITE_LINKEDIN_TOKEN: "fictional" };
+  const app = await electron.launch({ args: ["-r", dueScan(directory), "."], env, timeout: 20_000 });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(7000);
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+    await openAccounts(page);
+    const { evidence } = (await page.evaluate(() => window.kite.snapshot())).settings.profile;
+    const post = page.getByLabel(evidence[0]!);
+    await post.check();
+    await button(page, "Business").click();
+    await button(page, "Accounts and limits").click();
+    assert.equal(await post.isChecked(), true);
+    assert.deepEqual((await page.evaluate(() => window.kite.snapshot())).outreach.publicExamples, []);
+
+    await page.setViewportSize({ width: 410, height: 310 }); // 820 × 620 at 200 %
+    await button(page, "Business").click();
+    const [name, years] = await Promise.all(["Name", "Years of experience"].map(label => page.getByLabel(label, { exact: true }).boundingBox()));
+    assert.ok(years!.y >= name!.y + name!.height);
+    await button(page, "Update from a résumé").click();
+    const about = page.getByLabel("Describe your business");
+    await about.fill("I redesign checkouts for small online shops.");
+    await button(page, "Continue").click();
+    assert.equal(await focused(), "Who should read it?");
+    await button(page, "Back").click();
+    assert.equal(await focused(), "What is new?");
+    await button(page, "Close").click();
+    await button(page, "Searches and sources").click();
+    await button(page, "Business").click();
+    await button(page, "Update from a résumé").click();
+    assert.equal(await about.inputValue(), "I redesign checkouts for small online shops.");
+    await button(page, "Continue").click();
+    await button(page, "Read on this device").click();
+    await page.getByText("Check what is new, then save.").waitFor();
+    assert.match(await focused() ?? "", /^Check what is new/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   } finally { await app.close(); }
 });
 

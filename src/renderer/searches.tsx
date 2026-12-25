@@ -53,7 +53,7 @@ function SearchForm({ id, form, store, children }: {
     </div>
     <Field label="Titles to look for" problem={titles.problem} hint="An opening must have one of these in its title. Separate them with commas."><TextArea rows={2} {...titles.control}/></Field>
     <Field label="Focus areas" problem={focus.problem} hint="Any of these anywhere in the listing. Leave empty for all areas."><Input {...focus.control}/></Field>
-    <Field label="Required skills" problem={skills.problem} hint="The opening must mention at least one. Leave empty to use the skills in your profile."><Input {...skills.control}/></Field>
+    <Field label="Required skills" problem={skills.problem} hint="The opening must mention at least one. Leave empty to use the skills under You → Business."><Input {...skills.control}/></Field>
     <Field label="Skip titles containing" problem={skip.problem}><TextArea rows={1} {...skip.control}/></Field>
     <div className="form-grid">
       <Field label="USD per month" problem={monthly.problem}><Input inputMode="numeric" {...monthly.control}/></Field>

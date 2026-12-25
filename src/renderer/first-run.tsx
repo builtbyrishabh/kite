@@ -3,8 +3,8 @@ import { flushSync } from "react-dom";
 import { ArrowRight } from "lucide-react";
 import type { Goal } from "../core/search-plan.ts";
 import { About, BusinessForm, Examples, Keywords, Offer, PostalAddress, Skills, SourceText, WorkHistory } from "./business.tsx";
-import { blank, check, merge, startSettings, type Business } from "./business-draft.ts";
-import { focusProblem, GoalChoice } from "./fields.tsx";
+import { blank, check, jobsOnly, merge, startSettings, type Business } from "./business-draft.ts";
+import { focusHere, focusProblem, GoalChoice } from "./fields.tsx";
 import { Describe, Read, useIntake, type Reading } from "./intake.tsx";
 import { Logo, useKite } from "./ui.tsx";
 import { latest } from "./workspace.ts";
@@ -17,15 +17,14 @@ const needs: [keyof Business, string][] = [
 const list = new Intl.ListFormat("en-GB", { type: "conjunction" });
 
 function Step({ title, copy, children }: { title: string; copy: ReactNode; children: ReactNode }) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); window.scrollTo(0, 0); }, []);
-  return <main className="first-run"><header><Logo size={38}/><h1 ref={heading} tabIndex={-1}>{title}</h1><p>{copy}</p></header>{children}</main>;
+  useEffect(() => { window.scrollTo(0, 0); }, []);
+  return <main className="first-run"><header><Logo size={38}/><h1 ref={focusHere} tabIndex={-1}>{title}</h1><p>{copy}</p></header>{children}</main>;
 }
 
 // Everything typed lives here, so going back a step or reading again never loses it.
 export function FirstRun() {
   const { data, run, go, toast } = useKite();
-  const intake = useIntake();
+  const intake = useIntake("first run");
   const [step, setStep] = useState<"describe" | "read" | "check">("describe");
   const [reading, setReading] = useState<Reading>({ business: blank, notes: "" });
   const [business, setBusiness] = useState(blank);
@@ -33,7 +32,7 @@ export function FirstRun() {
   const [tried, setTried] = useState(false);
   const [starting, setStarting] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  const { problems, confirmed } = check({ ...business, clients: goal !== "jobs" });
+  const { problems, confirmed } = check(goal === "jobs" ? jobsOnly(business) : business);
   const missing = needs.filter(([field]) => problems[field] && !business[field]).map(([, label]) => label);
   const specialist = reading.by ?? data.providers.find(provider => provider.ready);
 
@@ -49,6 +48,7 @@ export function FirstRun() {
     }
     setStarting(true);
     if (await run({ type: "configure", settings: startSettings(latest().settings, confirmed, goal, specialist?.id) }, "Your details are saved")) {
+      intake.clear();
       go("Today");
       await run({ type: "scan" });
     }
@@ -92,8 +92,8 @@ export function FirstRun() {
         <WorkHistory/>
       </BusinessForm>
       <div className="step-actions">
-        <small>{specialist && `Your specialists use ${specialist.name}. When it works for you, it gets what you do, your country, years and skills, your offer and the examples you ticked. `}
-          {specialist && goal !== "jobs" && "It also checks finished client emails, with your name and postal address in them. "}
+        <small>{specialist && `Your specialists use ${specialist.name}. When it works for you, it gets what you do, your country, years and skills${goal === "jobs" ? "" : ", your offer"} and the examples you ticked. `}
+          {specialist && goal !== "jobs" && "It also checks finished client emails, with your name in them. "}
           Job boards see your country. No email leaves without your approval.</small>
         <div className="inline">
           <button type="button" className="button" onClick={() => setStep(intake.sources.length ? "read" : "describe")}>Back</button>

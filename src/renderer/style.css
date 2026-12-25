@@ -298,8 +298,7 @@ details > label { margin-top: 12px; }
 .service > .lucide { color: #466275; }
 .service .muted { font-size: 13px; }
 .form.stack { gap: 20px; }
-.form-grid, .two-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
-.two-fields { grid-template-columns: 1fr 1fr; }
+.form-grid, .two-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 15px; }
 .upload { background: #f3f8fb; border: 1px dashed #aec4d4; border-radius: 13px; padding: 27px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #324d60; cursor: pointer; position: relative; text-align: center; }
 .upload span { font-size: 13px; color: #536c7d; }
 .upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
@@ -337,7 +336,6 @@ dialog::backdrop { background: #1c304432; }
   .hero { min-height: 152px; padding-block: 24px; }
   .two-pane { grid-template-columns: minmax(0, 1fr) 240px; gap: 23px; }
   .job-row { padding: 14px 15px; gap: 12px; }
-  .form-grid { grid-template-columns: 1fr 1fr; }
   .draft-view .panel .inline input { flex-basis: 100%; }
 }
 @media (max-width: 970px) {
@@ -354,10 +352,21 @@ dialog::backdrop { background: #1c304432; }
   .contact-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
   .two-pane .aside { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .review-link { display: inline-flex; }
-  .form-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .detail-head { flex-wrap: wrap; }
   .detail-head .grow { flex-basis: calc(100% - 85px); }
   .audit summary span { float: none; display: block; margin-left: 15px; }
+}
+/* The smallest window at 200 % zoom is 410 pixels wide. The pages move to one row above the content. */
+@media (max-width: 600px) {
+  .desktop { flex-direction: column; }
+  .side { width: auto; flex-direction: row; padding: 0 6px; border-right: 0; border-bottom: 1px solid var(--rule); }
+  .brand, .side svg, .side .initial, .top > strong { display: none; }
+  .nav-list { display: flex; }
+  .side .profile-btn { margin: 0; padding: 8px 12px; border: 0; border-radius: 8px; min-width: 0; }
+  .workspace { min-height: 0; }
+  .top { gap: 6px; padding-inline: 10px; }
+  .heading, .section-title, .service { flex-wrap: wrap; }
+  .heading > div, .service > .grow { flex: 1 1 200px; }
 }
 @media (max-height: 700px) {
   .brand { height: 58px; }

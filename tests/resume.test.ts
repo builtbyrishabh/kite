@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { strToU8, zipSync } from "fflate";
 import { proposalSchema } from "../src/core/setup.ts";
+import { historyYears } from "../src/core/work-years.ts";
 import { readResume } from "../src/renderer/files.ts";
 import { suggestExamples, suggestName, suggestSkills, summarize } from "../src/renderer/resume.ts";
 
@@ -64,6 +65,14 @@ test("a résumé becomes a complete summary on the device, with wrapped lines jo
   assert.equal(summary.offer, "I help independent shops sell more online. I have worked with grocers since 2016.");
   assert.deepEqual(summary.skills, ["Figma", "Webflow", "Service blueprints"]);
   assert.ok(proposalSchema.safeParse({ ...summary, dropped: 0 }).success);
+});
+
+test("the reading on the device and the check of a specialist’s answer count years alike", () => {
+  for (const [dates, years] of [["Dec 2019 – Jan 2020", 0], ["03/2017 – 12/2019", 2], ["2017 bis 2020", 3]] as const) {
+    const { cv, years: counted } = summarize(`Experience\nDesigner · Elm Shop · ${dates}\n- Rebuilt the size guide for 40 shoes and boots.`);
+    assert.equal(counted, years, dates);
+    assert.equal(historyYears(cv.experience), years, dates);
+  }
 });
 
 test("a short business description fills the offer and leaves out what it does not say", () => {

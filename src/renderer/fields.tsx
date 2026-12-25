@@ -44,6 +44,9 @@ export function ListProblem({ children }: { children?: string }) {
   return children && <small data-problem tabIndex={-1} className="danger-text">{children}</small>;
 }
 
+// As a ref: a new step takes the focus, so that the keyboard and a screen reader follow.
+export const focusHere = (node: HTMLElement | null) => node?.focus();
+
 // Opens every folded part around the first problem and moves there.
 export function focusProblem(form: HTMLElement | null) {
   const control = form?.querySelector<HTMLElement>("[aria-invalid=true], [data-problem]");

@@ -362,6 +362,13 @@ export class Kite {
           (client && item.kind !== "application"), "Your signature, example or permission changed. Prepare a new message.");
       }
       this.#db.configure(settings);
+      const { social, ...permission } = this.#db.outreach();
+      if (social) {
+        // Publishing was allowed for these exact sentences. One that leaves the profile needs a new permission to return.
+        const facts = new Set(settings.profile.evidence.map(fact => fingerprint(fact)));
+        const proofs = social.proofs.filter(proof => facts.has(proof));
+        this.#db.allow({ ...permission, social: proofs.length ? { ...social, proofs } : undefined });
+      }
       if (previous && previous.profile.name !== settings.profile.name) this.#db.setApplicationResume(null);
       this.#db.setConsent(settings.email ? this.#binding() : undefined);
       for (const job of this.#db.list("opportunities")) {

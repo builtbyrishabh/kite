@@ -6,6 +6,7 @@ import { omitted } from "./contacts.ts";
 import { clean } from "./opening-key.ts";
 import type { AgentProvider } from "./ports.ts";
 import { required, task } from "./specialists.ts";
+import { historyYears } from "./work-years.ts";
 
 const job = cvSchema.shape.experience.element.shape;
 export const proposalSchema = z.strictObject({
@@ -19,31 +20,6 @@ export const proposalSchema = z.strictObject({
   dropped: z.int().nonnegative(),
 });
 export type Proposal = z.infer<typeof proposalSchema>;
-
-const months = "january february march april may june july august september october november december".split(" ");
-const date = String.raw`(?:(?:${months.map(name => name.slice(0, 3)).join("|")})[a-z]*\.? |(?:0?[1-9]|1[012])[./-])?(?:19|20)\d\d(?:[./-](?:0?[1-9]|1[012])\b)?`;
-const period = new RegExp(String.raw`\b(?:(?:since|seit|depuis) (${date})|(${date}) *(?:[-–—]|to|bis|à) *(${date}|present|current|now|today|till date|heute|présent))\b`, "gi");
-
-function monthIndex(value: string, current: number) {
-  const year = value.match(/(?:19|20)\d\d/)?.[0];
-  if (!year) return current;
-  const month = value.replace(year, "").replace(/[./-]/g, "").trim().toLowerCase();
-  if (!month) return Number(year) * 12;
-  const index = Number(month) || months.findIndex(name => name.startsWith(month)) + 1;
-  return index ? Number(year) * 12 + index - 1 : NaN;
-}
-
-export function historyYears(history: Proposal["cv"]["experience"], now = new Date()) {
-  const worked = new Set<number>();
-  const current = now.getFullYear() * 12 + now.getMonth();
-  for (const { heading } of history) for (const [, since, start, finish = ""] of heading.matchAll(period)) {
-    const end = monthIndex(finish, current);
-    const precise = finish.length > 4 && /\d/.test(finish);
-    if (end > current || (precise && start?.length === 4)) continue;
-    for (let month = monthIndex(since ?? start!, current); month < end + Number(precise); month++) worked.add(month);
-  }
-  return Math.min(80, Math.floor(worked.size / 12));
-}
 
 const strings = z.array(z.string());
 const answerSchema = z.strictObject({

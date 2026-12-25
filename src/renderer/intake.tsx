@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Clipboard, FileText, FileUp, LoaderCircle, RefreshCw, Square } from "lucide-react";
-import { withoutContacts } from "../core/contacts.ts";
+import { briefLimit, withoutContacts } from "../core/contacts.ts";
 import type { Provider } from "../core/model.ts";
 import type { Proposal } from "../core/setup.ts";
 import { fromReading, type Business, type Source } from "./business-draft.ts";
 import { Field, TextArea } from "./fields.tsx";
-import { account, checking } from "./providers.ts";
+import { account } from "./providers.ts";
 import { summarize } from "./resume.ts";
 import { useKite } from "./ui.tsx";
+import { unsaved } from "./unsaved.ts";
 import "./intake.css";
 
 export type Intake = ReturnType<typeof useIntake>;
@@ -24,11 +25,14 @@ function leftOut({ dropped, cv }: Proposal) {
 
 // The original stays as it came. What the person changed in the text to send is kept beside it, and goes when the original does.
 type Text = Source & { corrected?: string };
+interface Texts { about: Text; file?: Text }
+const empty: Texts = { about: { name: "Your description", text: "" } };
+const texts = unsaved<Texts>();
 
-// The person's own words and the text of a résumé. They stay until the page that asked for them closes.
-export function useIntake() {
-  const [about, setAbout] = useState<Text>({ name: "Your description", text: "" });
-  const [file, setFile] = useState<Text>();
+// The person's own words and the text of a résumé. They outlive the page, until what was read from them is saved.
+export function useIntake(place: "first run" | "update") {
+  const { about, file } = texts.useHeld(place) ?? empty;
+  const keep = (change: Partial<Texts>) => texts.hold(place, { ...empty, ...texts.peek(place), ...change });
   const [opening, setOpening] = useState(false);
   const [problem, setProblem] = useState("");
   async function open(chosen: File) {
@@ -36,16 +40,17 @@ export function useIntake() {
     setProblem("");
     try {
       const { readResume } = await import("./files.ts");
-      setFile({ name: chosen.name, text: await readResume(chosen), file: true });
+      keep({ file: { name: chosen.name, text: await readResume(chosen), file: true } });
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "Choose another résumé.");
     } finally { setOpening(false); }
   }
   return {
     about: about.text, file, opening, open, problem, setProblem,
-    describe: (text: string) => { setAbout({ name: about.name, text }); setProblem(""); },
-    remove: () => setFile(undefined),
-    correct: (source: Text, corrected: string) => (source.file ? setFile : setAbout)({ ...source, corrected }),
+    describe: (text: string) => { keep({ about: { name: about.name, text } }); setProblem(""); },
+    remove: () => keep({ file: undefined }),
+    correct: (source: Text, corrected: string) => keep({ [source.file ? "file" : "about"]: { ...source, corrected } }),
+    clear: () => texts.hold(place, undefined),
     sources: [about, ...file ? [file] : []].filter(({ text }) => text.trim()),
   };
 }
@@ -67,7 +72,7 @@ export function Describe({ intake }: { intake: Intake }) {
     {problem && <p role="alert" className="danger-text">{problem}</p>}
     {file && <button type="button" className="link self" onClick={remove}>Remove {file.name}</button>}
     <Field label="Describe your business" hint="What you do, for whom, and what came of it. A résumé, a description or both are fine.">
-      <TextArea rows={4} maxLength={20_000} value={about} onChange={event => describe(event.target.value)}
+      <TextArea rows={4} maxLength={30_000} value={about} onChange={event => describe(event.target.value)}
         placeholder="e.g. I redesign checkouts for small online shops. Last year I cut failed payments by 30% for a bike shop."/>
     </Field>
   </div>;
@@ -75,7 +80,7 @@ export function Describe({ intake }: { intake: Intake }) {
 
 function SignIn({ providers }: { providers: Provider[] }) {
   const { data, run, toast } = useKite();
-  if (providers.some(checking)) return <p className="hint" role="status"><LoaderCircle className="spinner" size={15}/>
+  if (providers.some(row => row.checking)) return <p className="hint" role="status"><LoaderCircle className="spinner" size={15}/>
     Checking {providers.map(provider => provider.name).join(" and ")}…</p>;
   return <div className="panel stack">
     <strong>{providers.map(provider => provider.name).join(" and ")} {providers.length > 1 ? "are" : "is"} not ready</strong>
@@ -102,6 +107,7 @@ export function Read({ intake, done, children }: { intake: Intake; done: (readin
   const { sources, correct } = intake;
   const [filtered] = useState(() => sources.map(source => withoutContacts(source.text)));
   const outgoing = sources.map((source, i) => source.corrected ?? filtered[i]!);
+  const text = outgoing.join("\n\n");
   // After setup the Recruiter reads, on the subscription chosen for it. Before that the person chooses.
   const readers = data.providers.filter(row => !data.configured || row.id === data.settings.agents.recruiter.provider);
   const ready = readers.filter(row => row.ready);
@@ -120,7 +126,7 @@ export function Read({ intake, done, children }: { intake: Intake; done: (readin
     task.current = "reading";
     setReading(true);
     setProblem("");
-    const result = await window.kite.act({ type: "readBrief", text: outgoing.join("\n\n"), provider: by.id })
+    const result = await window.kite.act({ type: "readBrief", text, provider: by.id })
       .catch(() => ({ proposal: undefined, error: "Kite couldn’t reach " + by.name + ". Try again." }));
     if (task.current !== "reading") return;
     task.current = "idle";
@@ -132,7 +138,6 @@ export function Read({ intake, done, children }: { intake: Intake; done: (readin
     done({ business: fromReading(summarize(sources.map(source => source.text).join("\n\n")), sources), notes: "" });
   }
 
-  const empty = !outgoing.some(text => text.trim());
   return <div className="stack reader">
     {provider && sources.map((source, i) => <Field key={i} label={source.file ? "Text from " + source.name : source.name}>
       <TextArea className="source" maxLength={30_000} readOnly={reading} value={outgoing[i]} onChange={event => correct(source, event.target.value)}/></Field>)}
@@ -143,13 +148,15 @@ export function Read({ intake, done, children }: { intake: Intake; done: (readin
     {!provider && <SignIn providers={readers}/>}
     <div className="step-actions">
       {problem && <p role="alert" className="warning">{problem}</p>}
+      {provider && text.length > briefLimit && <p role="alert" className="warning">{provider.name} can read up to {briefLimit.toLocaleString("en-GB")} characters
+        at once. This is {text.length.toLocaleString("en-GB")}. Shorten it above, or read on this device.</p>}
       {provider && <small>{data.demo ? "This sample simulates the reading. Nothing leaves this device." :
         `Exactly the text above goes to ${provider.name}${company ? `, on your ${company} subscription,` : ""} when you press the button. Kite already took out the email addresses, phone numbers and links it recognised. Delete anything else you don’t want ${provider.name} to read.`}</small>}
       <div className="inline wrap">
         {children}
         {reading ? <button type="button" className="primary" onClick={() => void window.kite.act({ type: "cancel" })}>
           <LoaderCircle className="spinner" size={15}/>{provider?.name} is reading · Stop<Square size={12}/></button> : <>
-          {provider && <button type="button" className="primary" disabled={empty || !!data.busy} onClick={() => void send(provider)}>
+          {provider && <button type="button" className="primary" disabled={!text.trim() || text.length > briefLimit || !!data.busy} onClick={() => void send(provider)}>
             Read with {provider.name}</button>}
           <button type="button" className={provider ? "button" : "primary"} onClick={readHere}>Read on this device</button>
         </>}

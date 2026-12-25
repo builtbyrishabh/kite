@@ -73,7 +73,7 @@ export function AgentLeads() {
         </div>
       </details>
       <label>Agent results (JSON)
-        <textarea placeholder="Paste the array of openings here…" rows={4} value={input}
+        <textarea placeholder="Paste your agent’s answer here…" rows={4} value={input}
           onChange={e => setInput(e.target.value)}/>
       </label>
       {input.length > 200_000 && <small role="alert" className="danger-text">Keep the 12 listings under 200,000 characters.</small>}

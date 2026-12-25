@@ -7,9 +7,6 @@ const accounts: Record<string, { company: string; command: string }> = {
 };
 export const account = (provider: Provider) => accounts[provider.id];
 
-// The window opens before the first check of the subscriptions has returned.
-export const checking = (provider: Provider) => provider.message === "Connection not checked";
-
 export function providerState(provider: Provider, demo: boolean) {
-  return demo ? "Simulated" : checking(provider) ? "Checking…" : provider.ready ? "Signed in" : "Not signed in";
+  return demo ? "Simulated" : provider.checking ? "Checking…" : provider.ready ? "Signed in" : "Not signed in";
 }

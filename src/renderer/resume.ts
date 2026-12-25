@@ -1,5 +1,6 @@
 import { skillAliases } from "../core/skill-terms.ts";
 import type { Proposal } from "../core/setup.ts";
+import { historyYears, workPeriod } from "../core/work-years.ts";
 
 const names = [
   "TypeScript", "JavaScript", "React", "Next.js", "Node.js", "React Native", "Vue.js", "Angular", "Svelte",
@@ -66,8 +67,6 @@ const sections = {
 };
 type Section = keyof typeof sections;
 const bullet = /^[-–—*•▪◦●‣·]\s+/;
-const month = "(?:[a-z]{3,9}\\.?\\s+|\\d{1,2}[./-])?";
-const period = new RegExp(`${month}\\b((?:19|20)\\d\\d)\\s*(?:[-–—]|to)\\s*(?:${month}((?:19|20)\\d\\d)|present|current|now|today)\\b`, "i");
 const degree = /\b(?:university|college|bachelor|master['’]?s|b\.?sc|m\.?sc|ph\.?d)\b/i;
 
 interface Block { text: string; item: boolean; section?: Section }
@@ -81,7 +80,7 @@ function blocks(text: string) {
     const line = raw.trim().replace(/^#+\s*/, "").replace(/\s+/g, " ");
     const title = line.replace(/ ?:$/, "");
     const heading = (Object.keys(sections) as Section[]).find(name => sections[name].test(title));
-    const wrapped = before && !bullet.test(line) && !period.test(line) &&
+    const wrapped = before && !bullet.test(line) && !workPeriod(line) &&
       (/^[\p{Ll}\d(]/u.test(line) || before.length >= 60 && !/[.!?:]$/.test(before));
     if (heading) section = heading;
     else if (line && wrapped) rows.at(-1)!.text += " " + line;
@@ -108,13 +107,12 @@ function workHistory(rows: Block[]) {
   const roles: { heading: string; bullets: string[] }[] = [];
   const education: string[] = [];
   const facts: string[] = [];
-  const worked = new Set<number>();
   let role: (typeof roles)[number] | undefined;
   let titles: string[] = [];
   let before: Section | undefined;
   for (const row of rows) {
     const { text, item, section } = row;
-    const dates = period.exec(text);
+    const dates = workPeriod(text);
     if (section !== before) { role = undefined; titles = []; }
     before = section;
     if (section === "education" || !section && !item && !/\.$/.test(text) && degree.test(text)) {
@@ -123,10 +121,9 @@ function workHistory(rows: Block[]) {
     } else if (section === "skills" || section === "other") {
       continue;
     } else if (dates && !item && text.length <= 200 && !/\.$/.test(text)) {
-      const bare = text.length - dates[0].length < 4;
+      const bare = text.length - dates.length < 4;
       role = { heading: [...(section || bare ? titles : []), text].join(" · "), bullets: [] };
       roles.push(role);
-      for (let year = Number(dates[1]); year < Number(dates[2] ?? new Date().getFullYear()); year++) worked.add(year);
       titles = [];
     } else if (isTitle(row)) {
       if (role && !role.bullets.length) role.heading += " · " + text;
@@ -141,7 +138,7 @@ function workHistory(rows: Block[]) {
       }
     }
   }
-  return { roles, education, facts, years: worked.size };
+  return { roles, education, facts, years: historyYears(roles) };
 }
 
 // Suggest intact lines so the applicant can check every claim against the source.
@@ -172,7 +169,7 @@ export function summarize(text: string): Omit<Proposal, "dropped"> {
       .filter(skill => skill && skill.length <= 40 && words(skill) <= 4 && !contact.test(skill));
   });
   const skills = [...new Set([...suggestSkills(text), ...named.filter(skill => !suggestSkills(skill).length)])].slice(0, 24);
-  const history = rows.findIndex(row => row.section === "work" || period.test(row.text));
+  const history = rows.findIndex(row => row.section === "work" || workPeriod(row.text));
   const prose = rows.find((row, i) => (row.section === "about" || !row.section && (history < 0 || i < history)) &&
     !row.item && !isTitle(row) && words(row.text) >= 5 && !contact.test(row.text) && !/^[\p{L} &/]{2,30}:/u.test(row.text));
   const stated = /\b(\d{1,2})\+? years\b(?=[^.\n]{0,40}\bexperience)|\bexperience\b[^.\n]{0,20}?\b(\d{1,2})\+? years\b/i.exec(text);

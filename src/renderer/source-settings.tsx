@@ -3,7 +3,7 @@ import { Globe, LockKeyhole, MessageSquare, Plus } from "lucide-react";
 import type { DiscoveryConnection } from "../core/commands.ts";
 import { boardFromURL, boardId, boardSchema, channelsSchema, discoveryTerm } from "../core/sourcing.ts";
 import { edits } from "./edits.ts";
-import { Avatar, Section, Sheet, since, useKite } from "./ui.tsx";
+import { Avatar, Details, Section, Sheet, since, useKite } from "./ui.tsx";
 
 const useText = edits<{ value: string }>();
 const sampleBoard = "https://job-boards.greenhouse.io/cedarworks/jobs/4821";
@@ -76,13 +76,13 @@ function JobicySearch() {
     void keep(() => run({ type: "configure", settings: { ...settings, jobicyQuery: query } },
       query ? "Jobicy will check this phrase on your next scan" : "Jobicy keyword search removed"));
   }
-  return <Section title="Jobicy keyword search" action={<span className="state">{settings.jobicyQuery ? "In scans" : "Optional"} · MCP</span>}>
+  return <Section title="Jobicy keyword search" action={<span className="state">{settings.jobicyQuery ? "In scans" : "Optional"}</span>}>
     <form className="panel stack" onSubmit={event => {
       event.preventDefault();
       if (valid && !busy) save(term);
     }}>
       <p>{demo ? "Try TypeScript to find a fictional contract in the next scan." :
-        "Go beyond the latest listings. Each scan can also send one public phrase to Jobicy’s read-only MCP service. No account or API key needed."}</p>
+        "Go beyond the latest listings. Each scan can also send one public phrase to Jobicy. You need no account."}</p>
       {!demo && <small>For India, Kite includes the India, APAC and worldwide filter. When you search only for clients, it asks for contract and part-time work.</small>}
       <label>Public keyword or role<input value={value} maxLength={80} placeholder="e.g. TypeScript" aria-invalid={!!value && !term}
         onChange={e => edit({ value: e.target.value })}/></label>
@@ -93,6 +93,7 @@ function JobicySearch() {
         {settings.jobicyQuery && <button className="link" type="button" disabled={!!busy} onClick={() => save()}>Remove keyword</button>}
       </div>
       <small>{settings.jobicyQuery ? "Current phrase · " + settings.jobicyQuery + ". " : ""}Kite saves matches locally. Your usual filters and draft settings apply.</small>
+      {!demo && <Details>Kite calls Jobicy’s public MCP service. It can only read, and it takes no API key.</Details>}
     </form>
   </Section>;
 }
