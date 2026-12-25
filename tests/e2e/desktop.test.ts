@@ -37,7 +37,7 @@ function workspace(t: TestContext) {
       page.on("request", request => {
         if (/^https?:/.test(request.url())) errors.push("Unexpected network request");
       });
-      await page.getByRole("heading", { name: "Top matches" }).waitFor();
+      await page.getByRole("heading", { name: "Needs you" }).waitFor();
       const archive = join(directory, "application.zip");
       await app.evaluate(({ session }, path) => {
         session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path));
@@ -52,11 +52,21 @@ function workspace(t: TestContext) {
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
+async function openJob(page: Page, company: string) {
+  await button(page, "Jobs").click();
+  await page.getByRole("button", { name: new RegExp(`^${company} `) }).click();
+}
+
+// Your own pages: Business, Searches and sources, Accounts and limits.
+async function openYou(page: Page, ...tabs: string[]) {
+  await button(page, "Alex").click();
+  for (const tab of tabs) await button(page, tab).click();
+}
+
 test("a confirmed Jobicy keyword adds a contract to the usual scan and can be removed", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await button(page, "Discover").click();
-    await button(page, "Sources").click();
+    await openYou(page, "Searches and sources", "Boards");
     const keyword = page.getByLabel("Public keyword or role");
     await keyword.fill("do-not-share@example.test");
     assert.equal(await button(page, "Add to scans").isEnabled(), false);
@@ -66,10 +76,10 @@ test("a confirmed Jobicy keyword adds a contract to the usual scan and can be re
     const last = () => page.evaluate(async () => (await window.kite.snapshot()).scans[0]?.sources.find(s => s.id === "demo-jobicy-mcp"));
     assert.equal(await last(), undefined);
     await button(page, "Scan now").click();
-    await button(page, "Matches").click();
+    await button(page, "Clients").click();
     await page.getByText("Fieldstone Studio", { exact: true }).waitFor();
     assert.equal((await last())?.count, 1);
-    await button(page, "Sources").click();
+    await openYou(page, "Searches and sources", "Boards");
     await button(page, "Remove keyword").click();
     await button(page, "Add to scans").waitFor();
     await button(page, "Scan now").click();
@@ -81,8 +91,7 @@ test("a confirmed Jobicy keyword adds a contract to the usual scan and can be re
 test("a connected agent’s results need a separate save before a project can be pitched", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await button(page, "Discover").click();
-    await button(page, "From an agent").click();
+    await openYou(page, "Searches and sources", "From an agent");
     await page.getByLabel("Agent results file").setInputFiles({
       name: "listings.json", mimeType: "application/json", buffer: Buffer.from('[{"unsupported":true}]'),
     });
@@ -230,21 +239,23 @@ test("a recruiter handoff stays editable, then exports only the reviewed CV and 
 test("resume a paused brief after relaunch and keep the clarification out of Profile", async t => {
   const launch = workspace(t);
   await launch(async page => {
-    await button(page, "Open Northstar Labs opportunity").click();
+    await openJob(page, "Northstar Labs");
     await button(page, "Prepare application").click();
     await button(page, "Prepare documents").click();
     await page.getByText("Writing paused").waitFor();
     assert.ok(await button(page, "Prepare documents").isDisabled());
   });
   await launch(async page => {
-    await button(page, "Resume your application for Northstar Labs").click();
+    const question = page.getByRole("button", { name: /A question about Northstar Labs/ });
+    await question.click();
     const fact = "I checked the answer against its source and found a missing exception.";
     await page.getByLabel("Confirmed fact for this opening").fill(fact);
     await button(page, "Prepare documents").click();
     await page.getByText("Documents reviewed", { exact: true }).waitFor();
     assert.ok((await page.getByLabel("Letter body").inputValue()).includes(fact));
-    await button(page, "Today").click();
-    assert.equal(await button(page, "Resume your application for Northstar Labs").count(), 0);
+    await page.getByRole("button", { name: /^Today/ }).click();
+    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    assert.equal(await question.count(), 0);
     await button(page, "Alex").click();
     assert.equal(await page.evaluate(() => [...document.querySelectorAll("textarea")].some(row => row.value.includes("missing exception"))), false);
   });
@@ -252,7 +263,7 @@ test("resume a paused brief after relaunch and keep the clarification out of Pro
 
 test("a letter-only chat follow-up preserves the current CV, form limits and job-specific confirmation", async t => {
   await workspace(t)(async page => {
-    await button(page, "Open Cirrus Studio opportunity").click();
+    await openJob(page, "Cirrus Studio");
     await button(page, "Prepare application").click();
     await button(page, "Add a fact for this job").click();
     const fact = "I tested timeouts before release.";
@@ -262,8 +273,8 @@ test("a letter-only chat follow-up preserves the current CV, form limits and job
     await page.getByLabel("Character limit").fill("210");
     await button(page, "Save brief").click();
     await page.getByText("Brief saved in Opportunities → Drafts").waitFor();
-    await button(page, "Today").click();
-    await button(page, "Resume your application for Cirrus Studio").click();
+    await page.getByRole("button", { name: /^Today/ }).click();
+    await page.getByRole("button", { name: /application for Cirrus Studio isn’t finished/ }).click();
     await button(page, "Prepare documents").click();
     await button(page, "Download CV").waitFor();
     const original = await page.getByLabel("Letter body").inputValue();
@@ -288,6 +299,7 @@ test("a letter-only chat follow-up preserves the current CV, form limits and job
 test("a pasted opening supports a CV on its own and resolves a duplicate to the original", async t => {
   await workspace(t)(async page => {
     const url = "https://example.org/jobs/approvals";
+    await button(page, "Jobs").click();
     await button(page, "Add opening").click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("Company").fill("Tern Studio");
@@ -300,7 +312,7 @@ test("a pasted opening supports a CV on its own and resolves a duplicate to the 
     await button(page, "Download CV").waitFor();
     assert.equal(await button(page, "Download cover letter").count(), 0);
     assert.equal(await button(page, "Prepare draft").count(), 0);
-    await button(page, "Opportunities").click();
+    await button(page, "Jobs").click();
     await button(page, "Add opening").click();
     await dialog.getByLabel("Public listing URL").fill(url + "?utm_source=feed");
     await button(page, "Open existing").click();
@@ -313,7 +325,7 @@ test("a pasted opening supports a CV on its own and resolves a duplicate to the 
 test("the agent brief shares only selected examples and the exact preview can be used by the CLI", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await button(page, "Open Cirrus Studio opportunity").click();
+    await openJob(page, "Cirrus Studio");
     await button(page, "Prepare application").click();
     await button(page, "Preview brief for another agent").click();
     const dialog = page.getByRole("dialog");
@@ -346,15 +358,14 @@ test("the agent brief shares only selected examples and the exact preview can be
 test("scan, assess, draft, review, simulate Gmail, and resume the same application after quitting", async t => {
   const launch = workspace(t);
   await launch(async (page, archive) => {
-    await button(page, "Connections").click();
+    await openYou(page, "Accounts and limits");
     await page.getByLabel("Application résumé PDF").setInputFiles({
       name: "candidate.pdf", mimeType: "application/pdf", buffer: samplePDF(),
     });
     await page.getByText("candidate.pdf", { exact: true }).waitFor();
-    await button(page, "Today").click();
     await button(page, "Scan now").click();
     await page.getByText("Scan finished", { exact: true }).waitFor();
-    await button(page, "Open Cirrus Studio opportunity").click();
+    await openJob(page, "Cirrus Studio");
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
     await button(page, "Research this role").click();
@@ -393,40 +404,62 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     await page.getByText("Stage updated", { exact: true }).waitFor();
   });
   await launch(async page => {
+    await button(page, "Jobs").click();
     await button(page, "Saved").click();
     const job = page.getByRole("button", { name: /Cirrus Studio.*Applied/ });
     await job.click();
     await button(page, "Application").click();
     assert.match(await page.getByLabel("Your message").inputValue(), /70 clients/);
-    await button(page, "Connections").click();
-    assert.equal(await page.getByText("simulated", { exact: true }).count(), 1);
-    await page.getByRole("button", { name: /^Inbox/ }).click();
+    await openYou(page, "Accounts and limits");
+    await page.getByText("simulated", { exact: true }).waitFor();
+    await button(page, "Team").click();
+    await button(page, "Activity").click();
+    await button(page, "Simulate email digest").waitFor();
     assert.equal(await button(page, "Simulate email digest").count(), 1);
     await button(page, "Simulate email digest").click();
     await page.getByText("Digest simulated. No email sent.").waitFor();
   });
 });
 
-test("pause scheduled scans, customize the scout and speak to the recruiter", async t => {
-  const launch = workspace(t);
-  await launch(async page => {
-    await button(page, "Specialists").click();
-    await button(page, "Scout active").click();
-    await button(page, "Pause scheduled scans").click();
-    await button(page, "Scout paused").waitFor();
+test("pause everything, keep unsaved instructions for the scout and speak to the recruiter", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    const state = () => page.evaluate(() => window.kite.snapshot());
+    await button(page, "Pause everything").click();
+    await button(page, "Resume").waitFor();
+    assert.equal((await state()).paused, true);
+    assert.equal(await button(page, "Scan now").isDisabled(), true);
+    assert.equal(await button(page, "Resume").evaluate(element => element === document.activeElement), true);
+    await button(page, "Resume").click();
+    await button(page, "Pause everything").waitFor();
+    assert.equal((await state()).paused, false);
+
+    await page.getByRole("button", { name: /Scout found/ }).click();
     await page.getByLabel("Custom instructions").fill("Check for timezone overlap.");
+    await page.getByLabel("Autonomy").selectOption("manual");
+    await page.getByRole("button", { name: /^Today/ }).click();
+    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    assert.notEqual((await state()).nextScan, null);
+    await button(page, "Team").click();
+    await page.getByText("Scout settings").click();
+    assert.equal(await page.getByLabel("Custom instructions").inputValue(), "Check for timezone overlap.");
     await button(page, "Save Scout").click();
     await page.getByText("Scout updated").waitFor();
-    await button(page, "Scout paused").waitFor();
-    await button(page, "Today").click();
+    const saved = await state();
+    assert.equal(saved.settings.agents.scout.instructions, "Check for timezone overlap.");
+    assert.equal(saved.nextScan, null);
+    await page.getByText("Scheduled scans are off").waitFor();
+
+    await page.getByRole("button", { name: /^Today/ }).click();
     await page.getByLabel("Ask Kite").fill("Which job should I look at first?");
     await button(page, "Send question").click();
     await page.getByRole("dialog").getByText(/I’d start with/).waitFor();
     await page.keyboard.press("Escape");
-    await button(page, "Find an opportunity").click();
+    await button(page, "Find a job or client").click();
     await page.getByLabel("Find by name").fill("Northstar");
     await page.getByRole("dialog").getByRole("button", { name: /Northstar Labs/ }).click();
     await page.getByRole("heading", { name: "Full-stack AI Engineer" }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.tagName), "H1");
   });
 });
 
@@ -486,8 +519,8 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     assert.equal(await page.getByLabel("How you describe your work").inputValue(), "User Experience Designer");
     assert.equal(await skills.inputValue(), "Design systems, Figma, UX research");
     await button(page, "Explore with sample data").click();
-    await page.getByRole("heading", { name: "Top matches" }).waitFor();
-    await button(page, "Open Cirrus Studio opportunity").click();
+    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    await openJob(page, "Cirrus Studio");
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
     await button(page, "Sample workspace").click();
@@ -534,7 +567,7 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
 
 test("sample outreach is isolated at minimum and desktop window sizes", async t => {
   await workspace(t)(async page => {
-    await button(page, "Connections").click();
+    await openYou(page, "Accounts and limits");
     for (const [width, height] of [[820,620], [1320,890]] as const) {
       await page.setViewportSize({ width, height });
       await page.getByText("Automatic outreach", { exact: true }).waitFor();
@@ -542,6 +575,7 @@ test("sample outreach is isolated at minimum and desktop window sizes", async t 
       assert.equal(await page.getByLabel("WhatsApp group ID").isDisabled(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     }
+    await button(page, "Team").click();
     await button(page, "Activity").click();
     await page.getByText("Outreach by source", { exact: true }).waitFor();
   });
@@ -550,7 +584,7 @@ test("sample outreach is isolated at minimum and desktop window sizes", async t 
 test("outside applications stay in the pipeline without offering to apply again", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await button(page, "Opportunities").click();
+    await button(page, "Jobs").click();
     await button(page, "Pipeline").click();
     await button(page, "Track an application").click();
     const form = page.getByRole("dialog");
@@ -566,7 +600,7 @@ test("outside applications stay in the pipeline without offering to apply again"
     assert.equal(await button(page, "Prepare application").count(), 0);
     await page.getByLabel("Application stage").selectOption("screening");
     await page.getByText("Stage updated", { exact: true }).waitFor();
-    await button(page, "Today").click();
+    await page.getByRole("button", { name: /^Today/ }).click();
     await page.getByRole("button", { name: /Sample Agency.*Review screening/ }).waitFor();
   });
 });
@@ -574,7 +608,7 @@ test("outside applications stay in the pipeline without offering to apply again"
 test("a client pitch stays distinct from a payment until manually updated", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await button(page, "Opportunities").click();
+    await button(page, "Jobs").click();
     await button(page, "Pipeline").click();
     await button(page, "Track an application").click();
     const form = page.getByRole("dialog");
@@ -599,11 +633,10 @@ test("a client pitch stays distinct from a payment until manually updated", asyn
   });
 });
 
-test("Discover separates Reddit requests and keeps a reviewed client pitch manual", async t => {
+test("Today leads to separate Reddit requests and keeps a reviewed client pitch manual", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await button(page, "Discover").click();
-    await button(page, "Review 2 recent requests from Reddit").click();
+    await page.getByRole("button", { name: /2 Reddit requests match your searches/ }).click();
     await page.getByText("3 public posts checked").waitFor();
     const requests = page.getByRole("article");
     assert.equal(await requests.count(), 2);
@@ -620,7 +653,7 @@ test("Discover separates Reddit requests and keeps a reviewed client pitch manua
       await sheet.getByRole("button", { name: "Close" }).click();
     }
 
-    await button(page, "Matches").click();
+    await button(page, "Clients").click();
     await page.getByRole("button", { name: /Cirrus Studio.*Plan pitch/ }).click();
     await page.getByLabel(/Include “AI Workflow Developer” in the public search/).check();
     await button(page, "Find team pages").click();

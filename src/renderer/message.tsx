@@ -3,7 +3,7 @@ import { ArrowUpRight, CircleCheck, Pencil, ShieldAlert, ShieldCheck, Trash2 } f
 import type { Outgoing } from "../core/outbox.ts";
 import type { Snapshot } from "../core/model.ts";
 import type { Review } from "../core/review.ts";
-import { date, time, useActions } from "./ui.tsx";
+import { date, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { useData } from "./workspace.ts";
 import "./message.css";
@@ -178,7 +178,7 @@ function Outcome({ item }: { item: OutboxItem }) {
   switch (item.state) {
     case "waiting": return <Waiting item={item}/>;
     case "approved": return <div className="inline wrap">
-      <span>Approved. Sending at {time(item.approval?.sendAt ?? item.createdAt)}.</span>
+      <span>Approved. Sending {moment(item.approval?.sendAt ?? item.createdAt)}.</span>
       <button className="button" onClick={() => void run({ type: "undo", id }, "Not sent. The email is waiting for you again.")}>Undo</button>
     </div>;
     case "active": return <button className="button self" onClick={() => {
