@@ -43,7 +43,6 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("editIntro"), id, version: z.uuid(), ...draftSchema.pick({ subject: true, body: true }).shape }),
   z.strictObject({ type: z.literal("reviewIntro"), id, version: z.uuid() }),
   z.strictObject({ type: z.literal("followedUp"), id }),
-  z.strictObject({ type: z.literal("mailNotSent"), id }),
   z.strictObject({ type: z.literal("saveBrief"), id, request: requestSchema, version: z.uuid().optional(), keep: z.boolean().optional(), includeIntro: z.boolean().optional() }),
   z.strictObject({ type: z.literal("prepareMaterials"), id, request: requestSchema, version: z.uuid().optional(), keep: z.boolean().optional(), includeIntro: z.boolean().optional() }),
   z.strictObject({ type: z.literal("editMaterials"), id, version: z.uuid(), copy: copySchema }),

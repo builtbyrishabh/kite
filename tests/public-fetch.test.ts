@@ -214,13 +214,35 @@ test("redirects stay on the site, stop after three and check every hop again", a
   assert.equal(rebound.requests.length, 1);
 
   for (const location of [
-    "https://other.org/", "https://shop.example.org/", "https://org/", "https://example.org.evil.org/", "https://notexample.org/", "http://example.org/",
-    "https://example.org:8443/", "https://user@example.org/", "https://127.0.0.1/", "https://[::1]/", "https://localhost/", "//other.org/", "file:///etc/passwd", "https://",
+    "https://other.org/", "https://shop.example.org/", "https://org/", "https://example.org.evil.org/", "https://notexample.org/", "http://other.org/",
+    "http://localhost/", "http://example.org:8080/", "http://user@example.org/", "https://example.org:8443/",
+    "https://user@example.org/", "https://127.0.0.1/", "https://[::1]/", "https://localhost/", "//other.org/", "file:///etc/passwd", "https://",
   ]) {
     const page = site((_request, response) => response.writeHead(302, { location }).end());
     await assert.rejects(page.read(), { message: "This website redirects to an address Kite will not follow." }, location);
     assert.equal(page.requests.length, 1);
   }
+  await idle();
+});
+
+test("a redirect through plain http continues over https and is checked again", async () => {
+  const respond: RequestListener = (request, response) => {
+    if (request.headers.host!.startsWith("www.")) response.writeHead(301, { location: "http://example.org:80/about#team" }).end();
+    else response.writeHead(200, html).end("done");
+  };
+  const lookups: string[] = [];
+  const page = site(respond, { dns: () => ({ ...names(), resolve4: async host => { lookups.push(host); return [address]; } }) });
+  assert.deepEqual(await page.read("https://www.example.org/about"), { url: "https://example.org/about", type: "text/html", body: "done" });
+  assert.deepEqual(lookups, ["www.example.org", "example.org"]);
+  assert.deepEqual(page.requests.map(request => (request.socket as TLSSocket).encrypted), [true, true]);
+
+  let calls = 0;
+  const rebound = site(respond, { dns: () => names(calls++ ? "10.0.0.1" : address) });
+  await assert.rejects(rebound.read("https://www.example.org/"), { message: "This website is not on the public internet." });
+  assert.equal(rebound.requests.length, 1);
+
+  const insecure = site((_request, response) => response.writeHead(302, { location: "http://example.org/" }).end());
+  await assert.rejects(insecure.read(), { message: "This website redirects too many times." });
   await idle();
 });
 
