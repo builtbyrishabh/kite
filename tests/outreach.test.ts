@@ -38,6 +38,8 @@ test("a post that refuses files or asks for text never gets an automatic address
     "PDFs will be ignored.", "PDFs are not accepted.", "PDFs not accepted.", "We ignore PDFs.", "PDF files won’t be opened.", "Files will be deleted unread.",
     "We can't open PDFs.", "We cannot accept files.", "We never open PDFs.", "Please avoid PDFs.", "Not as a PDF.", "Without any files.",
     "Word format only.", ".docx only.", "Put everything in the email body.", "Write it in the body of your email.",
+    "No PDF submissions.", "No PDF résumé please.", "No .PDFs.", "No\nPDFs.", "No  \n PDF\nsubmissions.", "No PDF\nWe use React.", "PDF submissions are not accepted.", "We no longer accept PDFs.",
+    "Please stick to plain text.", "Stick to\nplain text.", "Keep it plain text.", "Short intro please, in plain\ntext.", "We prefer plain text.",
   ]) {
     assert.equal(applicationAddress(text + apply), undefined, text);
     assert.equal(applicationAddress("To apply, email jobs@example.test. " + text), undefined, text);
@@ -47,6 +49,8 @@ test("a post that refuses files or asks for text never gets an automatic address
     "Our API turns PDFs into structured data.", "Convert PDFs and Word files to plain text.", "We sync files across devices.",
     "Build a plain-text editor.", "Move beyond text-only models.", "PDF only.", "Parse invoices, receipts and other files.",
     "There is no documentation yet.", "Read and review files in the browser.", "PDFs are accepted.", "No meetings, and files are shared async.", "Read text from scanned files.", "No file system knowledge needed.",
+    "We store logs in plain text.", "Never store passwords in plain text.", "Our config files are plain text.", "We are not a PDF company.",
+    "Apply today\nWe store logs in plain text.", "No PDF parsing experience required.", "You will turn emails into plain text.",
   ]) assert.equal(applicationAddress(text + apply), "jobs@example.test", text);
 });
 
@@ -82,6 +86,35 @@ test("a stop from someone Kite never answered outlives the message window and th
   }
 });
 
+test("only an explicit opt-out silences an author after the current request", async () => {
+  const hour = 3_600_000;
+  const group = { id: "555555@g.us", account: fingerprint("linked"), since: 1 };
+  async function answered(text: string) {
+    const db = new Store(":memory:");
+    try {
+      db.configure(initialSettings("demo", true));
+      const replies: string[] = [];
+      const poll = (messages: GroupMessage[], now: number) => qualifyGroup({
+        async account() { return "linked"; }, async read() { return messages; },
+        async reply(_group, id) { replies.push(id); return "reply-" + id; },
+      }, group, db, ["TypeScript"], now, signal, () => {});
+      const ask: GroupMessage = { id: "ask", author: "buyer", at: 1000, text: "Need a paid TypeScript developer" };
+      await poll([ask, { id: "note", author: "buyer", at: 2000, text }], 3000);
+      assert.deepEqual(replies, [], text);
+      await poll([{ ...ask, id: "later", at: 48 * hour }], 48 * hour);
+      return replies.length === 1;
+    } finally { db.close(); }
+  }
+  for (const text of ["Stop", "STOP!", "Please stop.", "Not for me. Stop, please", "stop 🙏", "unsubscribe", "Please unsubscribe me", "No bots please",
+    "Stop messaging me", "Please do not contact me", "Don't contact me", "Don’t contact me", "don’t message me again", "Don't reply to me"]) {
+    assert.equal(await answered(text), false, text);
+  }
+  for (const text of ["Sorted, thanks", "This is closed", "I don't know", "I don’t know", "Found someone", "No thanks", "Not interested",
+    "Stop by the office tomorrow", "We had to stop the last build", "It also needs an unsubscribe page"]) {
+    assert.equal(await answered(text), true, text);
+  }
+});
+
 test("a message from before the group was enabled is not a stop", async () => {
   const db = new Store(":memory:");
   try {
@@ -91,7 +124,7 @@ test("a message from before the group was enabled is not a stop", async () => {
     await qualifyGroup({
       async account() { return "linked"; },
       async read() {
-        return [{ id: "old", author: "buyer", at: 5000, text: "The office is closed today" },
+        return [{ id: "old", author: "buyer", at: 5000, text: "Stop" },
           { id: "ask", author: "buyer", at: 5001, text: "Need a paid TypeScript developer" }];
       },
       async reply() { replies++; return "reply"; },

@@ -190,7 +190,6 @@ export interface Opportunity extends Listing {
   notes: string;
   contact?: { name: string; role: string; url: string; confirmedAt: number };
   manualOutreach?: boolean;
-  unconfirmedMail?: boolean; // An automatic email may have been sent. Only the applicant can settle it.
   introPending?: boolean;
   introduction?: Introduction;
   followUp?: Introduction;
@@ -202,6 +201,9 @@ export interface Opportunity extends Listing {
   review?: Review;
   insights?: Partial<Record<"scout" | "researcher", { summary: string; quote: string; questions: string[] }>>;
 }
+
+// An automatic email that may have been sent, with the role as it was listed then.
+export type MailHold = Pick<Opportunity, "id" | "company" | "title" | "url" | "applyUrl">;
 
 export interface Scan {
   id: string;
@@ -266,4 +268,5 @@ export type Snapshot = {
   busy: string;
   nextScan: number | null;
   deliveries: { key: string; at: number; status: string; label: string }[];
+  mailHolds: string[]; // Openings with an unconfirmed email
 };

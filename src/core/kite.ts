@@ -58,7 +58,7 @@ function needsVerification(job: Opportunity, now: number) {
 
 function hasManualWork(job: Opportunity) {
   return job.source.id === "manual-opening" || Boolean(job.draft && !job.automaticDraft || job.materials ||
-    job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact || job.unconfirmedMail);
+    job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact);
 }
 
 export class Kite {
@@ -136,6 +136,7 @@ export class Kite {
       chat: this.#db.list("chat", 40), providers: this.#providers,
       busy: this.#busy, nextScan: timeOfNextScan(settings, scans[0]?.at, now()),
       deliveries: this.#db.deliveries(),
+      mailHolds: this.#db.list("mail_holds").map(hold => hold.id),
       applicationResume: this.#db.applicationResume(),
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
@@ -411,6 +412,13 @@ export class Kite {
       this.#activity(job.company, "You recorded a follow-up.");
       return;
     }
+    if (cmd.type === "mailNotSent") {
+      this.#db.atomic(() => {
+        if (!this.#db.releaseMail(job.id)) throw new Error("This opening has no unconfirmed email.");
+        this.#activity(job.company, "You checked Gmail. The email was not sent.");
+      });
+      return;
+    }
     if (cmd.type === "writeIntro" || cmd.type === "editIntro" || cmd.type === "reviewIntro") {
       return this.#introduction(job, settings, cmd, signal);
     }
@@ -511,7 +519,6 @@ export class Kite {
         if (cmd.stage === "new" && job.source.id === "application-record") throw new Error("This entry has no job listing to review.");
         job.stage = cmd.stage;
         job.stageAt = now();
-        delete job.unconfirmedMail;
         this.#activity(job.company, `Stage updated to ${cmd.stage}.`);
         break;
       case "edit":
@@ -761,12 +768,16 @@ export class Kite {
         if (job.matches[0]?.bucket !== "strong") continue;
       }
       // A different board can repost a role already considered. Preserve the listing for manual review.
-      const prior = existingOpening(job, this.#db.list("opportunities").filter(previous => previous.id !== job.id &&
-        (previous.stage !== "new" || hasManualWork(previous))));
-      if (prior) {
+      // An unconfirmed email holds the role it was sent for and the one its listing describes now.
+      const holds = this.#db.list("mail_holds");
+      const held = new Set(holds.map(hold => hold.id));
+      const match = existingOpening(job, [...holds, ...this.#db.list("opportunities").filter(previous => previous.id !== job.id &&
+        (previous.stage !== "new" || hasManualWork(previous) || held.has(previous.id)))]);
+      if (match) {
+        const prior = this.#get(match.id);
         const reason = prior.stage === "closed" ? "You dismissed a matching role."
           : prior.stage !== "new" ? "A matching application is already in your pipeline."
-          : prior.unconfirmedMail ? "An email for a matching opening is unconfirmed. Check Gmail, then update its stage."
+          : held.has(prior.id) ? "An email for a matching opening is unconfirmed. Check Sent in Gmail, then update that opening."
           : "A matching opening is being prepared manually.";
         this.#activity("Held for review", job.company + " · " + reason);
         continue;
@@ -855,7 +866,7 @@ export class Kite {
     const claimed = this.#db.atomic(() => {
       if (!this.#db.claimOutreach(key, "Application · " + job.company, attemptedAt, 5)) return false;
       // Hold the opening and its reposts before the call. A crash can lose the receipt.
-      this.#db.put("opportunities", { ...job, unconfirmedMail: true });
+      this.#db.holdMail(job);
       return true;
     });
     if (!claimed) {
@@ -867,6 +878,7 @@ export class Kite {
       const result = await mail.sendOutreach(message, signal);
       this.#db.atomic(() => {
         this.#db.recordDelivery("outreach-" + key, "confirmed", result.id);
+        this.#db.releaseMail(job.id);
         this.#db.put("opportunities", { ...job, stage: "applied", stageAt: attemptedAt,
           sentThread: result.threadId ? { id: result.threadId, binding: this.#binding()!, to } : undefined });
         this.#activity("Application sent", job.company + " · Gmail accepted the résumé and cover letter.");
@@ -875,12 +887,12 @@ export class Kite {
       if (error instanceof AttachmentError) {
         this.#db.atomic(() => {
           this.#db.recordDelivery("outreach-" + key, "failed");
-          this.#db.put("opportunities", job);
+          this.#db.releaseMail(job.id);
         });
         throw error;
       }
       this.#db.recordDelivery("outreach-" + key, "unknown");
-      throw new DeliveryUnknown("Delivery unconfirmed. Check Gmail, then update the stage of this opening.");
+      throw new DeliveryUnknown("Delivery unconfirmed. Check Sent in Gmail, then mark this opening as applied or not sent.");
     }
   }
 

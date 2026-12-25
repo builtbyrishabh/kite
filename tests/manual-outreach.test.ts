@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
 import { initialSettings } from "../src/core/model.ts";
@@ -70,7 +71,12 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
   function repost() {
     Object.assign(listing, { externalId: "post-2", url: "https://jobs.example.org/post-2", invitation: "team@example.org" });
   }
-  function restart() {
+  function restart(change?: (store: Store, db: DatabaseSync) => void) {
+    if (change) {
+      const db = new DatabaseSync(file);
+      change(store, db);
+      db.close();
+    }
     store.close();
     store = new Store(file);
     app = start();
@@ -186,57 +192,103 @@ for (const outcome of ["failed", "cancelled"]) {
   });
 }
 
-for (const outcome of ["a lost receipt", "a crash during the send"]) {
-  test(`${outcome} holds the opening and its reposts until the applicant records the outcome`, async t => {
+async function loseReceipt(f: Awaited<ReturnType<typeof setup>>) {
+  const id = f.job().id;
+  const send = f.mail.sendOutreach;
+  f.mail.sendOutreach = async message => { f.sent.push(message.to); throw new Error("Lost receipt"); };
+  await f.refresh();
+  f.mail.sendOutreach = send;
+  assert.equal(f.app.snapshot().deliveries[0]?.status, "unknown");
+  assert.deepEqual(f.app.snapshot().mailHolds, [id]);
+  return id;
+}
+
+test("only the applicant's own check releases an unconfirmed email", async t => {
+  const f = await setup(t);
+  const id = await loseReceipt(f);
+  f.repost();
+  const repost = await f.refresh();
+  assert.equal(repost.matches[0]?.bucket, "strong");
+  assert.equal(repost.draft, undefined);
+  assert.ok(f.app.snapshot().activity.some(a => a.title === "Held for review" && a.detail.includes("unconfirmed")));
+
+  for (const stages of [["new"], ["closed", "new"], ["applied", "new"]]) {
+    for (const stage of stages) assert.deepEqual(await f.app.act({ type: "stage", id, stage }), {});
+    assert.equal((await f.refresh()).draft, undefined);
+    assert.deepEqual(f.app.snapshot().mailHolds, [id]);
+  }
+  assert.deepEqual(f.sent, ["jobs@example.org"]);
+
+  assert.deepEqual(await f.app.act({ type: "mailNotSent", id }), {});
+  assert.deepEqual(f.app.snapshot().mailHolds, []);
+  assert.match(f.app.snapshot().activity[0]?.detail ?? "", /not sent/);
+  assert.match((await f.app.act({ type: "mailNotSent", id })).error ?? "", /no unconfirmed email/);
+  assert.equal((await f.refresh()).stage, "applied");
+  assert.deepEqual(f.sent, ["jobs@example.org", "team@example.org"]);
+});
+
+test("a crash during the send holds the opening and its reposts", async t => {
+  const f = await setup(t);
+  const id = f.job().id;
+  const attempted = Promise.withResolvers<void>();
+  const send = f.mail.sendOutreach;
+  f.mail.sendOutreach = () => { attempted.resolve(); return new Promise(() => {}); };
+  void f.refresh();
+  await attempted.promise;
+  f.restart();
+  f.mail.sendOutreach = send;
+  assert.deepEqual(f.app.snapshot().mailHolds, [id]);
+  f.repost();
+  await f.expectNoOutreach();
+});
+
+for (const title of ["Full-stack AI Engineer", "AI Product Engineer"]) {
+  test(`an unconfirmed email holds a repost titled ${title} after the listing is renamed`, async t => {
     const f = await setup(t);
-    const id = f.job().id;
-    const original = () => f.app.snapshot().jobs.find(job => job.id === id)!;
-    const send = f.mail.sendOutreach;
-    const attempted = Promise.withResolvers<void>();
-    f.mail.sendOutreach = async message => {
-      f.sent.push(message.to);
-      attempted.resolve();
-      if (outcome === "a lost receipt") throw new Error("Lost receipt");
-      return new Promise(() => {});
-    };
-    const scan = f.refresh();
-    await attempted.promise;
-    if (outcome === "a lost receipt") await scan;
-    else f.restart();
-    f.mail.sendOutreach = send;
-    assert.equal(f.app.snapshot().deliveries[0]?.status, "unknown");
-    assert.equal(original().stage, "new");
-    assert.equal(original().unconfirmedMail, true);
-
-    // A refreshed listing keeps the hold.
-    await f.refresh();
+    await loseReceipt(f);
+    f.listing.title = "AI Product Engineer";
+    assert.equal((await f.refresh()).title, "AI Product Engineer");
     f.repost();
-    const held = await f.refresh();
-    assert.equal(held.matches[0]?.bucket, "strong");
-    assert.equal(held.draft, undefined);
+    Object.assign(f.listing, { title, applyUrl: "https://apply.example.org/2" });
+    const repost = await f.refresh();
+    assert.equal(repost.matches[0]?.bucket, "strong");
+    assert.equal(repost.draft, undefined);
     assert.deepEqual(f.sent, ["jobs@example.org"]);
-    assert.ok(f.app.snapshot().activity.some(a => a.title === "Held for review" && a.detail.includes("unconfirmed")));
-
-    assert.deepEqual(await f.app.act({ type: "stage", id, stage: "applied" }), {});
-    assert.equal(original().unconfirmedMail, undefined);
-    await f.refresh();
-    assert.deepEqual(f.sent, ["jobs@example.org"]);
-    // The email never arrived and the applicant reopens the role.
-    assert.deepEqual(await f.app.act({ type: "stage", id, stage: "new" }), {});
-    assert.equal((await f.refresh()).stage, "applied");
-    assert.deepEqual(f.sent, ["jobs@example.org", "team@example.org"]);
   });
 }
+
+test("an unknown delivery from an earlier version is held once", async t => {
+  const f = await setup(t);
+  const id = await loseReceipt(f);
+  // Two more openings share the address. Kite wrote a note for one, so either could have been emailed.
+  const sibling = { ...f.job(), id: "sibling", title: "Platform Engineer", url: "https://jobs.example.org/post-3", applyUrl: undefined };
+  f.restart((store, db) => {
+    store.put("opportunities", sibling);
+    store.put("opportunities", { ...sibling, id: "unwritten", draft: undefined });
+    store.claimOutreach("group-example", "WhatsApp", 1, 5);
+    db.exec("DROP TABLE mail_holds; PRAGMA user_version = 0;");
+  });
+  assert.deepEqual(f.app.snapshot().mailHolds.sort(), [id, "sibling"].sort());
+  f.repost();
+  assert.equal((await f.refresh()).draft, undefined);
+  assert.deepEqual(f.sent, ["jobs@example.org"]);
+
+  assert.deepEqual(await f.app.act({ type: "mailNotSent", id }), {});
+  f.restart();
+  assert.deepEqual(f.app.snapshot().mailHolds, ["sibling"]);
+  assert.equal((await f.refresh()).stage, "applied");
+});
 
 test("a confirmed or rejected email leaves no unconfirmed hold", async t => {
   const confirmed = await setup(t);
   assert.equal((await confirmed.refresh()).stage, "applied");
-  assert.equal(confirmed.job().unconfirmedMail, undefined);
+  assert.deepEqual(confirmed.app.snapshot().mailHolds, []);
 
   const f = await setup(t);
   const send = f.mail.sendOutreach;
   f.mail.sendOutreach = async () => { throw new AttachmentError("Upload failed. No email was sent."); };
-  assert.equal((await f.refresh()).unconfirmedMail, undefined);
+  await f.refresh();
+  assert.deepEqual(f.app.snapshot().mailHolds, []);
   assert.equal(f.app.snapshot().deliveries[0]?.status, "failed");
   f.mail.sendOutreach = send;
   f.repost();

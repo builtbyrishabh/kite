@@ -123,7 +123,7 @@ function mergeListing(listing: Listing, source: Opportunity["source"], matches: 
     sentThread: old?.sentThread,
     saved: old?.saved ?? false, notes: old?.notes ?? "", draft: old?.draft, automaticDraft: old?.automaticDraft,
     contact: old?.contact && companyKey(old.company) === companyKey(listing.company) ? old.contact : undefined,
-    manualOutreach: old?.manualOutreach, unconfirmedMail: old?.unconfirmedMail,
+    manualOutreach: old?.manualOutreach,
     introPending: old?.introPending, followedUpAt: old?.followedUpAt,
     introduction: changed && old?.introduction ? { ...old.introduction, review: undefined } : old?.introduction,
     followUp: changed && old?.followUp ? { ...old.followUp, review: undefined } : old?.followUp,
