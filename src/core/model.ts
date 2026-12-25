@@ -231,7 +231,7 @@ export interface Notice {
   read: boolean;
 }
 
-export type Activity = { at: number; title: string; detail: string; error?: boolean };
+export type Activity = { at: number; role?: Role; title: string; detail: string; error?: boolean };
 export type Chat = {
   context: string; jobId?: string; question: string; answer: string; at: number;
   suggestion?: { id: string; request: MaterialRequest };

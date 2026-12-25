@@ -12,6 +12,8 @@ type Records = {
 };
 type Table = keyof Records;
 
+const outreachAttempts = `SELECT COUNT(*) AS count FROM deliveries WHERE key LIKE 'outreach-%' AND at > ? - 86400000`;
+
 const availableDraft = `NOT EXISTS (SELECT 1 FROM automatic_drafts WHERE id = ?)
   AND (SELECT COUNT(*) FROM automatic_drafts WHERE at > ?) < ?`;
 
@@ -23,6 +25,10 @@ export class Store {
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS client_runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS suppressions (key TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS outreach (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS application_resume (id TEXT PRIMARY KEY, name TEXT NOT NULL, pdf BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -40,27 +46,15 @@ export class Store {
         key TEXT PRIMARY KEY, label TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT
       );
       UPDATE deliveries SET status='unknown' WHERE status='pending';
+      UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
       UPDATE scans SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
     `);
     const version = Number(this.#db.prepare("PRAGMA user_version").get()?.user_version);
-    if (version < 1) this.#holdEarlierMail(1);
-    if (Number(this.#db.prepare("PRAGMA user_version").get()?.user_version) < 2) {
-      this.atomic(() => this.#db.exec(`
-        CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS client_runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS suppressions (key TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
-        PRAGMA user_version = 2;
-      `));
-    }
-    if (version < 3) this.#holdEarlierMail(3);
-    this.#db.exec("UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running'");
+    if (version === 0) this.#holdEarlierMail();
   }
 
-  // Earlier versions kept an unknown email without holding its opening. Every opening with a draft that could be the
-  // one is held. Step 1 goes by the address. Step 3 covers a listing that has lost or changed it since, and goes by
-  // the company on the delivery. Each runs once, so a released hold stays released.
-  #holdEarlierMail(step: 1 | 3) {
+  // A listing can lose or change its address. Check the company too, once, so a released hold stays released.
+  #holdEarlierMail() {
     this.atomic(() => {
       const unknown = this.#db.prepare("SELECT key, label FROM deliveries WHERE key LIKE 'outreach-email-%' AND status='unknown'").all();
       const keys = new Set(unknown.map(row => row.key));
@@ -69,9 +63,9 @@ export class Store {
         if (!job.draft) continue;
         const addressed = job.invitation && keys.has("outreach-email-" + fingerprint(job.invitation.toLowerCase()));
         const untracked = job.stage === "new" || job.stage === "closed";
-        if (step === 1 ? addressed : !addressed && untracked && companies.has(companyKey(job.company))) this.holdMail(job);
+        if (addressed || (untracked && companies.has(companyKey(job.company)))) this.holdMail(job);
       }
-      this.#db.exec("PRAGMA user_version = " + step);
+      this.#db.exec("PRAGMA user_version = 1");
     });
   }
 
@@ -127,9 +121,7 @@ export class Store {
   }
 
   sentToday(now: number) {
-    return Number(this.#db.prepare(`SELECT COUNT(*) AS count FROM deliveries
-      WHERE key LIKE 'outreach-%' AND key NOT LIKE 'outreach-social-%' AND key NOT LIKE 'outreach-group-%'
-      AND status IN ('confirmed','simulated') AND at > ?`).get(now - 86_400_000)?.count);
+    return Number(this.#db.prepare(outreachAttempts).get(now)?.count);
   }
 
   get<T extends Table>(table: T, id: string): Records[T] | undefined {
@@ -191,8 +183,8 @@ export class Store {
 
   claimOutreach(key: string, label: string, at: number, limit: number) {
     return this.#db.prepare(`INSERT OR IGNORE INTO deliveries(key,label,at,status)
-      SELECT ?,?,?,'pending' WHERE (SELECT COUNT(*) FROM deliveries
-      WHERE key LIKE 'outreach-%' AND at > ?) < ?`).run("outreach-" + key, label, at, at - 86_400_000, limit).changes === 1;
+      SELECT ?,?,?,'pending' WHERE (${outreachAttempts}) < ?`)
+      .run("outreach-" + key, label, at, at, limit).changes === 1;
   }
 
   consent(): string | undefined {
