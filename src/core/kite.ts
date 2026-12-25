@@ -101,6 +101,9 @@ export class Kite {
   #busy = "";
   #outbox: Outbox;
   #closing = false;
+  #account?: string;
+  #lookup?: AbortController;
+  #nextLookup = 0;
   #active?: Role;
   #providers: Snapshot["providers"];
   #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
@@ -241,7 +244,7 @@ export class Kite {
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
         conversations: this.#db.list("conversations").filter(c => c.group === permission.group?.id) },
       mail: {
-        mode: mail?.mode ?? "unavailable", recipient, managed: Boolean(this.#deps.managedMail),
+        mode: mail?.mode ?? "unavailable", account: this.#account, recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
           : mail.mode === "live" ? "Gmail through Composio" : "Offline simulator. No email leaves this device.",
       },
@@ -265,10 +268,27 @@ export class Kite {
     this.#deps.mailboxId = mailboxId;
     this.#deps.mail = mail;
     this.#deps.recipient = recipient;
+    this.#lookup?.abort();
+    this.#account = undefined;
+    this.#nextLookup = 0;
     this.#deps.changed();
+    void this.#findAccount();
+  }
+
+  // Only the mailbox knows whose it is. The user sees the address before approving an email.
+  async #findAccount() {
+    const { mail, now, changed } = this.#deps;
+    if (this.#account || !mail || !this.#sender() || now() < this.#nextLookup) return;
+    this.#nextLookup = now() + 900_000;
+    const { signal } = this.#lookup = new AbortController();
+    const account = await mail.account(signal).catch(() => undefined);
+    if (signal.aborted) return;
+    this.#account = account;
+    changed();
   }
 
   async checkProviders() {
+    void this.#findAccount();
     for (const check of this.#checks.keys()) check.abort();
     const check = new AbortController();
     const results = Promise.all(this.#deps.agents.map(async provider =>
@@ -292,12 +312,14 @@ export class Kite {
   async close() {
     this.#closing = true;
     this.cancel();
+    this.#lookup?.abort();
     for (const check of this.#checks.keys()) check.abort();
     await Promise.allSettled([this.#outbox.idle, ...this.#checks.values()]);
   }
 
   async tick() {
     if (this.#closing || this.#outbox.busy) return;
+    void this.#findAccount();
     await this.#outbox.sendDue();
     if (this.#closing) return;
     if (this.#session.expire(this.#deps.now())) this.#deps.changed();

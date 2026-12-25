@@ -328,7 +328,7 @@ dialog::backdrop { background: #1c304432; }
   .brand { justify-content: center; padding: 0; }
   .brand :is(strong, .spacer, button), .profile-btn .lucide, .top > strong { display: none; }
   .nav-list button { position: relative; justify-content: center; font-size: 0; gap: 0; padding: 11px 0; }
-  .nav-list .badge { position: absolute; top: 1px; right: 1px; }
+  .nav-list .badge { position: absolute; top: 2px; right: 1px; min-width: 0; padding: 0 3px; font-size: 10.5px; }
   .profile-btn { justify-content: center; padding-inline: 0; font-size: 0; gap: 0; }
   .initial { font-size: 14px; }
   .scan { font-size: 0; gap: 0; padding: 8px; }

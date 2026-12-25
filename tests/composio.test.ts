@@ -81,6 +81,32 @@ test("Composio receives an addressed Gmail draft and a separate owner-only diges
   }
 });
 
+test("the connected account names its own address, and a bad answer names nobody", async t => {
+  const requests: Request[] = [];
+  let answer = () => Response.json({ successful: true, error: null, data: { response_data: { emailAddress: "owner@example.org", historyId: "1" } } });
+  t.mock.method(globalThis, "fetch", async (request: Request) => { requests.push(request); return answer(); });
+  assert.equal(await createComposio().account(signal), "alex@example.test");
+  assert.equal(requests.length, 0);
+
+  const adapter = createComposio(options);
+  assert.equal(await adapter.account(signal), "owner@example.org");
+  assert.equal(requests[0]?.url, "https://backend.composio.dev/api/v3/tools/execute/GMAIL_GET_PROFILE");
+  assert.deepEqual(await requests[0].json(), {
+    version: "20261208_00", user_id: options.userId, connected_account_id: options.connectedAccountId, arguments: { user_id: "me" },
+  });
+  for (const bad of [
+    () => Response.json({ successful: false, error: options.apiKey, data: { emailAddress: "owner@example.org" } }),
+    () => Response.json({ successful: true, error: null, data: { emailAddress: "Owner" } }),
+    () => Response.json({}, { status: 401 }),
+  ]) {
+    answer = bad;
+    await assert.rejects(adapter.account(signal), { message: "Account unavailable." });
+  }
+  assert.equal(requests.length, 4);
+  await assert.rejects(adapter.account(AbortSignal.abort()));
+  assert.equal(requests.length, 4);
+});
+
 test("invalid settings, header injection, unauthorized recipients and cancellation fail before dispatch", async t => {
   const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Offline"); });
   for (const patch of [{ apiKey: "" }, { userId: " " }, { connectedAccountId: "instant_account" }, { digestRecipient: "me" }]) {

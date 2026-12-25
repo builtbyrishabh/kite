@@ -8,3 +8,7 @@
 .cli:last-child { border-radius: 0 0 11px 11px; }
 .cli.blocked { background: #fff5e3; color: #6f4711; }
 .cli code { user-select: all; padding: 1px 5px; border-radius: 5px; background: white; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  .status-line, .cli { flex-wrap: wrap; }
+  .status-line .grow, .cli .grow { flex-basis: calc(100% - 40px); }
+}

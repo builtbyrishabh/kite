@@ -107,12 +107,13 @@ function Consequence({ items, noun }: { items: OutboxItem[]; noun: Noun }) {
   const paused = useData(data => data.paused);
   const used = useData(data => data.sentToday);
   const deliveries = useData(data => data.deliveries);
+  const account = useData(data => data.mail.account);
   const queued = useData(data => data.outbox).filter(item => item.state === "approved").length;
   if (!items.length) return <p>Tick {noun === "answer" ? "an answer" : "an email"} to send it.</p>;
   const free = nextSend(deliveries, Date.now());
   const room = Math.max(0, dailySends - used - queued);
   const followUps = Math.max(0, ...items.map(item => item.messages.length - 1));
-  return <p>{noun === "answer" ? "Sent in the same conversation." : followUps
+  return <p>From {account ? <strong>{account}</strong> : "the Gmail account you connected"}. {noun === "answer" ? "Sent in the same conversation." : followUps
     ? `Then up to ${counted(followUps, "follow-up")}${items.length === 1 ? "" : " each"}. Any answer ends them.` : "No follow-ups."}
     {paused ? " Kite is paused, so approved emails wait until you resume."
       : free !== undefined ? ` The limit of ${dailySends} sends is reached, so the next one can go ${moment(free)}.`

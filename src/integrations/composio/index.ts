@@ -11,6 +11,7 @@ const send = "GMAIL_SEND_EMAIL";
 const draft = "GMAIL_CREATE_EMAIL_DRAFT";
 const reply = "GMAIL_REPLY_TO_THREAD";
 const read = "GMAIL_FETCH_MESSAGE_BY_THREAD_ID";
+const profile = "GMAIL_GET_PROFILE";
 const version = "20261208_00";
 const account = {
   userId: "kite-demo",
@@ -65,6 +66,10 @@ async function emulate(request: Request): Promise<Response> {
   if (request.method !== "POST" || request.headers.get("x-api-key") !== account.apiKey ||
       request.headers.get("content-type") !== "application/json" || !parsed.success) return invalid();
   const args = parsed.data.arguments;
+  if (request.url === endpoint + profile) {
+    return z.strictObject({ user_id: z.literal("me") }).safeParse(args).success
+      ? Response.json({ successful: true, error: null, data: { emailAddress: "alex@example.test" } }) : invalid();
+  }
   if (request.url === endpoint + read) {
     const query = simulatedRead.safeParse(args);
     if (!query.success) return invalid();
@@ -324,17 +329,21 @@ export function createComposio(options?: Options): MailAdapter {
     }
   }
 
+  async function query(action: string, args: Record<string, string | boolean | number>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const request = new Request(endpoint + action, {
+      method: "POST", redirect: "error", signal,
+      headers: { "content-type": "application/json", "x-api-key": apiKey },
+      body: JSON.stringify({ version, user_id: userId, connected_account_id: connectedAccountId,
+        arguments: { ...args, user_id: "me" } }),
+    });
+    return toolData(await requestData(request));
+  }
+
   async function messages(action: typeof read | "GMAIL_FETCH_EMAILS",
     args: Record<string, string | boolean | number>, signal: AbortSignal) {
     try {
-      signal.throwIfAborted();
-      const request = new Request(endpoint + action, {
-        method: "POST", redirect: "error", signal,
-        headers: { "content-type": "application/json", "x-api-key": apiKey },
-        body: JSON.stringify({ version, user_id: userId, connected_account_id: connectedAccountId,
-          arguments: { ...args, user_id: "me" } }),
-      });
-      return messagePage.parse(toolData(await requestData(request)));
+      return messagePage.parse(await query(action, args, signal));
     } catch {
       throw new Error("Thread unavailable.");
     }
@@ -342,6 +351,14 @@ export function createComposio(options?: Options): MailAdapter {
 
   return {
     mode: live ? "live" : "emulator",
+    async account(signal) {
+      try {
+        const data = await query(profile, {}, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
+        return z.object({ emailAddress: z.email() }).parse(data).emailAddress;
+      } catch {
+        throw new Error("Account unavailable.");
+      }
+    },
     reply: (thread, message, signal) => execute({ thread }, message, signal),
     async readThread(thread, signal) {
       checkThread(thread);
