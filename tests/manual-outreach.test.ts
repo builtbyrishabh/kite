@@ -278,12 +278,12 @@ test("a confirmed delivery applies the job and a failed upload allows another ad
   assert.equal((await confirmed.sendDue()).stage, "applied");
 
   const f = await setup(t);
-  const send = f.mail.sendOutreach;
-  f.mail.sendOutreach = async () => { throw new MailNotSent("Upload failed. No email was sent."); };
+  const { upload } = f.mail;
+  f.mail.upload = async () => { throw new MailNotSent("Upload failed. No email was sent."); };
   await f.sendDue();
   assert.equal(f.app.snapshot().deliveries.length, 0);
   assert.equal(f.app.snapshot().outbox[0]?.state, "waiting");
-  f.mail.sendOutreach = send;
+  f.mail.upload = upload;
   f.repost();
   assert.equal((await f.sendDue()).stage, "applied");
   assert.deepEqual(f.sent, ["team@example.org"]);
@@ -344,11 +344,12 @@ test("pause or revocation during a real adapter upload prevents Gmail dispatch",
     const f = await setup(t);
     const mail = createComposio({ apiKey: "fixture", userId: "example", connectedAccountId: "example",
       digestRecipient: "owner@example.org" });
-    f.mail.sendOutreach = mail.sendOutreach;
+    Object.assign(f.mail, { upload: mail.upload, sendOutreach: mail.sendOutreach });
     const requests: string[] = [];
     const mock = t.mock.method(globalThis, "fetch", async (request: Request) => {
       requests.push(request.method);
       if (request.method === "PUT") {
+        assert.equal(f.app.snapshot().sentToday, 0, "An upload holds no place.");
         await f.app.act(command);
         return new Response(null);
       }
@@ -361,6 +362,25 @@ test("pause or revocation during a real adapter upload prevents Gmail dispatch",
     assert.equal(f.app.snapshot().outbox[0]?.state, command.type === "pause" ? "approved" : "stopped");
     assert.equal(f.job().stage, "new");
   }
+});
+
+test("the sender is asked after the upload, so an application never leaves from an account that appeared meanwhile", async t => {
+  const f = await setup(t);
+  let account = "one@example.test";
+  let uploads = 0;
+  f.mail.account = async () => account;
+  f.mail.upload = async files => {
+    uploads++;
+    account = "two@example.test";
+    return files.map(({ name }) => ({ name, id: name }));
+  };
+  await f.sendDue();
+  const item = () => f.app.snapshot().outbox[0]!;
+  assert.deepEqual([f.sent, item().state, f.app.snapshot().sentToday], [[], "waiting", 0]);
+  assert.match(item().problem ?? "", /go out from one@example\.test, but Gmail was connected as two@example\.test/);
+  await f.approve();
+  await f.app.tick();
+  assert.deepEqual([f.sent, item().sender, uploads], [["jobs@example.org"], "two@example.test", 2]);
 });
 
 test("a scan in progress cannot undo a successful delivery, and undo loses after the claim", async t => {

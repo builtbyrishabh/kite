@@ -51,10 +51,11 @@ export function textProblem(item: Outgoing, { profile, clients }: Settings) {
   if (!z.email().safeParse(item.to).success || !item.proof || !profile.evidence.includes(item.proof) ||
       (item.kind === "application") !== item.attachments || (item.attachments && !item.resumeId) ||
       !!item.thread !== (!!item.sent.length || item.kind === "reply") || (item.kind === "reply" && (!item.answering || !item.originalTo)) ||
-      !item.messages.length || item.messages.length > (pitch ? 3 : 1)) return "Prepare this message again with the current address and example.";
+      item.messages.length <= item.sent.length || item.messages.length > (pitch ? 3 : 1)) return "Prepare this message again with the current address and example.";
   const allowed = [item.proof, item.label, item.title ?? "", profile.name, profile.headline, ...profile.skills];
   if (pitch) allowed.push(clients.address);
   for (const [index, { subject, body, after }] of item.messages.entries()) {
+    if (index < item.sent.length) continue; // Nobody can change it any more.
     if (!subject.trim() || !body.trim() || /[\p{Cc}\u2028\u2029]/u.test(subject) || (index ? !(after > 0) : after !== 0)) {
       return "Check each subject, message and follow-up delay.";
     }

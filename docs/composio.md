@@ -2,7 +2,7 @@
 
 Digests go to one configured address. A requested draft stays unsent. Kite sends the emails you approve, to companies and to employers, with GMAIL_SEND_EMAIL and checks their threads with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. [Applications by email](outreach.md#gmail) have to be turned on first. Kite also uses GMAIL_FETCH_EMAILS to look for separate Google failure notifications for those recipients. These checks need Gmail read access in addition to compose access. Kite uses labels, timestamps, headers and message text locally. It saves status, recipient and thread ID. For a client it also saves the sender and text of their latest reply, because you and the Writer need it for the answer. It copies no other inbound message to its database.
 
-Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes and right before each send. Until Gmail names the address, you can’t approve an email and approved ones wait. Kite then asks again every 15 minutes, also while a conversation belongs to another account. Kite saves the address with each email you approve, because [the approval covers no other sender](outreach.md#one-time-setup).
+Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes and right before each send. Until Gmail names the address, you can’t approve an email, approved ones wait and Kite reads no conversation. It then asks again every 15 minutes, also while a conversation it waits for or still checks for answers belongs to another account. Kite saves the address with each email you approve, because [the approval covers no other sender](outreach.md#one-time-setup).
 
 ## Client conversations
 
@@ -39,7 +39,7 @@ For a managed launch, pass all four environment variables to the desktop process
 
 Live mode forwards the recipient, subject and body to Composio and Gmail. The adapter checks the exact digest address. It cannot verify ownership of that address. Use an account and recipient you control.
 
-For applications and drafts, select a résumé under **You → Accounts and limits**. Kite generates a cover letter from the reviewed note. For each PDF the adapter requests a [Composio upload URL](https://docs.composio.dev/reference/v3/api-reference/files/postFilesUploadRequest), then uploads to S3 over HTTPS without forwarding the API key. A failed upload can leave a file in provider storage, but Kite submits the Gmail request only after both uploads succeed. Digests and emails to companies have no attachments.
+For applications and drafts, select a résumé under **You → Accounts and limits**. Kite generates a cover letter from the reviewed note. For each PDF the adapter requests a [Composio upload URL](https://docs.composio.dev/reference/v3/api-reference/files/postFilesUploadRequest), then uploads to S3 over HTTPS without forwarding the API key. For an approved application, Kite uploads both files first, then asks Gmail for the address and sends a single request. If the upload fails, the address has changed or you pause Kite, nothing is sent. The files can stay in provider storage, and Kite uploads them again next time. Digests and emails to companies have no attachments.
 
 ## Delivery and recovery
 
