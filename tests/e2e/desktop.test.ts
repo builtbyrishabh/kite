@@ -58,6 +58,13 @@ function workspace(t: TestContext, seed?: (store: Store) => void) {
 
 const button = (page: Page | Locator, name: string) => page.getByRole("button", { name, exact: true });
 
+// Only emails that are there when Today opens start ticked. The sample is still writing them during its first start.
+async function reopenWithEmails(page: Page) {
+  await page.getByRole("checkbox").nth(2).waitFor();
+  await page.reload();
+  await page.getByRole("heading", { name: "Emails to approve" }).waitFor();
+}
+
 async function openJob(page: Page, company: string) {
   await button(page, "Jobs").click();
   await page.getByRole("button", { name: new RegExp(`^${company} `) }).click();
@@ -477,7 +484,7 @@ test("Today sends only the emails that were ticked, keeps an unsaved edit and of
     await page.setViewportSize({ width: 820, height: 620 });
     const sent = () => page.evaluate(async () => (await window.kite.snapshot()).outbox.filter(item => item.sent.length).map(item => `${item.kind} ${item.label}`).sort());
     const card = (company: string) => page.getByRole("listitem").filter({ has: page.getByRole("checkbox", { name: company, exact: true }) });
-    await page.getByRole("heading", { name: "Emails to approve" }).waitFor();
+    await reopenWithEmails(page);
     await button(page, "Approve and send 3 emails").waitFor();
     const trellis = card("Trellis Bay");
     await trellis.getByText("hello@trellisbay.example.test", { exact: true }).waitFor();
@@ -513,6 +520,7 @@ test("the approval works by keyboard, and what is typed during a save stays", as
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
     page.on("dialog", dialog => void dialog.accept());
+    await reopenWithEmails(page);
     // Paused, so that an approved email waits instead of going out.
     await button(page, "Pause everything").press("Enter");
     await button(page, "Resume").waitFor();
@@ -538,11 +546,16 @@ test("the approval works by keyboard, and what is typed during a save stays", as
     const companies = await page.locator(".approval h3").allInnerTexts();
     await button(page, "Skip email to Juniper Weave").press("Enter");
     await page.locator(".approval").nth(Math.min(companies.indexOf("Juniper Weave"), companies.length - 2)).locator(":focus").waitFor();
+    // Trellis Bay stays in the list. The focus still goes to Undo and not to the next card.
+    const pine = page.getByRole("checkbox", { name: "Pine Relay" });
+    await pine.press("Space");
+    await button(page, "Approve and send").waitFor();
+    await pine.press("Space");
     await button(page, "Approve and send 1 email").press("Enter");
     await focused(button(page, "Undo sending to Pine Relay"));
     await page.keyboard.press("Enter");
     await page.getByText("Not sent. The email waits for you again.").waitFor();
-    assert.equal(await page.getByRole("checkbox", { name: "Pine Relay" }).isChecked(), false);
+    assert.equal(await pine.isChecked(), false);
   });
 });
 

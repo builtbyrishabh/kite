@@ -16,5 +16,9 @@ export function useFocusAfter<T extends HTMLElement>(next: (root: T, child: numb
     onFocus({ currentTarget, target }: FocusEvent<T>) {
       last.current = { element: target, child: [...currentTarget.children].findIndex(row => row.contains(target)) };
     },
+    // They moved on by themselves. What happens to the old control no longer matters.
+    onBlur({ currentTarget, relatedTarget }: FocusEvent<T>) {
+      if (relatedTarget && !currentTarget.contains(relatedTarget)) last.current = null;
+    },
   };
 }
