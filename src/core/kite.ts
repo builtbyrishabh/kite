@@ -165,7 +165,8 @@ export class Kite {
   }
 
   async #openPage(url: string | undefined) {
-    if (this.#deps.demo || !url || !safeLink(url)) throw new Error("This link is unavailable.");
+    if (this.#deps.demo) throw new Error("Sample links stay offline.");
+    if (!url || !safeLink(url)) throw new Error("This link is unavailable.");
     try { await this.#deps.open(url); }
     catch { throw new Error("Could not open the page in your browser."); }
   }
@@ -659,8 +660,9 @@ export class Kite {
         this.#db.update("opportunities", job.id, current => ({ ...current, notes: cmd.notes.trim() }));
         return;
       case "stage":
+        if (cmd.at !== undefined && (cmd.at < job.firstSeen || cmd.at > now())) throw new Error("Choose a date between the first listing and now.");
         if (cmd.stage === "new" && job.source.id === "application-record") throw new Error("This entry has no job listing to review.");
-        this.#db.update("opportunities", job.id, current => ({ ...current, stage: cmd.stage, stageAt: now() }));
+        this.#db.update("opportunities", job.id, current => ({ ...current, stage: cmd.stage, stageAt: cmd.at ?? now() }));
         if (cmd.stage !== "new") {
           for (const item of this.#db.list("outbox")) {
             if (item.kind === "application" && item.owner.id === job.id && !item.pending && ["waiting", "approved"].includes(item.state)) {

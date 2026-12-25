@@ -1,7 +1,7 @@
 import { ArrowRight, ArrowUpRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { CommunityLead } from "../core/leads.ts";
-import { TrackApplication } from "./jobs.tsx";
+import { TrackApplication } from "./openings.tsx";
 import { Empty, Section, Time, useKite } from "./ui.tsx";
 
 function Lead({ lead, index, session }: { lead: CommunityLead; index: number; session: string }) {
@@ -22,7 +22,7 @@ function Lead({ lead, index, session }: { lead: CommunityLead; index: number; se
       {lead.match.concerns.map(c => <p key={c}>{c}</p>)}
     </details>
     <div className="inline wrap">
-      <button className="button" disabled={data.demo || !!data.busy} onClick={() => void run({ type: "openResult", session, index })}>
+      <button className="button" disabled={!!data.busy} onClick={() => void run({ type: "openResult", session, index })}>
         Open original post<ArrowUpRight size={14}/>
       </button>
       <button className="link" onClick={() => setTracking(true)}>Track my response</button>

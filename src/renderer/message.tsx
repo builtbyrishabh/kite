@@ -128,7 +128,7 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: { version: strin
     event.preventDefault();
     if (!valid || busy) return;
     if (!dirty || await run({ type: "editOutgoing", id, version: item.version, messages }, "Saved. Check it again before you approve it.")) {
-      edits.hold(id, undefined);
+      edits.clear(id, edit);
     }
   }
   if (!first) return null;
