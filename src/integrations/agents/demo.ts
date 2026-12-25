@@ -1,14 +1,13 @@
 import { z } from "zod";
 import type { AgentProvider } from "../../core/ports.ts";
 import { mentionsCompany } from "../../core/opening-key.ts";
-import { historyYears, type Proposal } from "../../core/setup.ts";
-import { suggestExamples, suggestHeadline, suggestSkills } from "../../renderer/resume.ts";
+import type { Proposal } from "../../core/setup.ts";
 
 function demoBrief(text: string) {
   const lines = text.split("\n").map(line => line.trim().replace(/^[-*•]\s+/, ""))
     .filter(line => line && !line.includes("[contact omitted]"));
-  const skills = suggestSkills(text);
-  const evidence = suggestExamples(text);
+  const skills = [...new Set(text.match(/\b(?:SEO|TypeScript|Python|React|JavaScript|Figma|Excel|SQL)\b/gi))];
+  const evidence: string[] = [];
   const experience: Proposal["cv"]["experience"] = [];
   const education: string[] = [];
   let role: (typeof experience)[number] | undefined;
@@ -19,15 +18,15 @@ function demoBrief(text: string) {
     } else if (line.length <= 200 && /\b(?:engineer|developer|designer|manager|analyst|writer|consultant)\b/i.test(line) &&
         /\b(?:19|20)\d\d\b/.test(line)) {
       role = { heading: line, bullets: [] };
-    } else if (role && evidence.includes(line)) {
-      if (!role.bullets.length) experience.push(role);
-      role.bullets.push(line);
+      experience.push(role);
+    } else if (/^(?:Built|Led|Created|Designed|Reduced|Delivered|Managed|Improved) /i.test(line)) {
+      evidence.push(line);
+      role?.bullets.push(line);
     }
   }
-  const headline = suggestHeadline(text) ?? lines[0]?.slice(0, 140);
+  const headline = lines[0]?.slice(0, 140) ?? "";
   const offer = lines.find(line => /^(?:I|We) /i.test(line)) ?? evidence[0] ?? headline;
-  return { headline, years: historyYears(experience), skills, evidence, offer: offer?.slice(0, 600),
-    keywords: skills, cv: { experience, education: education.slice(0, 4) } };
+  return { headline, skills, evidence, offer, keywords: skills, cv: { experience, education } };
 }
 
 const packet = z.object({

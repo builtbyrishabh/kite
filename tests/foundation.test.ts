@@ -50,7 +50,7 @@ test("only bounded messages, approvals and briefs cross the command boundary", (
   const edit = { type: "editOutgoing", id, version, messages };
   const approval = { id, fingerprint: outgoingFingerprint(item, "account") };
   const approve = { type: "approve", items: [approval] };
-  const brief = { type: "readBrief", text: "a".repeat(60_000) };
+  const brief = { type: "readBrief", provider: "demo", text: "a".repeat(60_000) };
   for (const value of [edit, approve, brief, { type: "prospect", id: "example.test", stage: "won" }]) {
     assert.deepEqual(commands.parse(value), value);
     assert.ok(!commands.safeParse({ ...value, extra: true }).success);

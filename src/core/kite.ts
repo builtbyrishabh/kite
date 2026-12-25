@@ -300,7 +300,11 @@ export class Kite {
       case "stopOutgoing": case "prospect": case "openProspect":
         throw new Error("Not available yet.");
     }
-    if (cmd.type === "readBrief") return { proposal: await readBrief(cmd.text, this.#db.settings(), agents, signal) };
+    if (cmd.type === "readBrief") {
+      this.#progress("Recruiter is reading your brief");
+      const settings = this.#db.settings() ?? initialSettings(cmd.provider, false);
+      return { proposal: await readBrief(cmd.text, settings, agents, signal) };
+    }
     if (cmd.type === "configure") return this.#configure(cmd.settings);
     if (cmd.type === "providers") {
       this.#progress("Checking subscriptions");
