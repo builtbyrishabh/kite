@@ -137,7 +137,7 @@ export class Kite {
     if (settings?.email && (!this.#binding() || this.#db.consent() !== this.#binding())) {
       this.#db.configure({ ...settings, email: false });
       this.#db.setConsent();
-      this.#activity("Email alerts paused", "The connected account or recipient changed. Check Connections.");
+      this.#activity("Email alerts paused", "The connected account or recipient changed. Check Accounts and limits.");
     }
   }
 
@@ -174,7 +174,7 @@ export class Kite {
 
   #notify(title: string, body: string) {
     if (!this.#db.settings()?.notify) return;
-    try { this.#deps.notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See your Inbox.", true); }
+    try { this.#deps.notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See Today.", true); }
   }
 
   async #openPage(url: string | undefined) {
@@ -523,7 +523,7 @@ export class Kite {
         this.#db.setApplicationResume(cmd.file);
       });
       this.#activity(cmd.file ? "Application résumé saved" : "Application résumé removed",
-        "Review your PDF in Connections before preparing applications for approval.");
+        "Review your PDF under Accounts and limits before preparing applications for approval.");
       return;
     }
     if (cmd.type === "endConversation") {
@@ -568,7 +568,7 @@ export class Kite {
       }
       const resume = this.#db.applicationResume();
       if (cmd.email && (!resume || resume.id !== cmd.resumeId || !this.#deps.renderLetter)) {
-        throw new Error("Select a PDF résumé in Connections before preparing applications for approval.");
+        throw new Error("Select a PDF résumé under Accounts and limits before preparing applications for approval.");
       }
       let account: string | undefined;
       if (cmd.group) {
@@ -1169,7 +1169,7 @@ export class Kite {
     const { name, headline } = settings.profile;
     const { renderLetter, now } = this.#deps;
     const resume = pdfBytes.safeParse(resumeId && this.#db.resumeBytes(resumeId));
-    if (!resume.success || !renderLetter) throw new Error("Check the application résumé in Connections.");
+    if (!resume.success || !renderLetter) throw new Error("Check the application résumé under Accounts and limits.");
     const date = new Date(now()).toLocaleDateString("en-GB", { dateStyle: "long" });
     const signature = "\n\n" + name;
     const letter = pdfBytes.safeParse(await renderLetter({
@@ -1238,7 +1238,7 @@ export class Kite {
     if (!mail) throw new Error("Check your Composio configuration.");
     signal.throwIfAborted();
     const claim = `${mail.mode}-${kind}-${key}`;
-    if (!this.#db.claim(claim, label, now())) throw new Error("Already attempted. Check the delivery history in Connections.");
+    if (!this.#db.claim(claim, label, now())) throw new Error("Already attempted. Check the delivery history under Accounts and limits.");
     this.#progress(mail.mode === "live" ? "Contacting Gmail" : "Simulating Composio");
     try {
       const result = kind === "draft" ? await mail.createDraft(message, signal) : await mail.sendDigest(message, signal);

@@ -1045,6 +1045,23 @@ test("sample outreach is isolated at minimum and desktop window sizes", async t 
   });
 });
 
+test("every page fits the smallest window at 200 % zoom and its rows stay readable", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 410, height: 310 }); // 820 × 620 at 200 %
+    for (const name of ["Today", "Clients", "Jobs", "Team", "Alex"]) {
+      const place = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp("^" + name) });
+      await place.click();
+      await place.and(page.locator("[aria-current=page]")).waitFor();
+      const { wide, tall, narrow } = await page.locator("main").evaluate(main => ({
+        wide: main.scrollWidth - main.clientWidth,
+        tall: document.documentElement.scrollHeight - innerHeight,
+        narrow: [...main.querySelectorAll(".row-wrap .grow")].filter(text => text.clientWidth < 150).length,
+      }));
+      assert.deepEqual({ name, wide, tall, narrow }, { name, wide: 0, tall: 0, narrow: 0 });
+    }
+  });
+});
+
 test("outside applications stay in the pipeline without offering to apply again", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });

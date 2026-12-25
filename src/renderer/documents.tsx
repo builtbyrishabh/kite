@@ -267,7 +267,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
         <div className="inline wrap"><CopyButton text={copy.letter}/><small>{copy.letter.trim().split(/\s+/).filter(Boolean).length} words · The PDF adds your name and sign-off.</small></div>
       </>}
       {tab === "CV" && m.cv && <div className="stack">
-        <div><h2>{profile.name}</h2><p>{m.cv.headline}</p><small>{profile.cv?.contact || "No contact line in Profile"}</small></div>
+        <div><h2>{profile.name}</h2><p>{m.cv.headline}</p><small>{profile.cv?.contact || "No contact line under Business"}</small></div>
         <label>CV summary<textarea rows={3} value={copy.summary} maxLength={700} readOnly={!active || blocked}
           onChange={e => setCopy({ ...copy, summary: e.target.value })}/></label>
         <div><h3>Skills</h3><p>{m.cv.skills.join(" · ")}</p></div>
@@ -275,7 +275,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
           <ul className="bullets">{role.bullets.map((b, j) => <li key={j}>{b}</li>)}</ul></div>)}
         {!!m.cv.projects.length && <div><h3>Selected work</h3><ul className="bullets">{m.cv.projects.map((p, i) => <li key={i}>{p}</li>)}</ul></div>}
         {!!m.cv.education.length && <div><h3>Education</h3>{m.cv.education.map((e, i) => <p key={i}>{e}</p>)}</div>}
-        <small>These details come from Profile. Update them there, then prepare a new CV.</small>
+        <small>These details come from Business. Update them there, then prepare a new CV.</small>
       </div>}
       {tab === "Form answers" && m.request.questions.map((q, i) => {
         const answer = copy.answers[i]!;

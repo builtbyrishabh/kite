@@ -95,7 +95,7 @@ button.state:hover { background: #dceaf4; }
 .stop { max-width: min(60%, 420px); }
 .spinner { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-main { flex: 1; overflow-y: auto; min-height: 0; }
+main { position: relative; flex: 1; overflow-y: auto; min-height: 0; }
 .content { max-width: 1280px; margin: auto; padding: 23px var(--edge) 32px; }
 .narrow { max-width: 790px; margin: 0 auto; }
 .heading { margin: 8px 0 27px; justify-content: space-between; gap: 16px; }
