@@ -119,7 +119,7 @@ export function initialSettings(provider: string, sample: boolean): Settings {
   return {
     clients: sample ? {
       ...defaultClients(), enabled: true, offer: "I build AI search tools and dashboards for software teams.",
-      keywords: ["TypeScript", "AI", "Next.js"], address: "42 Kite Lane, Example City, IN 000000",
+      keywords: ["TypeScript", "AI", "Next.js"], address: "42 Kite Lane, Example City, IN 000000", perDay: 4,
     } : defaultClients(),
     boards: [], communities: sample ? ["forhire", "remotejobs"] : [],
     profile: {
@@ -251,6 +251,7 @@ export type Conversation = {
 export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sources" | "total" | "added"> {
   id: string;
   ready: number;
+  byHand?: number; // Of the ready ones, messages that the user sends
   held: number;
   full?: boolean; // So many emails were unsent that no further company was started
   collected?: boolean; // Without a postal address, Kite saved the companies and went no further

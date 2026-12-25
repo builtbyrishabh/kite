@@ -26,18 +26,22 @@ Turn on client finding, describe your offer and add keywords. Kite then looks fo
 Under Specialists, Researcher needs access to public pages and your profile. Writer and Reviewer also need your confirmed examples. If access is missing, Kite names it and stops before the first request.
 
 1. Kite reads public launch and hiring posts. A company needs one of your keywords in a post from the last 45 days. Kite skips excluded companies and companies in your pipeline. One domain is one company, so the app, the documentation and the jobs page of a company never lead to a second email.
-2. It reads the home page and up to four more pages of the company’s own website. If Kite isn’t sure, it holds the company. No model is used up to this point. A company passes if all of this is true:
-   - The website is theirs. Its domain is the company’s name, or the name stands alone in the title or the copyright line. The domain isn’t parked or for sale.
-   - It lists a general address such as hello@ on its own domain. An address on a jobs page doesn’t count.
-   - No page asks senders to leave out sales messages.
-   - A line says where the company itself is, such as its address, its register entry or “We are based in Austin, Texas”. Customers, events and open roles don’t count. No page points to a second country.
-   - Nobody there got an email from Kite before or refused one.
-3. Researcher describes one likely need. The quote for the need must appear word for word on the website, and the quote for the country must be about the company’s own address or register. Writer drafts one email and up to two follow-ups from one confirmed example. Each follow-up proposes one thing you could deliver. Reviewer checks every text. One rewrite is allowed.
-4. Each email waits for your approval. Kite adds your name, headline and postal address, and tells the company how to say no.
+2. It reads the home page and up to four more pages of the company’s own website. No model is used up to this point. Kite holds a company if one of these is true:
+   - The website may not be theirs. Its domain has to be the company’s name, or the name has to stand alone in the title or the copyright line. The domain can’t be parked or for sale.
+   - A page asks senders to leave out sales messages.
+   - A page points to a country that Kite doesn’t write to, or to more than one country.
+   - Somebody there already got a message or refused one.
+3. Kite may email a company that passes if both of these are true. If not, it prepares a message to send yourself.
+   - The website lists a general address such as hello@ on its own domain. An address doesn’t count if its page, its heading or its own line gives it to applicants, existing clients, press or support.
+   - A line says where the company itself is, such as its address, its register entry or “We are based in Austin, Texas”. Customers, investors, events and open roles don’t count.
+4. Researcher describes one likely need. The quote for the need must appear word for word on the website, and the quote for the country must be about the company’s own address or register. Writer drafts one email and up to two follow-ups from one confirmed example. Each follow-up proposes one thing you could deliver. Reviewer checks every text. One rewrite is allowed.
+5. Each email waits for your approval. Kite adds your name, headline and postal address, and tells the company how to say no.
 
-Kite starts up to five companies in 24 hours, three by default. A failed attempt counts. A company held before the research does not. While five or more first emails are unsent, Kite starts no further company. A held company shows the reason and a page to open, so you can write to them yourself.
+A message to send yourself passes the same checks. It has at most 80 words, no follow-ups, and ends with your name and headline. Copy it, open their contact page and send it. Then choose **I sent it**, so that Kite never emails them as well. Kite never opens a page by itself or submits a form. A message that waits for more than 14 days is written again, or closed if the company’s post is more than 45 days old.
 
-If a website can’t be read or a specialist fails, Kite tries again a day later. After a second failure it holds the company. **Try again** starts over at any time, unless Kite is working on the company or its email waits for you. Kite closes a company it hasn’t started when its post is more than 45 days old.
+Kite starts up to five companies in 24 hours, three by default. At equal score, companies that Kite can email come first. A failed attempt counts. A company held before the research does not. Kite starts no further company while five or more messages are unsent. This counts emails and answers that wait for your approval, approved emails, follow-ups that are due and messages to send yourself. A held company shows the reason and a page to open, so you can write to them yourself.
+
+If the home, contact or legal page can’t be read or a specialist fails, Kite tries again a day later. After a second failure it holds the company. **Try again** starts over at any time, unless Kite is working on the company or its email waits for you. Kite closes a company it hasn’t started when its post is more than 45 days old.
 
 Kite emails companies in the United States, Canada, New Zealand, Ireland, France and Norway. In the United Kingdom, the website must show that the company is Ltd, PLC or LLP. The [rules and their sources](../src/core/clients/qualify.ts) are not legal advice. Check the law that applies to you.
 

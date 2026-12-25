@@ -41,6 +41,22 @@ export function suppress(store: Store, to: string, status: "optout" | "bounced",
   if (domain && status === "optout") store.suppress(domain, status, at);
 }
 
+const byHand = "Written by the user";
+
+// A company that the user wrote to gets no first email from Kite.
+export function recordContact(store: Store, domain: string, at: number) {
+  store.suppress("first:" + domain, byHand, at);
+}
+
+// An earlier contact by email stays.
+export function undoContact(store: Store, domain: string) {
+  store.release("first:" + domain, byHand);
+}
+
+export function contacted(store: Store, domain: string) {
+  return store.suppressed([domain, "first:" + domain]);
+}
+
 export async function readConversation(store: Store, item: Outgoing, mail: MailAdapter, signal: AbortSignal,
   now: () => number, event: (event: OutboxEvent) => void) {
   let result: ThreadState | undefined;
