@@ -2,9 +2,17 @@
 
 Digests go to one configured address. A requested draft stays unsent. A separate [outreach permission](outreach.md) enables sending new reviewed applications with GMAIL_SEND_EMAIL and checking their threads with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. Kite also uses GMAIL_FETCH_EMAILS to look for separate Google failure notifications for those recipients. These checks need Gmail read access in addition to compose access. Kite uses labels, timestamps, headers and snippets locally. It saves status, recipient and thread ID without copying inbound messages to its database.
 
+## Client conversations
+
+Client outreach can go without files. Core still requires both PDFs before sending a job application. For a plain-text reply, Kite sends the thread ID, one recipient and the message text to `GMAIL_REPLY_TO_THREAD`. Composio supplies the reply subject and quotes the latest delivered message. Kite disables automatic signatures. A reply gets one request, a 20-second timeout and no redirects or retries.
+
+The [archived toolkit catalog](https://github.com/ComposioHQ/composio/blob/1ac8d8a66b81c34bafdbce6a00cee05ce04ab79b/docs/public/data/toolkits.json#L17-L244) lists both thread tools in `20261208_00`. The [Gmail tool reference](https://docs.composio.dev/toolkits/gmail.md) lists the arguments and outer result fields. It does not specify the reply receipt inside `data` or provide a versioned argument schema. Kite accepts a Gmail message ID and matching thread ID. Anything else leaves the reply unconfirmed. Check Sent before trying again.
+
+The thread tool has no documented full-body option. Kite reads the available snippet, which can be incomplete, without fetching individual messages. It removes marked quotations and limits the latest inbound text to 8,000 characters. It checks all pages for stop requests, even when a newer message exists. Delivery failures take priority. In the job pipeline a stop request moves the application to declined.
+
 ## Try it offline
 
-`createComposio()` uses an in-memory emulator. Both modes build the same HTTP request, including the pinned Gmail toolkit version, and parse the response through the same code. The emulator checks the request and returns synthetic IDs starting with `demo-`. It never calls Gmail or Composio.
+`createComposio()` uses an in-memory emulator. Both modes build the same HTTP request, including the pinned Gmail toolkit version, and parse the response through the same code. The emulator checks the request and returns synthetic IDs starting with `demo-`. Reading a demo thread always returns the same fictional inquiry. The emulator never calls Gmail or Composio.
 
 Run `node --test tests/composio.test.ts` after installing dependencies. Tests intercept live-mode requests locally to check their exact JSON, cancellation, recipient restrictions, malformed responses and ambiguous writes. These tests do not verify a specific Gmail account or its permissions.
 

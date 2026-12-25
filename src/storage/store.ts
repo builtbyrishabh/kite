@@ -1,8 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
-import type { Conversation, Outreach, Activity, Chat, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
+import type { Prospect } from "../core/clients/model.ts";
+import type { Outgoing } from "../core/outbox.ts";
+import type { ClientRun, Conversation, Outreach, Activity, Chat, MailHold, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
 import { readSettings, settingsSchema } from "../core/model.ts";
+import { fingerprint } from "../core/review.ts";
 
-type Records = { conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat };
+type Records = {
+  prospects: Prospect; outbox: Outgoing; client_runs: ClientRun;
+  conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat; mail_holds: MailHold;
+};
 type Table = keyof Records;
 
 const availableDraft = `NOT EXISTS (SELECT 1 FROM automatic_drafts WHERE id = ?)
@@ -19,8 +25,10 @@ export class Store {
       CREATE TABLE IF NOT EXISTS outreach (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS application_resume (id TEXT PRIMARY KEY, name TEXT NOT NULL, pdf BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS group_stops (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS opportunities (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS mail_holds (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS scans (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS notices (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS activity (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -33,6 +41,31 @@ export class Store {
       UPDATE deliveries SET status='unknown' WHERE status='pending';
       UPDATE scans SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
     `);
+    this.#holdEarlierMail();
+    if (Number(this.#db.prepare("PRAGMA user_version").get()?.user_version) < 2) {
+      this.atomic(() => this.#db.exec(`
+        CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS client_runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS suppressions (key TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
+        PRAGMA user_version = 2;
+      `));
+    }
+    this.#db.exec("UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running'");
+  }
+
+  // Earlier versions kept an unknown email without holding its opening. Run once, so a released hold stays released.
+  #holdEarlierMail() {
+    if (this.#db.prepare("PRAGMA user_version").get()?.user_version) return;
+    this.atomic(() => {
+      const unknown = new Set(this.#db.prepare("SELECT key FROM deliveries WHERE key LIKE 'outreach-email-%' AND status='unknown'")
+        .all().map(row => row.key));
+      for (const job of unknown.size ? this.list("opportunities") : []) {
+        // Openings can share an address. Any of them with a draft may be the one Kite emailed.
+        if (job.draft && job.invitation && unknown.has("outreach-email-" + fingerprint(job.invitation.toLowerCase()))) this.holdMail(job);
+      }
+      this.#db.exec("PRAGMA user_version = 1");
+    });
   }
 
   close() { this.#db.close(); }
@@ -63,6 +96,33 @@ export class Store {
     const id = "id" in value ? value.id : crypto.randomUUID();
     this.#db.prepare(`INSERT INTO ${table}(id,data) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`)
       .run(id, JSON.stringify(value));
+  }
+
+  update<T extends Table>(table: T, id: string, change: (current: Records[T]) => Records[T]) {
+    const write = () => {
+      const current = this.get(table, id);
+      if (!current) return;
+      const next = change(current);
+      if ("id" in next && next.id !== id) throw new Error("Cannot change a record ID.");
+      this.#db.prepare(`UPDATE ${table} SET data=? WHERE id=?`).run(JSON.stringify(next), id);
+      return next;
+    };
+    return this.#db.isTransaction ? write() : this.atomic(write);
+  }
+
+  suppress(key: string, reason: string, at: number) {
+    this.#db.prepare("INSERT OR IGNORE INTO suppressions(key,reason,at) VALUES(?,?,?)").run(key, reason, at);
+  }
+
+  suppressed(keys: readonly string[]) {
+    const check = this.#db.prepare("SELECT 1 FROM suppressions WHERE key=?");
+    return keys.some(key => check.get(key));
+  }
+
+  sentToday(now: number) {
+    return Number(this.#db.prepare(`SELECT COUNT(*) AS count FROM deliveries
+      WHERE key LIKE 'outreach-%' AND key NOT LIKE 'outreach-social-%' AND key NOT LIKE 'outreach-group-%'
+      AND status IN ('confirmed','simulated') AND at > ?`).get(now - 86_400_000)?.count);
   }
 
   get<T extends Table>(table: T, id: string): Records[T] | undefined {
@@ -99,6 +159,23 @@ export class Store {
 
   allow(value: Outreach) {
     this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
+  }
+
+  // Keep the role as listed when Kite wrote. A later update can rename it.
+  holdMail({ id, company, title, url, applyUrl }: Opportunity) {
+    this.put("mail_holds", { id, company, title, url, applyUrl });
+  }
+
+  releaseMail(id: string) {
+    return this.#db.prepare("DELETE FROM mail_holds WHERE id=?").run(id).changes === 1;
+  }
+
+  stopReplies(id: string) {
+    this.#db.prepare("INSERT OR IGNORE INTO group_stops VALUES(?)").run(id);
+  }
+
+  repliesStopped(id: string) {
+    return Boolean(this.#db.prepare("SELECT 1 FROM group_stops WHERE id=?").get(id));
   }
 
   lastAttempt(prefix: string) {

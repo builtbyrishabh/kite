@@ -1,5 +1,4 @@
 import type { Listing } from "./ports.ts";
-import type { Opportunity } from "./model.ts";
 
 export function clean(s: string) {
   return s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\d+#]+/gu, " ").trim();
@@ -43,7 +42,9 @@ function permalink(raw: string) {
   return url.href;
 }
 
-export function existingOpening(input: Pick<Listing, "company" | "title" | "url" | "applyUrl">, jobs: Opportunity[]) {
+type Role = Pick<Listing, "company" | "title" | "url" | "applyUrl">;
+
+export function existingOpening<T extends Role>(input: Role, jobs: T[]) {
   const links = [input.url, input.applyUrl].map(v => v && permalink(v)).filter(Boolean);
   if (links.length) {
     const exact = jobs.find(job => links.includes(permalink(job.url) ?? "") ||

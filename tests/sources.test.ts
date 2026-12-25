@@ -169,7 +169,7 @@ test("Remotive parses explicit monthly pay and avoids refetching for six hours",
   assert.equal(calls, 2);
 });
 
-function thread(freelance: boolean, comments: string[]) {
+function thread(freelance: boolean, comments: (string | null)[]) {
   const title = freelance ? "Ask HN: Freelancer? Seeking freelancer? (January 2027)" : "Ask HN: Who is hiring? (January 2027)";
   const author = freelance ? "community" : "whoishiring";
   return hackerNews("IN", freelance).read(async url => {
@@ -245,4 +245,18 @@ test("an extra public search sends its phrase once and preserves the other feed 
   assert.equal(urls.length, 1);
   assert.deepEqual([...urls[0]!.searchParams], [["country", "IN"], ["q", "C++"], ["sort", "recent"], ["ai_training", "hide"]]);
   assert.deepEqual(createSources(options).map(x => x.id), original.map(x => x.id));
+});
+
+test("both Hacker News job feeds skip deleted comments", async () => {
+  for (const freelance of [true, false]) assert.deepEqual(await thread(freelance, [null]), []);
+});
+
+test("Hacker News job feeds reject malformed search hits even beside a valid thread", async () => {
+  for (const freelance of [true, false]) {
+    const title = freelance ? "Ask HN: Freelancer? Seeking freelancer? (January 2027)" : "Ask HN: Who is hiring? (January 2027)";
+    const author = "whoishiring";
+    await assert.rejects(hackerNews("IN", freelance).read(async url => url.includes("search_by_date")
+      ? { hits: [null, { title, author, objectID: "42", created_at_i: Math.floor(Date.now() / 1000) }] }
+      : { id: 42, title, author, children: [] }));
+  }
 });

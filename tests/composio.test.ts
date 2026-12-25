@@ -18,7 +18,7 @@ const packet: Mail = { ...application, attachments: [
   { name: "Applicant-Cover-Letter.pdf", bytes: samplePDF() },
 ] };
 
-test("the default adapter exercises both mail operations without network access", async t => {
+test("the emulator sends, drafts and reads a deterministic reply without network access", async t => {
   const network = t.mock.method(globalThis, "fetch", async () => { throw new Error("Offline"); });
   const adapter = createComposio();
   assert.equal(adapter.mode, "emulator");
@@ -27,6 +27,13 @@ test("the default adapter exercises both mail operations without network access"
   assert.match(sent.id, /^demo-message-/);
   assert.match(draft.id, /^demo-draft-/);
   assert.match(draft.threadId ?? "", /^demo-thread-/);
+  const { threadId } = await adapter.sendOutreach!(application, signal);
+  assert.ok(threadId);
+  const state = await adapter.readThread!(threadId, signal);
+  assert.equal(state.status, "reply");
+  assert.ok(state.latest?.text);
+  assert.deepEqual(await adapter.readThread!(threadId, signal), state);
+  assert.equal((await adapter.reply!(threadId, application, signal)).threadId, threadId);
   assert.equal(network.mock.callCount(), 0);
 });
 
@@ -82,6 +89,10 @@ test("invalid settings, header injection, unauthorized recipients and cancellati
   await assert.rejects(adapter.createDraft({ ...application, subject: "Hi\r\nBcc: other@example.com" }, signal), /subject/);
   await assert.rejects(adapter.createDraft({ ...application, to: "a@example.com,b@example.com" }, signal), /address/);
   await assert.rejects(adapter.sendDigest(digest, AbortSignal.abort()), /Cancelled/);
+  await assert.rejects(adapter.reply!("abc", application, AbortSignal.abort()), /Cancelled/);
+  await assert.rejects(adapter.reply!("demo-thread-1", application, signal));
+  await assert.rejects(adapter.reply!("abc", packet, signal));
+  await assert.rejects(adapter.readThread!("abc", AbortSignal.abort()));
   assert.equal(network.mock.callCount(), 0);
 });
 
@@ -97,10 +108,12 @@ test("unconfirmed actions never claim success, leak provider errors, or retry", 
   const adapter = createComposio(options);
   for (const failure of failures) {
     const network = t.mock.method(globalThis, "fetch", async () => failure());
-    await assert.rejects(adapter.createDraft(application, signal), {
-      message: "Mail action unconfirmed. Check Gmail before trying again.",
-    });
-    assert.equal(network.mock.callCount(), 1);
+    const unconfirmed = { message: "Mail action unconfirmed. Check Gmail before trying again." };
+    await assert.rejects(adapter.createDraft(application, signal), unconfirmed);
+    await assert.rejects(adapter.reply!("abc", application, signal), unconfirmed);
+    await assert.rejects(adapter.sendOutreach!(application, signal), unconfirmed);
+    await assert.rejects(adapter.readThread!("abc", signal), { message: "Thread unavailable." });
+    assert.equal(network.mock.callCount(), 4);
     network.mock.restore();
   }
 });
@@ -131,11 +144,10 @@ test("outreach uses a separate send operation and can check the resulting thread
     assert.ok(request.url.endsWith("GMAIL_FETCH_MESSAGE_BY_THREAD_ID"));
     return Response.json({ successful: true, data: { messages: [{ labelIds: args.thread_id === "abc" ? ["INBOX"] : ["SENT"] }] } });
   });
-  await assert.rejects(adapter.sendOutreach!(application, signal), /Missing résumé/);
   assert.equal((await adapter.sendOutreach!(packet, signal)).threadId, "abc");
-  assert.equal(await adapter.threadStatus!("abc", signal), "reply");
-  assert.equal(await adapter.threadStatus!("def", signal), "none");
-  await assert.rejects(adapter.threadStatus!("invalid", signal));
+  assert.equal((await adapter.readThread!("abc", signal)).status, "reply");
+  assert.equal((await adapter.readThread!("def", signal)).status, "none");
+  await assert.rejects(adapter.readThread!("invalid", signal));
 });
 
 test("a screening request supersedes an automatic receipt in either thread order", async t => {
@@ -145,7 +157,7 @@ test("a screening request supersedes an automatic receipt in either thread order
   const next = { labelIds: ["INBOX"], sender: "no-reply@example.test", subject: "One step left" };
   let messages: unknown[] = [receipt, { ...next, labelIds: ["SENT"] }];
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages } }));
-  const status = () => adapter.threadStatus!("abc", signal);
+  const status = async () => (await adapter.readThread!("abc", signal)).status;
   assert.equal(await status(), "acknowledged");
   messages = [receipt, next];
   assert.equal(await status(), "screening");
@@ -206,4 +218,95 @@ test("a failed second upload or unsafe storage address never creates a partial G
   assert.equal(uploads, 2);
   await assert.rejects(adapter.sendDigest({ ...packet, to: digest.to }, signal), /cannot include files/);
   assert.equal(network.mock.callCount(), 5);
+});
+
+test("plain outreach and replies use one addressed write each and confirm the correct thread", async t => {
+  const requests: Request[] = [];
+  const thread = "19bf77729bcb3a44";
+  t.mock.method(globalThis, "fetch", async (request: Request) => {
+    requests.push(request);
+    return Response.json({ successful: true, error: null, data: JSON.stringify({
+      response_data: { id: "abc", threadId: requests.length > 2 ? "def" : thread, labelIds: ["SENT"] },
+    }) });
+  });
+  const adapter = createComposio(options);
+  await adapter.sendOutreach!(application, signal);
+  assert.deepEqual(await adapter.reply!(thread, application, signal), { id: "abc", threadId: thread });
+  assert.equal(requests.length, 2);
+  for (const [index, request] of requests.entries()) {
+    assert.equal(request.method, "POST");
+    assert.equal(request.redirect, "error");
+    assert.equal(request.url, "https://backend.composio.dev/api/v3/tools/execute/" +
+      (index ? "GMAIL_REPLY_TO_THREAD" : "GMAIL_SEND_EMAIL"));
+    assert.deepEqual(await request.json(), {
+      version: "20261208_00", user_id: options.userId, connected_account_id: options.connectedAccountId,
+      arguments: { user_id: "me", recipient_email: application.to, is_html: false, include_signature: false,
+        ...(index ? { thread_id: thread, message_body: application.body } : { subject: application.subject, body: application.body }) },
+    });
+  }
+  await assert.rejects(adapter.reply!(thread, application, signal), /unconfirmed/);
+  assert.equal(requests.length, 3);
+});
+
+test("thread reads select the newest human message across pages and remove quoted history", async t => {
+  const adapter = createComposio(options);
+  const inbound = { labelIds: ["INBOX"], messageId: "a1", messageTimestamp: "2026-04-01T10:00:00Z" };
+  const requests: unknown[] = [];
+  t.mock.method(globalThis, "fetch", async (request: Request) => {
+    requests.push((await request.json()).arguments);
+    const data = requests.length === 1 ? { nextPageToken: "more", messages: [
+      { ...inbound, snippet: "Earlier" },
+      { ...inbound, internalDate: "1900000000000", labelIds: ["SENT"], snippet: "Reply no" },
+      { ...inbound, internalDate: "1900000000000", subject: "Automatic reply: Interview", snippet: "Away" },
+    ] } : { messages: [
+      { ...inbound, messageId: "a2", internalDate: "1800000000000",
+        snippet: "Can we talk?\r\nOn Tue, Alex <alex@example.test> wrote:\r\n> Reply no to unsubscribe" },
+      { ...inbound, snippet: "Earlier still" },
+    ] };
+    return Response.json({ successful: true, data });
+  });
+  assert.deepEqual(await adapter.readThread!("abc", signal), {
+    status: "reply", latest: { id: "a2", at: 1800000000000, text: "Can we talk?" },
+  });
+  assert.deepEqual(requests, [{ thread_id: "abc", user_id: "me" }, { thread_id: "abc", user_id: "me", page_token: "more" }]);
+});
+
+test("opt-outs outrank declines and replies, but never bounces or our quoted footer", async t => {
+  const adapter = createComposio(options);
+  const message = { labelIds: ["INBOX"], id: "ab", messageTimestamp: "2026-04-01T10:00:00Z" };
+  const messages = [{ ...message, snippet: "Please reply no if unsure." }];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages } }));
+  const read = () => adapter.readThread!("abc", signal);
+  assert.equal((await read()).status, "reply");
+  messages.push({ ...message, messageTimestamp: "unknown", snippet: "Newer?" });
+  assert.deepEqual(await read(), { status: "reply" });
+  messages.pop();
+  for (const snippet of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again", "NO!", "No, thanks."]) {
+    messages[0]!.snippet = snippet + "\n> Reply no";
+    assert.equal((await read()).status, "optout");
+  }
+  messages.push({ ...message, snippet: "We decided not to proceed." }, { ...message, snippet: "Yes" });
+  assert.equal((await read()).status, "optout");
+  const bounce = { ...message, sender: "postmaster@example.test", snippet: "Undeliverable" };
+  messages.push(bounce);
+  assert.equal((await read()).status, "bounced");
+  messages.splice(0, messages.length, { ...message, snippet: "x".repeat(9000) + " remove me" });
+  assert.deepEqual(await read(), { status: "optout",
+    latest: { id: "ab", at: Date.parse(message.messageTimestamp), text: "x".repeat(8000) } });
+});
+
+test("missing labels, malformed headers and repeated page tokens fail without exposing mail", async t => {
+  const adapter = createComposio(options);
+  const privateText = "Private message";
+  const responses = [
+    { messages: [{ snippet: privateText }] },
+    { messages: [{ payload: { headers: [{ name: "Subject", value: [privateText] }] } }] },
+    { messages: [], nextPageToken: "same" },
+  ];
+  let page = responses[0];
+  const network = t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: page }));
+  for (page of responses) {
+    await assert.rejects(adapter.readThread!("abc", signal), { message: "Thread unavailable." });
+  }
+  assert.equal(network.mock.callCount(), 4);
 });
