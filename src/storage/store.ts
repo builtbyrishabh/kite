@@ -120,6 +120,14 @@ export class Store {
     return keys.some(key => check.get(key));
   }
 
+  releaseContact(domain: string) {
+    this.#db.prepare("DELETE FROM suppressions WHERE key=?").run("first:" + domain);
+  }
+
+  hasDelivery(key: string) {
+    return !!this.#db.prepare("SELECT 1 FROM deliveries WHERE key=?").get(key);
+  }
+
   sentToday(now: number) {
     return Number(this.#db.prepare(outreachAttempts).get(now)?.count);
   }

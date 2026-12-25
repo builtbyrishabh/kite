@@ -1,4 +1,4 @@
-import { outgoingFingerprint } from "./outbox.ts";
+import { Outbox, outgoingFingerprint, recipientKeys, selectExample, type Outgoing, type OutboxEvent } from "./outbox.ts";
 import { qualifyGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { AttachmentError } from "./ports.ts";
@@ -89,7 +89,7 @@ export class Kite {
   #db: Store;
   #controller?: AbortController;
   #busy = "";
-  #sending = "";
+  #outbox: Outbox;
   #active?: Role;
   #providers: Snapshot["providers"];
   #session: SourceSession;
@@ -97,6 +97,20 @@ export class Kite {
   constructor({ connections, ...deps }: Dependencies) {
     this.#deps = deps;
     this.#db = deps.store;
+    this.#outbox = new Outbox({
+      store: deps.store, now: deps.now, agents: deps.agents, hold: deps.demo ? 0 : 600_000, changed: deps.changed,
+      mailbox: () => ({ mail: deps.mail, binding: deps.mail?.mode === "emulator" ? "emulator" : this.#binding() }),
+      valid: item => item.owner.type === "opening" ? this.#validApplication(item) : !!this.#db.settings()?.clients.enabled,
+      attachments: (item, signal) => this.#attachments(this.#get(item.owner.id), this.#db.settings()!,
+        item.messages[0]!.body, item.resumeId, signal),
+      claim: item => {
+        if (item.owner.type === "opening") this.#db.holdMail(this.#get(item.owner.id));
+      },
+      failed: item => {
+        if (item.owner.type === "opening") this.#db.releaseMail(item.owner.id);
+      },
+      event: event => this.#outboxEvent(event),
+    });
     this.#session = new SourceSession(connections);
     this.#providers = deps.agents.map(({ id, name }) => ({ id, name, ready: false, message: "Connection not checked" }));
     const settings = this.#db.settings();
@@ -139,14 +153,12 @@ export class Kite {
     return this.#db.update("opportunities", job.id, current => ({ ...job, saved: current.saved }));
   }
 
-  #outbox(settings?: Settings): Snapshot["outbox"] {
-    const binding = this.#deps.mail?.mode === "emulator" ? "emulator" : this.#binding();
-    return this.#db.list("outbox").map(item => {
-      const fingerprint = outgoingFingerprint(item, binding);
-      const canApprove = !!binding && item.state === "waiting" && item.review?.verdict === "pass" &&
-        item.review.fingerprint === fingerprint && (item.kind !== "pitch" || !!settings?.clients.address);
-      return { ...item, fingerprint, canApprove };
-    });
+  #outboxEvent({ item, type, at }: OutboxEvent) {
+    if (item.owner.type !== "opening" || type !== "sent") return;
+    this.#db.releaseMail(item.owner.id);
+    this.#db.update("opportunities", item.owner.id, job => ({ ...job, stage: "applied", stageAt: at,
+      sentThread: item.thread ? { id: item.thread, binding: this.#binding()!, to: item.to } : undefined }));
+    this.#activity("Application sent", item.label + " · Gmail accepted the résumé and cover letter.");
   }
 
   #sources(settings: Settings) {
@@ -158,6 +170,8 @@ export class Kite {
     const settings = this.#db.settings();
     const permission = this.#db.outreach();
     const scans = this.#db.list("scans", 20);
+    const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings));
+    const sending = outbox.find(item => item.pending && item.owner.type === "opening")?.owner.id;
     const nextScan = permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now());
     const jobs = this.#db.list("opportunities").sort(rank);
     const activity = this.#db.list("activity", 100);
@@ -176,13 +190,13 @@ export class Kite {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
       jobs, scans, inbox: this.#db.list("notices", 80), activity,
       team: teamActivity(activity, this.#busy, this.#active, nextScan), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
-      prospects: this.#db.list("prospects"), outbox: this.#outbox(settings), clientRun: this.#db.list("client_runs", 1)[0],
+      prospects: this.#db.list("prospects"), outbox, clientRun: this.#db.list("client_runs", 1)[0],
       discovery: this.#session.snapshot(now()),
       chat: this.#db.list("chat", 40), providers: this.#providers,
       busy: this.#busy, nextScan,
       deliveries: this.#db.deliveries(),
       // An email still on its way has no outcome to check yet.
-      mailHolds: this.#db.list("mail_holds").map(hold => hold.id).filter(id => id !== this.#sending),
+      mailHolds: this.#db.list("mail_holds").map(hold => hold.id).filter(id => id !== sending),
       applicationResume: this.#db.applicationResume(),
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
@@ -196,7 +210,7 @@ export class Kite {
     };
   }
 
-  get busy() { return Boolean(this.#controller); }
+  get busy() { return Boolean(this.#controller) || this.#outbox.busy; }
 
   changeSources(connections: SourceConnections) {
     this.#session = new SourceSession(connections);
@@ -208,6 +222,7 @@ export class Kite {
     if (settings?.email) this.#db.configure({ ...settings, email: false });
     this.#db.setConsent();
     this.#db.allow({ ...this.#db.outreach(), email: undefined });
+    this.#outbox.cancel();
     this.#deps.mailboxId = mailboxId;
     this.#deps.mail = mail;
     this.#deps.recipient = recipient;
@@ -221,6 +236,7 @@ export class Kite {
   }
 
   async tick() {
+    await this.#outbox.sendDue();
     if (this.#session.expire(this.#deps.now())) this.#deps.changed();
     if (this.#controller) return;
     const settings = this.#db.settings();
@@ -229,7 +245,7 @@ export class Kite {
     if (due !== null && due <= this.#deps.now()) await this.act({ type: "scan" });
   }
 
-  cancel() { this.#controller?.abort(); }
+  cancel() { this.#controller?.abort(); this.#outbox.cancel(); }
 
   async act(input: unknown): Promise<ActionResult> {
     const parsed = commands.safeParse(input);
@@ -273,6 +289,16 @@ export class Kite {
     const changed = fingerprint(previous?.profile ?? null) !== fingerprint(settings.profile);
     const reviewChanged = changed || fingerprint(previous?.agents.reviewer ?? null) !== fingerprint(settings.agents.reviewer);
     this.#db.atomic(() => {
+      if (reviewChanged || previous?.clients.address !== settings.clients.address ||
+          previous?.clients.enabled !== settings.clients.enabled) {
+        this.#outbox.cancel();
+        for (const item of this.#db.list("outbox")) {
+          if (!item.pending && ["approved", "waiting", "active"].includes(item.state) &&
+              (reviewChanged || item.kind !== "application")) {
+            this.#db.put("outbox", { ...item, state: "stopped", stopped: "Your profile or permissions changed." });
+          }
+        }
+      }
       this.#db.configure(settings);
       if (previous && previous.profile.name !== settings.profile.name) this.#db.setApplicationResume(null);
       this.#db.setConsent(settings.email ? this.#binding() : undefined);
@@ -301,8 +327,12 @@ export class Kite {
       return;
     }
     switch (cmd.type) {
-      case "findClients": case "approve": case "undo": case "editOutgoing": case "reviewOutgoing":
-      case "stopOutgoing": case "prospect": case "openProspect": case "readBrief":
+      case "approve": return this.#outbox.approve(cmd.items);
+      case "undo": return this.#outbox.undo(cmd.id);
+      case "editOutgoing": return this.#outbox.edit(cmd.id, cmd.version, cmd.messages);
+      case "reviewOutgoing": return this.#outbox.review(cmd.id, cmd.version, signal);
+      case "stopOutgoing": return this.#outbox.stop(cmd.id);
+      case "findClients": case "prospect": case "openProspect": case "readBrief":
         throw new Error("Not available yet.");
     }
     if (cmd.type === "configure") return this.#configure(cmd.settings);
@@ -365,6 +395,7 @@ export class Kite {
       return;
     }
     if (cmd.type === "applicationResume") {
+      this.#outbox.cancel();
       this.#db.atomic(() => this.#db.setApplicationResume(cmd.file));
       this.#activity(cmd.file ? "Application résumé saved" : "Application résumé removed",
         "Automatic applications are off. Review your PDF in Connections before enabling them.");
@@ -386,6 +417,7 @@ export class Kite {
       return;
     }
     if (cmd.type === "outreach") {
+      if (!cmd.email) this.#outbox.cancel();
       const binding = this.#binding();
       const { chat, mail } = this.#deps;
       if (cmd.email && (demo || !binding || !mail?.sendOutreach || !this.#deps.mailboxId)) {
@@ -678,7 +710,10 @@ export class Kite {
   async #write(job: Opportunity, settings: Settings, signal: AbortSignal, revise = false) {
     if (stale(job, this.#deps.now()) || job.stage === "closed" || !job.matches.length) throw new Error("This opening is no longer an active match.");
     this.#progress(`Writer is preparing a note for ${job.company}`, "writer");
-    job.draft = await writeDraft(job, settings, this.#deps.agents, signal, revise);
+    const evidence = settings.profile.evidence;
+    const proof = revise ? job.draft?.proof : evidence.length && selectExample(evidence, [job.title, job.description, ...job.skills].join(" "));
+    const limited = proof ? { ...settings, profile: { ...settings.profile, evidence: [proof] } } : settings;
+    job.draft = await writeDraft(job, limited, this.#deps.agents, signal, revise);
     if (job.hold && !job.hold.question && !job.hold.request.brief && !job.hold.request.fact &&
       !job.hold.request.questions.length && !job.materials) delete job.hold;
     delete job.review;
@@ -771,6 +806,11 @@ export class Kite {
       if (!thread) continue;
       try {
         const status = thread.to && failures.has(thread.to) ? "bounced" : (await mail.readThread(thread.id, signal)).status;
+        if (thread.to && (status === "optout" || status === "bounced")) {
+          const [address, domain] = recipientKeys(thread.to);
+          this.#db.suppress(address, status, now());
+          if (status === "optout") this.#db.suppress(domain, status, now());
+        }
         const result = status === "optout" ? "declined" : status;
         if (result === "none") continue;
         if (result === "acknowledged") {
@@ -868,7 +908,7 @@ export class Kite {
         job.automaticDraft = true;
         await this.#write(job, settings, signal);
         if (permission && job.firstSeen >= permission.since && permission.binding === this.#binding()) {
-          await this.#contact(job, settings, permission.resumeId, signal);
+          this.#queueApplication(job, settings, permission.resumeId);
         }
       } catch (error) {
         signal.throwIfAborted();
@@ -910,26 +950,48 @@ export class Kite {
   async #application(job: Opportunity, settings: Settings, to: string, resumeId: string | undefined, signal: AbortSignal): Promise<Mail> {
     if (!job.draft || !hasCurrentPass(job, settings)) throw new Error("Review the application again.");
     const { draft } = job;
-    const { name, headline } = settings.profile;
-    const { mail, renderLetter, now } = this.#deps;
+    const { name } = settings.profile;
+    const { mail } = this.#deps;
     const message = { to, subject: draft.subject, body: draft.body + "\n\n" + name };
     if (!resumeId && mail?.mode === "emulator" && !this.#db.applicationResume()) return message;
+    return { ...message, attachments: await this.#attachments(job, settings, message.body, resumeId, signal) };
+  }
+
+  async #attachments(job: Opportunity, settings: Settings, body: string, resumeId: string | undefined,
+    signal: AbortSignal): Promise<NonNullable<Mail["attachments"]>> {
+    const { name, headline } = settings.profile;
+    const { renderLetter, now } = this.#deps;
     const resume = pdfBytes.safeParse(resumeId && this.#db.resumeBytes(resumeId));
     if (!resume.success || !renderLetter) throw new Error("Check the application résumé in Connections.");
     const date = new Date(now()).toLocaleDateString("en-GB", { dateStyle: "long" });
     const letter = pdfBytes.safeParse(await renderLetter({
-      name, headline, company: job.company, role: job.title, body: draft.body, date,
+      name, headline, company: job.company, role: job.title, body: body.endsWith("\n\n" + name) ? body.slice(0, -name.length - 2) : body, date,
     }, signal));
     signal.throwIfAborted();
     if (!letter.success) throw new Error("Cover letter PDF could not be prepared.");
     const prefix = name.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "Applicant";
-    return { ...message, attachments: [
+    return [
       { name: prefix + "-Resume.pdf", bytes: resume.data },
       { name: prefix + "-Cover-Letter.pdf", bytes: letter.data },
-    ] };
+    ];
   }
 
-  async #contact(job: Opportunity, settings: Settings, resumeId: string, signal: AbortSignal) {
+  #validApplication(item: Outgoing) {
+    const job = this.#db.get("opportunities", item.owner.id);
+    const grant = this.#db.outreach().email;
+    const settings = this.#db.settings();
+    if (!job || !grant || !settings || grant.binding !== this.#binding() || grant.since > job.firstSeen ||
+        item.resumeId !== grant.resumeId || item.resumeId !== this.#db.applicationResume()?.id ||
+        job.invitation?.toLowerCase() !== item.to || job.url !== item.source || job.company !== item.label ||
+        job.stage !== "new" || hasManualWork(job) || !job.automaticDraft || !hasCurrentPass(job, settings) ||
+        job.withdrawn || job.verificationFailed || stale(job, this.#deps.now()) || job.matches[0]?.bucket !== "strong") return false;
+    const holds = this.#db.list("mail_holds");
+    return !holds.some(h => h.id === job.id) && !existingOpening(job, [...holds,
+      ...this.#db.list("opportunities").filter(other => other.id !== job.id &&
+        (other.stage !== "new" || hasManualWork(other) || holds.some(h => h.id === other.id)))]);
+  }
+
+  #queueApplication(job: Opportunity, settings: Settings, resumeId: string) {
     const { mail, now, demo } = this.#deps;
     const to = job.invitation?.toLowerCase();
     const plan = approach(job);
@@ -939,45 +1001,13 @@ export class Kite {
         needsVerification(job, now()) || job.verificationFailed || stale(job, now()) ||
         job.matches[0]?.bucket !== "strong" || job.stage !== "new" || !job.draft ||
         !hasCurrentPass(job, settings) || !(Date.parse(job.publishedAt ?? job.updatedAt ?? "") >= now() - 7 * 86_400_000)) return;
-    const key = "email-" + fingerprint(to);
-    const message = await this.#application(job, settings, to, resumeId, signal);
-    signal.throwIfAborted();
-    if (message.attachments?.length !== 2) throw new Error("Missing résumé and cover letter.");
-    const attemptedAt = now();
-    const claimed = this.#db.atomic(() => {
-      if (!this.#db.claimOutreach(key, "Application · " + job.company, attemptedAt, 5)) return false;
-      // Hold the opening and its reposts before the call. A crash can lose the receipt.
-      this.#db.holdMail(job);
-      return true;
-    });
-    if (!claimed) {
-      this.#activity("Held for review", job.company + " · Address already attempted or daily limit reached.");
-      return;
-    }
-    this.#sending = job.id;
-    this.#progress("Sending application to " + job.company);
-    try {
-      const result = await mail.sendOutreach(message, signal);
-      this.#db.atomic(() => {
-        this.#db.recordDelivery("outreach-" + key, "confirmed", result.id);
-        this.#db.releaseMail(job.id);
-        this.#saveJob({ ...job, stage: "applied", stageAt: attemptedAt,
-          sentThread: result.threadId ? { id: result.threadId, binding: this.#binding()!, to } : undefined });
-        this.#activity("Application sent", job.company + " · Gmail accepted the résumé and cover letter.");
-      });
-    } catch (error) {
-      if (error instanceof AttachmentError) {
-        this.#db.atomic(() => {
-          this.#db.recordDelivery("outreach-" + key, "failed");
-          this.#db.releaseMail(job.id);
-        });
-        throw error;
-      }
-      this.#db.recordDelivery("outreach-" + key, "unknown");
-      throw new DeliveryUnknown("Delivery unconfirmed. Check Sent in Gmail, then mark this opening as applied or not sent.");
-    } finally {
-      this.#sending = "";
-    }
+    const item: Outgoing = {
+      id: crypto.randomUUID(), version: crypto.randomUUID(), kind: "application", owner: { type: "opening", id: job.id },
+      label: job.company, source: job.url, to, createdAt: now(), state: "waiting", sent: [], attachments: true,
+      messages: [{ subject: job.draft.subject, body: job.draft.body + "\n\n" + settings.profile.name, after: 0 }],
+      proof: job.draft.proof, resumeId,
+    };
+    this.#db.put("outbox", { ...item, review: { ...job.review!, fingerprint: outgoingFingerprint(item, this.#binding()) } });
   }
 
   async #digest(jobs: Opportunity[], signal: AbortSignal) {
