@@ -327,6 +327,36 @@ test("only complete HTML and plain text pages are accepted", async () => {
   await idle();
 });
 
+test("the page is decoded with the charset a browser would use, or refused", async () => {
+  const reply = (body: string | Buffer, type = "text/html") => site((_request, response) => response.writeHead(200, { "content-type": type }).end(body)).read();
+  const latin = (html: string) => Buffer.from(html, "latin1");
+  const old = '<meta http-equiv=Content-Type content="text/html; charset=windows-1252">';
+  for (const [body, type, expected] of [
+    [latin("<meta charset=windows-1252>Müller"), "text/html", "Müller"],
+    [latin(old + "Müller"), "text/html", "Müller"],
+    [latin("<META CHARSET='ISO-8859-1'>Müller"), "text/html", "Müller"],
+    [Buffer.from("Müller"), "text/html", "Müller"],
+    [old + "Müller", "text/html; charset=utf-8", "Müller"],
+    ["\ufeff" + old + "Müller", "text/html; charset=windows-1252", "Müller"],
+    ["<!-- <meta charset=windows-1252> --><script>'<meta charset=windows-1252>'</script>Müller", "text/html", "Müller"],
+    ["<meta name=description content='charset=windows-1252'>Müller", "text/html", "Müller"],
+    ["<meta charset=utf-16>Müller", "text/html", "Müller"],
+    ["<meta charset=windows-1252>Müller", "text/plain", "Müller"],
+  ] as const) assert.ok((await reply(body, type)).body.endsWith(expected), body.toString("latin1"));
+  for (const [body, type] of [
+    [latin("Müller"), "text/html"], [latin("Müller"), "text/html; charset=utf-8"], [latin("Müller"), "text/plain"],
+    [latin("<meta charset=utf-8>Müller"), "text/html"], [latin("<meta charset=nonsense>Müller"), "text/html"],
+    [latin(" ".repeat(1024) + "<meta charset=windows-1252>Müller"), "text/html"],
+  ] as const) await assert.rejects(reply(body, type), { message: "This website could not be read." }, body.toString("latin1").trim());
+  await idle();
+});
+
+test("a body longer than its declared length is cut there and closes the socket", async () => {
+  const page = site((_request, response) => response.writeHead(200, { ...html, "content-length": 3 }).end("hello"));
+  assert.equal((await page.read()).body, "hel");
+  await idle();
+});
+
 test("a refused or redirected response that never ends is closed", async () => {
   for (const [status, headers] of [[404, html], [200, { "content-type": "video/mp4" }], [302, { location: "https://other.org/" }]] as const) {
     await assert.rejects(site((_request, response) => response.writeHead(status, headers).write("more")).read(), SourceError);
