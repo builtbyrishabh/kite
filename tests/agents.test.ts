@@ -63,8 +63,8 @@ function emulate(t: TestContext) {
     }
   });
 
-  // "missing" names flags and Codex features that this version does not know.
-  function install(id: string, auth: Reply, run: Reply = {}, { help = { stdout: "Usage" }, missing = [] }: { help?: Reply; missing?: string[] } = {}) {
+  // "missing" names flags, values and Codex features that this version does not know.
+  function install(id: string, auth: Reply, run: Reply = {}, { help = { stdout: "Usage" }, missing = [] }: { help?: Reply; missing?: readonly string[] } = {}) {
     const script = `#!/usr/bin/env node
 const fs = require("node:fs");
 const args = process.argv.slice(2);
@@ -73,10 +73,14 @@ const schema = args.includes("--output-schema") && !helping ? JSON.parse(fs.read
 const call = { args, cwd: process.cwd(), input: args[0] === "--json" ? "" : fs.readFileSync(0,"utf8"), env: Object.keys(process.env), schema };
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(call)+"\\n");
 let reply = args.includes("status") ? ${JSON.stringify(auth)} : helping ? ${JSON.stringify(help)} : ${JSON.stringify(run)};
-const unknown = args.find((arg) => ${JSON.stringify(missing)}.includes(arg));
-if (unknown?.startsWith("--")) reply = ${JSON.stringify(id)} === "codex"
+const at = args.findIndex((arg) => ${JSON.stringify(missing)}.includes(arg)), unknown = args[at], option = args[at-1];
+const codex = ${JSON.stringify(id)} === "codex";
+if (unknown?.startsWith("--")) reply = codex
   ? { stderr: "error: unexpected argument '" + unknown + "' found\\n\\n  tip: a similar argument exists: '--fake-private'", code: 2 }
   : { stderr: "error: unknown option '" + unknown + "' (Did you mean --fake-private?)", code: 1 };
+else if (unknown && option !== "--disable") reply = codex
+  ? { stderr: "error: invalid value '" + unknown + "' for '" + option + " <MODE>'\\n  [possible values: fake-private]", code: 2 }
+  : { stderr: "error: option '" + option + " <mode>' argument '" + unknown + "' is invalid. Allowed choices are fake-private.", code: 1 };
 else if (unknown && !helping) reply = { stderr: "Error: Unknown feature flag: " + unknown, code: 1 }; // As in Codex, help skips this check
 if (reply.stdout) console.log(typeof reply.stdout === "string" ? reply.stdout : JSON.stringify(reply.stdout));
 if (reply.stderr) console.error(reply.stderr);
@@ -171,8 +175,8 @@ test("an unsuitable version asks for an update in the login check and in a task,
   const fake = emulate(t);
   const [codex, claude] = createAgents();
   const cases = [
-    ...["--no-subagents", "--ignore-user-config", "--ephemeral", "--output-schema", "sleep_tool"].map((flag) => ({ provider: codex!, flag, auth: chatgpt })),
-    ...["--safe-mode", "--tools", "--json-schema"].map((flag) => ({ provider: claude!, flag, auth: loggedIn })),
+    ...["--no-subagents", "--ignore-user-config", "--ephemeral", "--output-schema", "read-only", "sleep_tool"].map((flag) => ({ provider: codex!, flag, auth: chatgpt })),
+    ...["--safe-mode", "--tools", "--json-schema", "dontAsk"].map((flag) => ({ provider: claude!, flag, auth: loggedIn })),
   ];
   for (const { provider, flag, auth } of cases) for (const login of [auth, { stderr: "Not logged in", code: 1 }]) {
     fake.install(provider.id, login, {}, { missing: [flag] });
@@ -181,10 +185,37 @@ test("an unsuitable version asks for an update in the login check and in a task,
     await assert.rejects(provider.run(request, signal), { code: "outdated", message }, flag);
   }
   assert.ok(fake.calls().every((call) => !call.input));
-  // Codex echoes the prompt, so a job post can quote the same words.
-  const quoted = JSON.stringify({ job: "\nerror: unexpected argument '--no-subagents' found" });
-  fake.install("codex", chatgpt, { stderr: `user\n${quoted}\nstream disconnected`, code: 1 });
-  await assert.rejects(codex!.run(request, signal), { code: "failed" });
+});
+
+test("a task names a refused start and a lost login, and never trusts text from the prompt", async (t) => {
+  const fake = emulate(t);
+  const [codex, claude] = createAgents();
+  // The checks cannot carry these flags.
+  fake.install("codex", chatgpt, {}, { missing: ["--model"] });
+  fake.install("claude", loggedIn, {}, { missing: ["--print"] });
+  for (const provider of [codex!, claude!]) {
+    assert.equal((await provider.status()).ready, true);
+    await assert.rejects(provider.run(request, signal), { code: "outdated" });
+  }
+  const rejected = "error: unexpected argument '--no-subagents' found";
+  const echo = (job: string) => `OpenAI Codex v0.179.0\n--------\nuser\n${JSON.stringify({ job })}\n${job}\nstream disconnected`;
+  for (const [stderr, code] of [
+    [`WARNING: could not create PATH aliases\n${rejected}`, "outdated"],
+    ["unexpected status 401 Unauthorized", "authentication"],
+    ["Error: invalid value for config key", "failed"],
+    // JavaScript also ends a line at U+2028 and U+2029.
+    ...["\n", "\u2028", "\u2029"].map((end) => [echo(end + rejected), "failed"]),
+  ]) {
+    fake.install("codex", chatgpt, { stderr, code: 1 });
+    await assert.rejects(codex!.run(request, signal), { code }, stderr);
+  }
+  // Claude Code 2.1.355 refuses only the task. Say the same if the login check is refused too.
+  const refused = { stderr: "You cannot use --strict-mcp-config when an enterprise MCP config is present", code: 1 };
+  const message = "Claude Code · An administrator's MCP settings on this computer block Kite.";
+  fake.install("claude", loggedIn, refused);
+  await assert.rejects(claude!.run(request, signal), { code: "managed", message });
+  fake.install("claude", refused);
+  assert.deepEqual(await claude!.status(), { ready: false, message });
 });
 
 test("a broken check stops the other one and never blames the task", async (t) => {
@@ -194,12 +225,22 @@ test("a broken check stops the other one and never blames the task", async (t) =
   const before = resources();
   fake.install("codex", chatgpt, {}, { help: { hang: true } });
   assert.deepEqual(await codex.status(), failed);
-  fake.install("codex", chatgpt, {}, { help: {} });
-  assert.deepEqual(await codex.status(), failed);
-  // The login check fails at once. With the normal limit, only cancelling the help ends this soon.
-  fake.install("codex", { stdout: "x".repeat(2 ** 21) }, {}, { help: { hang: true } });
+  for (const help of [{}, { stdout: "Usage", code: 1 }]) {
+    fake.install("codex", chatgpt, {}, { help });
+    assert.deepEqual(await codex.status(), failed);
+  }
+  // One check proves the problem while the other hangs. With the normal limit, only cancelling ends this soon.
+  const hang = { hang: true };
+  const outdated = "Codex · This version does not work with Kite. Update the official CLI.";
   const started = performance.now();
-  assert.equal((await createAgents()[0]!.status()).ready, false);
+  for (const [auth, options, message] of [
+    [hang, { missing: ["--no-subagents"] }, outdated],
+    [chatgpt, { missing: ["sleep_tool"], help: hang }, outdated],
+    [{ stdout: "x".repeat(2 ** 21) }, { help: hang }, "Codex · The CLI did not return the requested structured result."],
+  ] as const) {
+    fake.install("codex", auth, {}, options);
+    assert.deepEqual(await createAgents()[0]!.status(), { ready: false, message });
+  }
   assert.ok(performance.now() - started < 8_000);
   assert.deepEqual(resources(), before);
 });
