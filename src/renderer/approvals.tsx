@@ -82,7 +82,8 @@ function ChatCard({ item: { id, at, skill, status, request } }: { item: Conversa
       <figure><figcaption className="muted">Kite would reply, for everyone in the group to see</figcaption><blockquote>{request.reply}</blockquote></figure>
     </> : <p>{status === "handoff" ? "Someone answered Kite’s reply. Read it in the group and answer there."
       : "WhatsApp didn’t confirm Kite’s reply. Check the group. Kite won’t send it again."}</p>}
-    <div className="inline wrap">
+    {/* New text gets new buttons, so the focus goes to the heading and the next press can't act on what nobody has read. */}
+    <div className="inline wrap" key={request?.fingerprint}>
       {request && <button className="primary" aria-describedby={described} disabled={sending || paused}
         onClick={() => void run({ type: "sendReply", id, fingerprint: request.fingerprint }, "Reply sent")}>
         <Send size={15} aria-hidden/>{sending ? "Sending" : "Send reply"}</button>}

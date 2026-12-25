@@ -1273,6 +1273,15 @@ test("a WhatsApp request gets one reply, and only after the user has seen all th
     const reply = "Hi, I’m Kite, an automated assistant for Alex. This looks relevant to their React work. What would you like the first version to do?";
     await card.getByText(reply).waitFor();
 
+    // When the text changes under the focus, the next press must not act on it unread.
+    const reads = card.getByRole("heading").and(page.locator(":focus"));
+    for (const [id, name, text] of [["NEW1", "Send reply", "It should be online by March."], ["NEW2", "Not relevant", "The studios are in two cities."]] as const) {
+      await button(card, name).focus();
+      write(id, text);
+      await wakeUntil(card.getByText(text));
+      await reads.waitFor();
+    }
+
     write("ASK2", "One more thing: it has to work in French too.");
     const send = button(card, "Send reply");
     await send.click();
@@ -1280,8 +1289,8 @@ test("a WhatsApp request gets one reply, and only after the user has seen all th
     await card.getByText("One more thing: it has to work in French too.").waitFor();
     assert.deepEqual(sends(), []);
 
-    // The button was off while Kite looked, so the keyboard starts from the heading of the card.
-    await t.waitFor(async () => assert.equal(await page.evaluate(() => document.activeElement?.textContent), "React request in Studio Founders"), { timeout });
+    // The text changed, so the keyboard starts from the heading of the card.
+    await reads.waitFor();
     await page.keyboard.press("Tab");
     assert.equal(await send.evaluate(node => node === document.activeElement), true);
     await page.keyboard.press("Enter");
