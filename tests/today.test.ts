@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Prospect } from "../src/core/clients/model.ts";
 import { initialSettings, type Opportunity, type Snapshot } from "../src/core/model.ts";
 import { happened, progress, type Records } from "../src/renderer/history.ts";
-import { batches, chosen, condition, needsYou, newChoices, nextSend, notReady, undone, type Choice, type Work } from "../src/renderer/queue.ts";
+import { batches, chosen, condition, needsYou, newChoices, nextSend, notReady, undone, wanted, type Choice, type Work } from "../src/renderer/queue.ts";
 
 const now = Date.parse("2026-03-10T12:00:00Z");
 const hour = 3_600_000;
@@ -189,8 +189,8 @@ test("Undo covers only what Kite has not claimed, and tells how it ended", () =>
   const approval = { fingerprint: "f1", at: now, sendAt: now + 10 * 60_000 };
   const outbox = [email("a", { state: "approved", approval }), email("b", { state: "approved", approval, pending: "m1" }), email("c", { state: "approved", approval }),
     email("early", { state: "approved", approval: { fingerprint: "f1", at: now - hour, sendAt: now - hour } }), email("waiting"), email("sent", { state: "active" })];
-  assert.deepEqual(batches(outbox).map(({ at, sendAt, open, leaving }) => [at, sendAt, open.map(item => item.id), leaving.map(item => item.id)]), [
-    [now - hour, now - hour, ["early"], []], [now, now + 10 * 60_000, ["a", "c"], ["b"]],
+  assert.deepEqual(batches(outbox).map(({ sendAt, open, leaving }) => [sendAt, open.map(item => item.id), leaving.map(item => item.id)]), [
+    [now - hour, ["early"], []], [now + 10 * 60_000, ["a", "c"], ["b"]],
   ], "an email whose time has come can be stopped until it is claimed");
   const error = "This message can no longer be undone.";
   const after = [email("claimed", { state: "approved", pending: "m1" }), email("sent", { state: "active", sent: [{ at: now, id: "m2" }] }),
@@ -203,6 +203,21 @@ test("Undo covers only what Kite has not claimed, and tells how it ended", () =>
   assert.equal(told("email", ["claimed", "sent"]), "2 emails already on their way.");
   assert.equal(told("email", ["stopped"]), error, "it failed for another reason");
   assert.equal(told("email", ["stopped", "sent"], ["back"]), "1 not sent, 1 already on its way. " + error);
+});
+
+test("a follow-up approved together with a new email keeps its own day, row and place in the limit", () => {
+  // As older versions stored it: ten minutes for all of them
+  const approval = { fingerprint: "f1", at: now, sendAt: now + 10 * 60_000 };
+  const begun = (id: string, after: number, sentAt: number) => email(id, { state: "approved", approval, sent: [{ at: sentAt, id: "m1" }],
+    messages: [{ subject: "Runs", body: "Hello", after: 0 }, { subject: "Runs", body: "One more thing", after }] });
+  const outbox = [begun("later", 6, now - 24 * hour), begun("same minute", 6, now - 24 * hour + 9000), begun("overdue", 1, now - 48 * hour), email("new", { state: "approved", approval }),
+    email("before", { state: "approved", approval: { ...approval, at: now - 60_000 } })];
+  const rows = batches(outbox);
+  assert.deepEqual(rows.map(({ sendAt, open }) => [sendAt, open.map(item => item.id)]), [
+    [approval.sendAt, ["overdue", "new"]], [approval.sendAt, ["before"]], [now + 120 * hour, ["later", "same minute"]],
+  ]);
+  assert.equal(new Set(rows.map(row => row.id)).size, 3);
+  assert.equal(wanted(outbox, now), 3);
 });
 
 test("the next send opens a day after the fifth most recent one", () => {

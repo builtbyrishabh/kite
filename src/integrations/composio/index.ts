@@ -299,7 +299,7 @@ export function createComposio(options?: Options): MailAdapter {
     const mail = mailSchema.safeParse(message);
     if (!mail.success) throw new MailNotSent("Enter one email address, a single-line subject and a message.");
     if (signal?.aborted) throw new MailNotSent("Cancelled before contacting Gmail.");
-    if (thread) checkThread(thread);
+    if (thread !== undefined) checkThread(thread);
     const timeout = AbortSignal.timeout(20_000);
     const request = toolRequest(tool, {
       recipient_email: mail.data.to,

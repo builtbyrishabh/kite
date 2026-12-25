@@ -4,6 +4,7 @@ import type { Outgoing } from "../core/outbox.ts";
 import type { Snapshot } from "../core/model.ts";
 import type { Review } from "../core/review.ts";
 import { useFocusAfter } from "./focus.ts";
+import { planned } from "./queue.ts";
 import { date, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { useData } from "./workspace.ts";
@@ -76,14 +77,11 @@ function Recipient({ item }: { item: OutboxItem }) {
   </dl>;
 }
 
-const day = 86_400_000;
-
-// When the next message is planned, or later if something holds it up. A problem without a time of its own leaves that open.
-function goesOut({ approval, createdAt, messages, problem, retryAt, sent }: OutboxItem) {
+// As planned, or later if something holds it up. A problem without a time of its own leaves that open.
+function goesOut(item: OutboxItem) {
+  const { problem, retryAt } = item;
   if (problem && retryAt === undefined) return;
-  const last = sent.at(-1);
-  const next = messages[sent.length];
-  return Math.max(retryAt ?? 0, approval?.sendAt ?? createdAt, last && next ? last.at + next.after * day : 0);
+  return Math.max(retryAt ?? 0, planned(item));
 }
 
 // Why an email waits, in the words of the outbox.
