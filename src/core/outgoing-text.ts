@@ -21,10 +21,10 @@ const domain = /(?<![\p{L}\p{N}.-])(?:[*`]{0,2}[\p{L}\p{N}-]+[*`]{0,2}\s*\.){1,1
 const webEnding = /\.(?:com|net|org|io|co|ai|app|dev|me|info|xyz|link|site|shop|ly|gg|us|uk|ca|au|in|de|fr|it|es|nl|br|mx|cn|jp|kr|ru|pl|se|ch|nz|sg|za|ie|eu)$/;
 const codeReference = /^[^\/:?#]+\.(?:[cm]?[jt]sx?\/\w+|(?:[cm]?[jt]sx?|py|rs|sh|java|cpp|css|html):\d*)[.!?]?$/i;
 const ipv4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
-const phone = /(?:\+\d|\(\d|(?<!\d\.)\b0(?=\d))(?:[ ().\/\p{Pd}]*\d){6,}|\b\d{3}[ .\/\p{Pd}]\d{3}[ .\/\p{Pd}]\d{4}\b/u;
+const phone = /(?:\+\d|\(\d|(?<!\d\.)\b0(?!\.\d))(?:[ ().\/\p{Pd}]*\d){6,}|\b\d{3}[ .\/\p{Pd}]\d{3}[ .\/\p{Pd}]\d{4}\b/u;
 const contact = new RegExp([link.source, emailOrHandle.source, ipv4.source, phone.source,
   "(?<domain>" + domain.source + ")"].join("|"), "giu");
-const dateOrThousands = /^(?:\d{4}[-–/]\d{4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{1,3}(?:[ .]\d{3})+)$/;
+const dateOrThousands = /^(?:\d{4}[-–/]\d{4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|[1-9]\d{0,2}(?:[ .]\d{3})+)$/;
 
 function contacts(text: string) {
   const plain = text.normalize("NFKC").replace(/。/g, ".").replace(/\p{DI}/gu, "");

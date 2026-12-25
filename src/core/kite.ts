@@ -322,6 +322,7 @@ export class Kite {
 
   async #run(work: (signal: AbortSignal) => Promise<ActionResult | void>,
     { local = false, record = true } = {}): Promise<ActionResult> {
+    if (this.#closing && !local) return { error: "Kite is closing." };
     const controller = new AbortController();
     if (!local) this.#controller = controller;
     try {
