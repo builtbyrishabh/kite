@@ -71,7 +71,7 @@ function Recipient({ item }: { item: OutboxItem }) {
       onClick={() => void run(type === "prospect" ? { type: "openProspect", id, target: "contact" } : { type: "open", id, target: "listing" })}>
       Open page<ArrowUpRight size={13} aria-hidden/></button></dd>
     {item.attachments && <><dt>Attached</dt>
-      <dd>{resume && resume.id === item.resumeId ? resume.name : "Your résumé"} and this text as a cover letter PDF</dd></>}
+      <dd>With résumé and cover letter (PDF){resume && resume.id === item.resumeId && ` · ${resume.name}`}</dd></>}
   </dl>;
 }
 
@@ -83,7 +83,7 @@ function timing(item: OutboxItem, index: number) {
   if (item.state === "stopped" || item.state === "done") return "Not sent";
   const { after } = item.messages[index]!;
   const last = item.sent[index - 1];
-  if (last) return "Goes out " + date(last.at + after * day) + " if they haven’t replied";
+  if (last) return "Goes out " + date(Math.max(last.at + after * day, item.waitUntil ?? 0)) + " if they haven’t replied";
   return (after === 1 ? "1 day" : after + " days") + (index === 1 ? " later" : " after that") + " if they haven’t replied";
 }
 
@@ -150,19 +150,24 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: { version: strin
   </form>;
 }
 
+// The warning is part of what you approve and not of what was checked. Without one, a different fingerprint means a change.
+export function outdated({ canApprove, fingerprint, review, warning }: OutboxItem) {
+  return review?.verdict === "pass" && !canApprove && !warning && review.fingerprint !== fingerprint;
+}
+
 function Waiting({ item }: { item: OutboxItem }) {
   const { run } = useActions();
   const busy = useData(data => data.busy);
   const { id, version, review } = item;
-  const outdated = review?.verdict === "pass" && review.fingerprint !== item.fingerprint;
-  const current = outdated ? undefined : review;
+  const old = outdated(item);
+  const current = old ? undefined : review;
   return <>
     <ReviewResult review={current}>
-      {outdated && <p>Something changed after the last check, such as the text or your mailbox.</p>}
+      {old && <p>Something changed after the last check, such as the text or your mailbox.</p>}
       {item.proof && <details><summary>What the text relies on</summary><p>{item.proof}</p></details>}
     </ReviewResult>
     <div className="inline wrap">
-      {current?.verdict !== "pass" && <button className="button" disabled={!!busy}
+      {(current?.verdict !== "pass" || item.warning && !item.canApprove) && <button className="button" disabled={!!busy}
         onClick={() => void run({ type: "reviewOutgoing", id, version }, "Check finished")}><ShieldCheck size={15} aria-hidden/>Check again</button>}
       <button className="button" onClick={() => edits.hold(id, { version, messages: item.messages })}><Pencil size={14} aria-hidden/>Edit</button>
       <button className="link" onClick={() => {
@@ -181,9 +186,12 @@ function Outcome({ item }: { item: OutboxItem }) {
       <span>Approved. Sending {moment(item.approval?.sendAt ?? item.createdAt)}.</span>
       <button className="button" onClick={() => void run({ type: "undo", id }, "Not sent. The email is waiting for you again.")}>Undo</button>
     </div>;
-    case "active": return <button className="button self" onClick={() => {
-      if (confirm(`Stop the follow-ups to ${item.label}?`)) void run({ type: "stopOutgoing", id }, "Follow-ups stopped");
-    }}>Stop follow-ups</button>;
+    case "active": return <>
+      {item.unreadable && <p className="warning">Kite can’t read this conversation in Gmail, so the follow-ups wait. Check the connection in You.</p>}
+      <button className="button self" onClick={() => {
+        if (confirm(`Stop the follow-ups to ${item.label}?`)) void run({ type: "stopOutgoing", id }, "Follow-ups stopped");
+      }}>Stop follow-ups</button>
+    </>;
     case "done": return <p className="inline muted"><CircleCheck size={16} aria-hidden/>Everything in this email is sent.</p>;
     case "stopped": return <p className="muted">{item.stopped}</p>;
   }
@@ -193,6 +201,7 @@ function Outcome({ item }: { item: OutboxItem }) {
 export function Sequence({ item }: { item: OutboxItem }) {
   const edit = edits.useHeld(item.id);
   return <div className="stack sequence">
+    {item.warning && <p className="warning">{item.warning}</p>}
     <Recipient item={item}/>
     {edit ? <EditSequence item={item} edit={edit}/> : <><SequenceText item={item}/><Outcome item={item}/></>}
   </div>;

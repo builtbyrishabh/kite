@@ -27,7 +27,7 @@ function client(id: string, changes: Partial<Prospect> = {}): Prospect {
 function job(id: string, changes: Partial<Opportunity> = {}): Opportunity {
   return {
     id, externalId: id, title: "Engineer", company: id, description: "Build things", location: "Remote", workMode: "remote", url: "https://example.test/" + id, skills: [],
-    source: { id: "manual-opening", name: "Added by you", website: "https://example.test", checkable: false },
+    kind: "unknown", source: { id: "manual-opening", name: "Added by you", website: "https://example.test", checkable: false },
     firstSeen: now, lastSeen: now, matches: [], stage: "new", stageAt: now, saved: false, notes: "", ...changes,
   };
 }
@@ -35,7 +35,8 @@ function job(id: string, changes: Partial<Opportunity> = {}): Opportunity {
 const idle: Snapshot["team"] = { recruiter: {}, scout: {}, researcher: {}, writer: {}, cv: {}, reviewer: {} };
 function work(changes: Partial<Work> = {}): Work {
   return {
-    busy: "", discovery: { reddit: "off", web: "public" }, jobs: [], mailHolds: [], outbox: [], prospects: [], team: idle,
+    busy: "", discovery: { reddit: "off", web: "public" }, jobs: [], outbox: [], prospects: [], team: idle,
+    demo: true, mail: { mode: "emulator", managed: false, message: "" }, settings: initialSettings("demo", true),
     outreach: { publicExamples: [], email: false, available: false, conversations: [] }, ...changes,
   };
 }
@@ -58,10 +59,10 @@ test("a reply waits for the user until someone answers it", () => {
     replied("no-draft"), replied("drafted", email("a1", { kind: "reply" })), replied("sending", email("a2", { kind: "reply", state: "approved" })),
     replied("answered", email("a3", { kind: "reply", state: "done", sent: [{ at: now + 1, id: "m" }] })),
     replied("wrote-again", email("a4", { kind: "reply", state: "done", sent: [{ at: now - 1, id: "m" }] })),
-    replied("skipped", email("a5", { kind: "reply", state: "stopped" })),
+    replied("skipped", email("a5", { kind: "reply", state: "stopped" })), { prospect: client("unread", { stage: "replied", lastSeen: now - 1 }), answer: undefined },
   ];
   const queue = needsYou(work({ prospects: rows.map(row => row.prospect), outbox: rows.flatMap(row => row.answer ?? []) }), now);
-  assert.deepEqual(queue.replies.map(task => task.name), ["no-draft", "wrote-again", "skipped"]);
+  assert.deepEqual(queue.replies.map(task => task.name), ["no-draft", "wrote-again", "skipped", "unread"]);
   assert.deepEqual(queue.answers.map(item => item.id), ["a1"]);
 });
 
@@ -74,15 +75,28 @@ test("a writer's question stays during a scan and disappears while the writer wo
   assert.deepEqual(titles({ busy: "Writer is preparing a note", team: { ...idle, writer: { now: "Writer is preparing a note" } } }), []);
 });
 
-test("an unconfirmed email comes before its follow-up, and a queued application is not offered twice", () => {
+test("an application that already waits for approval is not offered twice", () => {
   const review = { verdict: "pass" as const, summary: "Good", findings: [], fingerprint: "x", reviewer: "Demo" };
   const jobs = [
-    job("Held", { stage: "applied", stageAt: now - 8 * 24 * hour }), job("Quiet", { stage: "applied", stageAt: now - 8 * 24 * hour }),
+    job("Quiet", { stage: "applied", stageAt: now - 8 * 24 * hour }),
     job("Ready", { review }), job("Queued", { review }),
   ];
   const outbox = [email("q", { kind: "application", owner: { type: "opening", id: "Queued" } })];
-  const { tasks } = needsYou(work({ jobs, outbox, mailHolds: ["Held"] }), now);
-  assert.deepEqual(tasks.map(task => task.label + " " + task.name), ["Check Held", "Follow up Quiet", "Open Ready"]);
+  const { tasks } = needsYou(work({ jobs, outbox }), now);
+  assert.deepEqual(tasks.map(task => task.label + " " + task.name), ["Follow up Quiet", "Open Ready"]);
+});
+
+test("a real workspace asks for the mailbox and the postal address, and the sample never does", () => {
+  const settings = initialSettings("claude", false);
+  const setup = (changes: Partial<Work>) => {
+    const { count, setup } = needsYou(work({ demo: false, settings, ...changes }), now);
+    return { ...setup, count };
+  };
+  assert.deepEqual(setup({}), { address: false, mailbox: false, count: 0 });
+  assert.deepEqual(setup({ outbox: [email("a")] }), { address: false, mailbox: true, count: 2 });
+  assert.deepEqual(setup({ outbox: [email("a")], demo: true }), { address: false, mailbox: false, count: 1 });
+  settings.clients.enabled = true;
+  assert.deepEqual(setup({ mail: { mode: "live", managed: false, message: "" } }), { address: true, mailbox: false, count: 1 });
 });
 
 test("the next send opens a day after the fifth most recent one", () => {
@@ -106,7 +120,7 @@ test("the history tells replies, sends and problems newest first and leaves out 
     jobs: [job("Mine", { stage: "reply" }), job("Bounced", { stage: "bounced", stageAt: now - 2 * hour, sentThread: { id: "t", binding: "b" } })],
     inbox: [{ id: "n", at: now - 4 * hour, title: "2 new matches", body: "Engineer at A\nEngineer at B", opportunityIds: [], read: true }],
     activity: [
-      { at: now, title: "Stopped", detail: "Task stopped.", error: true }, { at: now, title: "Preferences updated", detail: "" },
+      { at: now, title: "Stopped", detail: "Task stopped.", error: true }, { at: now, title: "Checked 9 listings", detail: "", error: true, role: "scout" }, { at: now, title: "Preferences updated", detail: "" },
       { at: now - 5 * hour, title: "Needs attention", detail: "No job board responded.", error: true }],
   }));
   assert.deepEqual(events.map(event => event.title), ["Fern replied", "The email to Bounced came back", "Not confirmed: Opal", "2 new matches", "Needs attention"]);
@@ -126,9 +140,11 @@ test("a gap between scheduled scans is told once, and a silent board is counted"
 test("the team numbers cover the last 24 hours", () => {
   const old = now - 25 * hour;
   assert.deepEqual(progress({
-    prospects: [client("a"), client("b", { firstSeen: old, reply: { at: now, text: "Hi" }, research: { need: "", quote: "", page: "", at: now } })],
+    activity: [{ at: now, title: "Researcher", detail: "", role: "researcher" }, { at: now, title: "Draft prepared", detail: "", role: "writer" },
+      { at: now, title: "Draft prepared", detail: "", role: "writer" }, { at: old, title: "Draft reviewed", detail: "", role: "reviewer" }],
+    prospects: [client("a"), client("b", { firstSeen: old, reply: { at: now, text: "Hi" } })],
     jobs: [job("c"), job("d", { stage: "reply", stageAt: old })],
-    outbox: [email("1", { review: { verdict: "pass", summary: "", findings: [], fingerprint: "", reviewer: "" } }), email("2"), email("3", { createdAt: old })],
+    outbox: [email("1"), email("2", { state: "done" })],
     sentToday: 2,
-  }, now), { found: 1, read: 1, drafted: 2, checked: 1, waiting: 3, sent: 2, replied: 1 });
+  }, now), { found: 1, read: 1, drafted: 2, checked: 0, waiting: 1, sent: 2, replied: 1 });
 });

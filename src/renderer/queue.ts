@@ -8,7 +8,7 @@ type Item = Snapshot["outbox"][number];
 export type Target = { job: Opportunity; tab?: JobTab } | { client: string } | { page: Page; view?: string };
 // Something only the user can do. The button opens the place where they do it.
 export type Task = { key: string; name: string; title: string; copy: string; at?: number; label: string; target: Target };
-export type Work = Pick<Snapshot, "busy" | "discovery" | "jobs" | "mailHolds" | "outbox" | "outreach" | "prospects" | "team">;
+export type Work = Pick<Snapshot, "busy" | "demo" | "discovery" | "jobs" | "mail" | "outbox" | "outreach" | "prospects" | "settings" | "team">;
 
 // Kite makes this many sends in 24 hours at most, on all channels together.
 export const dailySends = 5;
@@ -29,20 +29,27 @@ const waitingForYou: Partial<Record<Stage, { label: string; title: (company: str
 };
 const urgency: Stage[] = ["offer", "interview", "reply", "screening"];
 
+// What Kite still needs before it can send. The sample workspace only simulates sending.
+export function missing({ demo, mail, outbox, settings }: Pick<Snapshot, "demo" | "mail" | "outbox" | "settings">) {
+  const { address, enabled } = settings.clients;
+  return { address: enabled && !address, mailbox: !demo && mail.mode !== "live" && outbox.some(item => item.state === "waiting") };
+}
+
 // As far as Kite knows, nobody has answered this company yet.
 function unanswered({ stage, reply, answer }: Prospect, outbox: Map<string, Item>) {
-  if (stage !== "replied" || !reply) return false;
+  if (stage !== "replied") return false;
   const draft = answer === undefined ? undefined : outbox.get(answer);
   if (!draft) return true;
   if (draft.state === "waiting" || draft.state === "approved") return false;
-  return !draft.sent.some(sent => sent.at > reply.at);
+  return !draft.sent.some(sent => sent.at > (reply?.at ?? 0));
 }
 
 function people({ jobs, prospects }: Work, outbox: Map<string, Item>): Task[] {
   const replied = prospects.filter(prospect => unanswered(prospect, outbox))
-    .sort((a, b) => b.reply!.at - a.reply!.at)
+    .sort((a, b) => (b.reply?.at ?? b.lastSeen) - (a.reply?.at ?? a.lastSeen))
     .map(({ id, company, reply }): Task => ({
-      key: "client-" + id, name: company, title: `${company} replied`, copy: reply!.text, at: reply!.at, label: "Read reply", target: { client: id },
+      key: "client-" + id, name: company, title: `${company} replied`, copy: reply?.text || "Read their reply in Gmail.",
+      at: reply?.at, label: "Read reply", target: { client: id },
     }));
   const active = jobs.filter(job => waitingForYou[job.stage])
     .sort((a, b) => urgency.indexOf(a.stage) - urgency.indexOf(b.stage) || b.stageAt - a.stageAt)
@@ -70,14 +77,10 @@ function reviewed(job: Opportunity) {
   return !job.hold && (job.materials ? job.materials.review : job.review)?.verdict === "pass";
 }
 
-function byHand({ discovery, jobs, mailHolds, outbox, outreach }: Work, now: number): Task[] {
+function byHand({ discovery, jobs, outbox, outreach }: Work, now: number): Task[] {
   const tasks: Task[] = [];
   for (const job of jobs) {
-    if (mailHolds.includes(job.id)) tasks.push({
-      key: "unconfirmed-" + job.id, name: job.company, title: `Was your email to ${job.company} sent?`,
-      copy: "Gmail didn’t confirm it. Look in your Sent folder, then tell Kite.", label: "Check", target: { job },
-    });
-    else if (followUpDue(job, now)) tasks.push({
+    if (followUpDue(job, now)) tasks.push({
       key: "follow-up-" + job.id, name: job.company, title: `No answer from ${job.company} yet`,
       copy: job.title, at: job.stageAt, label: "Follow up", target: { job, tab: "Contact" },
     });
@@ -118,5 +121,7 @@ export function needsYou(work: Work, now: number) {
   const emails = waiting.filter(item => item.kind !== "reply");
   const replies = people(work, outbox);
   const tasks = [...questions(work, now), ...byHand(work, now)];
-  return { answers, replies, emails, tasks, count: waiting.length + replies.length + tasks.length };
+  const setup = missing(work);
+  const count = waiting.length + replies.length + tasks.length + Number(setup.address || setup.mailbox);
+  return { answers, replies, emails, tasks, setup, count };
 }
