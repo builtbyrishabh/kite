@@ -87,7 +87,7 @@ function goesOut({ approval, createdAt, messages, retryAt = 0, sent }: OutboxIte
 // Why an email waits, in the words of the outbox.
 export function reason(item: OutboxItem) {
   const at = goesOut(item);
-  return item.problem && item.retryAt && at > Date.now() ? `${item.problem} Kite can send ${moment(at)} at the earliest.` : item.problem;
+  return item.problem && item.retryAt && at > Date.now() ? `${item.problem} Kite plans to send ${moment(at)}.` : item.problem;
 }
 
 function timing(item: OutboxItem, index: number) {

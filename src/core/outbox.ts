@@ -112,6 +112,11 @@ export function due(item: Outgoing, now: number) {
   return !item.pending && !!item.approval && now >= planned(item);
 }
 
+// Conversations go first, then the message that waits longest. Items: oldest first.
+function inOrder(items: Outgoing[]) {
+  return items.toSorted((a, b) => Number(!!b.thread) - Number(!!a.thread));
+}
+
 export class Outbox {
   #options: Options;
   #db: Store;
@@ -188,19 +193,24 @@ export class Outbox {
     }
   }
 
-  // When the daily limit has room for each message, in the order in which Kite sends them.
+  // When each approved or due message leaves if nobody answers. Follow-ups take their place in the daily limit too.
   slots(items: Outgoing[]) {
     const now = this.#options.now();
     const sends = this.#db.latestOutreach(dailySends);
-    const start = (item: Outgoing) => Math.max(now, this.#resumeAt, planned(item));
-    const queue = items.filter(item => !item.pending && (item.state === "approved" || due(item, now))).reverse()
-      .sort((a, b) => start(a) - start(b) || Number(!!b.thread) - Number(!!a.thread));
-    return new Map(queue.map(item => {
-      const slot = nextSlot(sends);
-      sends.push(Math.max(slot, start(item)));
+    const slots = new Map<string, number>();
+    let queue = items.filter(item => !item.pending && !!item.approval && planned(item) < Infinity).reverse();
+    const open = new Set(queue.filter(item => item.state === "approved" || due(item, now)).map(item => item.id));
+    while (open.size) {
+      const at = Math.max(now, this.#resumeAt, nextSlot(sends), Math.min(...queue.map(planned)));
+      const [next] = inOrder(queue.filter(item => planned(item) <= at));
+      if (!next) break;
+      if (open.delete(next.id)) slots.set(next.id, at);
+      sends.push(at);
       sends.sort((a, b) => b - a);
-      return [item.id, slot];
-    }));
+      const sent: Outgoing = { ...next, state: "active", sent: [...next.sent, { at, id: "" }], thread: next.thread ?? next.id, retryAt: undefined };
+      queue = queue.map(item => item === next ? sent : item).filter(item => planned(item) < Infinity);
+    }
+    return slots;
   }
 
   snapshot(item: Outgoing, settings?: Settings, history = this.#db.mailHistory(), valid = this.#options.valid, slot = 0) {
@@ -214,7 +224,7 @@ export class Outbox {
       const start = Math.max(now, planned(item));
       if (!this.#options.mailbox().binding) problem = "Reconnect Gmail to send this message.";
       else if (this.#db.outreach().paused) problem = "Resume Kite to send this message.";
-      else if (slot > Math.max(start, this.#resumeAt)) problem = "The daily outreach limit has been reached.";
+      else if (slot > Math.max(start, this.#resumeAt)) problem = "Held back by the daily outreach limit.";
       else if (this.#resumeAt > start) problem = "Kite waits an hour after an unconfirmed delivery.";
       else if (!item.problem && due(item, now)) problem = "Kite will try to send this message on the next check.";
       const later = Math.max(slot, this.#resumeAt);
@@ -307,7 +317,7 @@ export class Outbox {
     const stopped = () => signal.aborted || this.#db.outreach().paused;
     try {
       const items = this.#db.list("outbox").reverse();
-      const ready = items.filter(item => due(item, now())).sort((a, b) => Number(!!b.thread) - Number(!!a.thread));
+      const ready = inOrder(items.filter(item => due(item, now())));
       const checked = new Set<string>();
       for (const item of ready) {
         if (stopped()) return;
