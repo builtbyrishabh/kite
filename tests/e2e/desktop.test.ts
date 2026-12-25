@@ -1834,6 +1834,29 @@ function savedJobs(t: TestContext, count = 105) {
   });
 }
 
+test("leaving the final batch by click or Tab keeps focus outside the list", async t => {
+  await savedJobs(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Jobs").press("Enter");
+    const search = page.getByLabel("Filter jobs");
+    async function showLastFive() {
+      await search.fill("Slate");
+      await page.getByRole("button", { name: /^Show 5 more/ }).click();
+      await page.locator(".job-row:focus").filter({ hasText: "Slate 101" }).waitFor();
+    }
+    await showLastFive();
+    await search.click();
+    await page.keyboard.type(" 10");
+    assert.equal(await search.inputValue(), "Slate 10");
+    await page.locator(".job-row").nth(11).waitFor({ state: "detached" });
+
+    await showLastFive();
+    // Each of the last five rows has an opening and a bookmark button.
+    for (let i = 0; i < 10; i++) await page.keyboard.press("Tab");
+    await button(page, "Open recruiter").and(page.locator(":focus")).waitFor({ timeout: 2000 });
+  });
+});
+
 test("a disappearing Show more leaves focus at the end of the list", async t => {
   await savedJobs(t, 101)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });

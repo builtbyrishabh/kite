@@ -7,9 +7,9 @@ export function useFocusAfter<T extends HTMLElement>(next: (root: T, child: numb
   const last = useRef<{ element: Element; child: number }>(null);
   useEffect(() => {
     const lost = last.current;
-    if (!lost || !root.current || lost.element.isConnected || document.activeElement !== document.body) return;
+    if (!lost || !root.current || lost.element.isConnected) return;
     last.current = null;
-    next(root.current, lost.child)?.focus();
+    if (document.activeElement === document.body) next(root.current, lost.child)?.focus();
   });
   return {
     ref: root,
