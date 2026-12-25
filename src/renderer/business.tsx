@@ -1,8 +1,8 @@
-import { createContext, use, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, use, useId, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowUp, Plus, Trash2 } from "lucide-react";
 import {
-  addFound, addWaiting, changeExample, changeLines, leftBehind, lines, waitingAt, waitingIn, type Business, type Example, type Job, type LineEdit, type Listed,
+  addFound, addWaiting, changeExample, changeJob, leftBehind, lines, waitingAt, waitingIn, type Business, type Example, type Job, type Listed,
 } from "./business-draft.ts";
 import { CountrySelect, Field, Input, ListProblem, TextArea, type Problems } from "./fields.tsx";
 
@@ -61,7 +61,10 @@ function FoundIn({ field, thing }: { field: Listed; thing: string }) {
 export function ResumeName() {
   const { business: { resumeName }, edit } = useForm();
   return resumeName && <small>Last résumé read: {resumeName}. Kite keeps only the name of the file. <button type="button" className="link"
-    onClick={() => edit({ resumeName: "" })}>Remove filename</button></small>;
+    onClick={event => {
+      event.currentTarget.parentElement?.previousElementSibling?.querySelector<HTMLElement>("textarea, summary, button")?.focus(); // This button goes with the name
+      edit({ resumeName: "" });
+    }}>Remove filename</button></small>;
 }
 
 export function About() {
@@ -132,7 +135,7 @@ export function SkippedCompanies() {
   </details>;
 }
 
-function ExampleRow({ row }: { row: Example }) {
+function ExampleRow({ row, index }: { row: Example; index: number }) {
   const { business, problems, edit } = useForm();
   const problem = problems["example " + row.id];
   const change = (next?: Partial<Example>) => edit(changeExample(business, row, next));
@@ -140,9 +143,9 @@ function ExampleRow({ row }: { row: Example }) {
   const note = useId();
   return <div className="proof">
     <input type="checkbox" aria-label={"Use this example: " + row.text.slice(0, 60)} checked={row.use} onChange={e => change({ use: e.target.checked })}/>
-    <textarea className="grows" id={"example " + row.id} rows={1} aria-label="Example" aria-invalid={problem ? true : undefined} aria-describedby={problem || row.from ? note : undefined}
+    <textarea className="grows" id={"example " + row.id} rows={1} aria-label={`Example ${index + 1}`} aria-invalid={problem ? true : undefined} aria-describedby={problem || row.from ? note : undefined}
       value={row.text} onChange={e => change({ text: e.target.value })}/>
-    <button type="button" className="icon" aria-label="Remove example" title="Remove example"
+    <button type="button" className="icon" aria-label={`Remove example ${index + 1}`} title="Remove example"
       onClick={event => {
         event.currentTarget.closest("fieldset")?.querySelector<HTMLElement>(":scope > button")?.focus(); // This button goes with its row
         change();
@@ -173,19 +176,29 @@ export function Examples() {
     document.getElementById("example " + id)?.focus();
   }
   return <fieldset className="stack"><legend>Proof of your work</legend>
-    <small>Kite quotes only the examples you tick. Unticking or correcting one does the same to that line in your work history, and correcting that line corrects the example.</small>
-    <div>{business.examples.map(row => <ExampleRow key={row.id} row={row}/>)}</div>
+    <small>Kite quotes only the examples you tick. Unticking or correcting one does the same to that line in your work history.</small>
+    <div>{business.examples.map((row, index) => <ExampleRow key={row.id} row={row} index={index}/>)}</div>
     <ListProblem>{problems.evidence}</ListProblem>
     <button type="button" className="button self" onClick={add}><Plus size={15}/>Add an example</button>
   </fieldset>;
+}
+
+// Below its role, or below them all when the role is gone.
+function LeftBehind({ job }: { job?: Job }) {
+  const { business, edit } = useForm();
+  return leftBehind(business, job).map(row => <p className="hint" key={row.id}>
+    <span className="grow" role="status">No longer in {job ? "this role" : "your work history"}, but still an example above. Correct or untick it if it isn’t true: “{row.text}”</span>
+    <button type="button" className="link" aria-label={"Untick this example: " + row.text.slice(0, 60)} onClick={event => {
+      event.currentTarget.closest("fieldset, details")?.querySelector<HTMLElement>("textarea, summary")?.focus(); // This button goes with its example
+      edit(changeExample(business, row, { use: false }));
+    }}>Untick</button></p>);
 }
 
 function JobRow({ job, index }: { job: Job; index: number }) {
   const { business, problems, edit } = useForm();
   const { jobs, examples } = business;
   const waiting = examples.filter(row => !row.use && row.out?.some(place => place.job === job.id)).length;
-  const change = (next: Partial<Job>) => edit({ jobs: jobs.map(other => other === job ? { ...job, ...next } : other) });
-  const line = useRef<LineEdit>(undefined);
+  const change = (next?: Partial<Job>) => edit(changeJob(business, job, next));
   return <fieldset className="stack" id={"job " + job.id}><legend>Role {index + 1}</legend>
     <Field label="Role, employer and dates" problem={problems[`job ${job.id} heading`]}>
       <Input placeholder="Designer · Example Studio · 2023–2025" value={job.heading} onChange={e => change({ heading: e.target.value })}/>
@@ -194,18 +207,9 @@ function JobRow({ job, index }: { job: Job; index: number }) {
       job.emptied ? "This role has no text, so your CV leaves it out." : "One fact per line, up to eight lines.",
       waiting > 0 && `Tick its ${waiting === 1 ? "example" : "examples"} above to bring back ${waiting === 1 ? "1 line" : waiting + " lines"}.`,
     ].filter(Boolean).join(" ")}>
-      <TextArea rows={2} value={job.bullets} onBlur={() => { line.current = undefined; }} onChange={e => {
-        const next = changeLines(business, job, e.target.value, line.current);
-        line.current = next.line;
-        edit(next.change);
-      }}/>
+      <TextArea rows={2} value={job.bullets} onChange={e => change({ bullets: e.target.value, emptied: undefined })}/>
     </Field>
-    {leftBehind(business, job).map(row => <p className="hint" key={row.id}>
-      <span className="grow" role="status">No longer in this role, but still an example above. Correct or untick it if it isn’t true: “{row.text}”</span>
-      <button type="button" className="link" aria-label={"Untick this example: " + row.text.slice(0, 60)} onClick={event => {
-        event.currentTarget.closest("fieldset")?.querySelector("textarea")?.focus(); // This button goes with its example
-        edit(changeExample(business, row, { use: false }));
-      }}>Untick</button></p>)}
+    <LeftBehind job={job}/>
     <Found items={waitingAt(business, job)} thing="line" add={() => change(addWaiting(business, job))}/>
     <div className="inline">
       {index > 0 && <button type="button" className="link" aria-label={`Move role ${index + 1} up`}
@@ -214,7 +218,7 @@ function JobRow({ job, index }: { job: Job; index: number }) {
       <button type="button" className="link danger-text" aria-label={`Remove role ${index + 1}`}
         onClick={event => {
           event.currentTarget.closest("details")?.querySelector("summary")?.focus(); // This button goes with its role
-          edit({ jobs: jobs.filter(other => other !== job) });
+          change();
         }}><Trash2 size={14}/>Remove role</button>
     </div>
   </fieldset>;
@@ -237,6 +241,7 @@ export function WorkHistory() {
     <div className="stack fold">
       <small>Used only when you ask for a CV. Put your most recent role first.</small>
       {jobs.map((job, index) => <JobRow key={job.id} job={job} index={index}/>)}
+      <LeftBehind/>
       <ListProblem>{problems.experience}</ListProblem>
       {jobs.length < 8 && <button type="button" className="button self" onClick={add}><Plus size={15}/>Add a role</button>}
       <Field label="Education" hint="Up to four lines." problem={education.problem}>

@@ -9,6 +9,7 @@ export interface Example {
   id: string; text: string; use: boolean; from?: { place: string; text: string };
   out?: { job: string; at: number }[]; // Where its line belongs in the work history while it is taken out
   left?: string; // The role where the person took its line away and left the example
+  waiting?: true; // An update found it, and the person has not decided yet
 }
 export interface Job {
   id: string; heading: string; bullets: string;
@@ -100,7 +101,7 @@ export function fromReading(reading: Omit<Proposal, "dropped">, sources: Source[
 // An example can also be a line of the work history. One sentence shows in both places or in neither, so whatever
 // happens to the example happens to that line, wherever it stands. Without a change the example goes.
 export function changeExample(business: Business, row: Example, change?: Partial<Example>): Pick<Business, "examples" | "jobs"> {
-  const next = change && { ...row, ...change };
+  const next = change && { ...row, waiting: undefined, left: undefined, ...change }; // Any change is a decision
   const others = business.examples.filter(other => other.id !== row.id);
   const put = (changed?: Example) => business.examples.flatMap(other => other.id !== row.id ? other : changed ?? []);
   if (next && !row.use && !next.use && next.text !== row.text) return { jobs: business.jobs, examples: put(next) }; // It is not in there
@@ -123,49 +124,25 @@ export function changeExample(business: Business, row: Example, change?: Partial
   return { jobs, examples: put(next && { ...next, out: out.length ? out : undefined }) };
 }
 
-// One go at the lines of a role, until the person leaves the field: the business as it was, and which example each line is.
-export interface LineEdit { from: Business; owners: (string | undefined)[] }
-
-function ownersOf(rows: string[], examples: Example[]) {
-  const free = examples.filter(row => row.use && flat(row.text));
-  return rows.map(line => {
-    const at = free.findIndex(row => flat(row.text) === flat(line));
-    return at < 0 ? undefined : free.splice(at, 1)[0]!.id;
-  });
+// Whatever happens in a role never changes an example or another role: nobody can tell which line became which. A
+// ticked example that loses its line is marked, so that the page can ask about it. Without a change the role goes.
+export function changeJob({ examples, jobs }: Business, job: Job, change?: Partial<Job>): Pick<Business, "examples" | "jobs"> {
+  const before = lines(job.bullets), after = lines(change ? change.bullets ?? job.bullets : "");
+  return {
+    jobs: jobs.flatMap(other => other !== job ? other : change ? { ...job, ...change } : []),
+    examples: examples.map(row => {
+      const stays = after.includes(flat(row.text));
+      return !row.use || stays === before.includes(flat(row.text)) ? row : { ...row, left: stays ? undefined : job.id };
+    }),
+  };
 }
 
-// The other direction: an example follows its line. A line that was deleted, split or joined is nobody's line any more.
-// Its example stays, and an emptied line gives back the words it had, because deleting goes letter by letter too.
-export function changeLines(business: Business, job: Job, bullets: string, started?: LineEdit): { change: Pick<Business, "examples" | "jobs">; line: LineEdit } {
-  const before = job.bullets.split("\n"), after = bullets.split("\n");
-  const { from, owners } = started ?? { from: business, owners: ownersOf(before, business.examples) };
-  let now = owners;
-  if (after.length !== before.length) {
-    const shorter = Math.min(before.length, after.length);
-    let start = 0, end = 0; // The lines above and below the change
-    while (start < shorter && before[start] === after[start]) start++;
-    while (end < shorter - start && before.at(-1 - end) === after.at(-1 - end)) end++;
-    const above = owners.slice(0, start), below = owners.slice(before.length - end);
-    const free = business.examples.filter(row => !above.includes(row.id) && !below.includes(row.id));
-    now = [...above, ...ownersOf(after.slice(start, after.length - end), free), ...below];
-  }
-  const corrected = new Map<string, string>(); // The same sentence can stand under another role
-  const examples = business.examples.map(row => {
-    const at = now.indexOf(row.id);
-    if (at < 0) return owners.includes(row.id) ? { ...row, left: job.id } : row;
-    const old = from.examples.find(other => other.id === row.id)?.text ?? row.text, line = after[at]!;
-    if (!flat(line)) return { ...row, text: old, left: job.id };
-    corrected.set(flat(old), flat(line));
-    return { ...row, text: line, left: undefined };
-  });
-  const jobs = business.jobs.map(row => row.id === job.id ? { ...row, bullets, emptied: undefined } : { ...row,
-    bullets: (from.jobs.find(other => other.id === row.id) ?? row).bullets.split("\n").map(line => corrected.get(flat(line)) ?? line).join("\n") });
-  return { change: { examples, jobs }, line: { from, owners: now } };
+// Ticked examples that lost their line, in this role or together with a role that is gone. They still count.
+export function leftBehind({ examples, jobs }: Business, job?: Job) {
+  const rows = (job ? [job] : jobs).flatMap(row => lines(row.bullets));
+  return examples.filter(row => row.use && row.left && !rows.includes(flat(row.text)) &&
+    (job ? row.left === job.id : !jobs.some(other => other.id === row.left)));
 }
-
-// Ticked examples whose line the person took out of this role. They still count, so the page has to say it.
-export const leftBehind = ({ examples }: Business, job: Job) =>
-  examples.filter(row => row.use && row.left === job.id && !lines(job.bullets).includes(flat(row.text)));
 
 const allLines = ({ examples, jobs }: Pick<Business, "examples" | "jobs">) =>
   unique([...examples.flatMap(row => [row.id, row.text]), ...jobs.flatMap(job => [...lines(job.bullets), ...job.waiting ?? []])]);
@@ -214,7 +191,8 @@ function combine(current: Business, previous: Business, next: Business): Busines
     current[field] === previous[field] ? next[field] : current[field];
   const items = (field: "skills" | "keywords") => mergeItems(values, current[field], previous[field], next[field]).join(", ");
   const typed = new Set(current.examples.map(row => flat(row.text)));
-  const here = new Set(allLines(current)), removed = new Set(current.seen.filter(line => !here.has(line)));
+  const here = new Set(allLines(current)), left = current.examples.filter(row => row.left).map(row => flat(row.text));
+  const removed = new Set([...current.seen.filter(line => !here.has(line)), ...left]);
   const merged: Business = {
     ...current, name: newer("name"), years: newer("years"), headline: newer("headline"), offer: newer("offer"),
     skills: items("skills"), keywords: items("keywords"),
@@ -237,7 +215,7 @@ function combine(current: Business, previous: Business, next: Business): Busines
 function takeOut(merged: Business): Business {
   return merged.examples.filter(row => !row.use).reduce((business, row) => {
     const back = new Set(business.jobs.filter(job => lines(job.bullets).includes(flat(row.text))).map(job => job.id));
-    return { ...business, ...changeExample(business, { ...row, out: row.out?.filter(place => !back.has(place.job)) }, {}) };
+    return { ...business, ...changeExample(business, { ...row, out: row.out?.filter(place => !back.has(place.job)) }, { waiting: row.waiting }) };
   }, merged);
 }
 
@@ -254,39 +232,37 @@ export const waitingAt = ({ examples }: Business, job: Job) =>
   without(job.waiting ?? [], [...lines(job.bullets), ...withheld(examples)]);
 export const waitingIn = (business: Business, field: Listed) => without(business.waiting[field], split[field](business[field]));
 
+// What was added is no suggestion any more, also when the person takes it out again.
 export function addWaiting(business: Business, job: Job, items = waitingAt(business, job)): Job {
-  const rest = without(waitingAt(business, job), items);
-  return { ...job, bullets: [...lines(job.bullets), ...items].join("\n"), waiting: rest.length ? rest : undefined, emptied: undefined };
+  return { ...job, bullets: [...lines(job.bullets), ...items].join("\n"), waiting: without(job.waiting ?? [], items), emptied: undefined };
 }
 export function addFound(business: Business, field: Listed, items = waitingIn(business, field)): Partial<Business> {
-  return { [field]: [...split[field](business[field]), ...items].join(field === "education" ? "\n" : ", ") };
+  return { [field]: [...split[field](business[field]), ...items].join(field === "education" ? "\n" : ", "),
+    waiting: { ...business.waiting, [field]: without(business.waiting[field], items) } };
 }
 
-const newExamples = (saved: Business, form: Business) =>
-  form.examples.filter(row => !saved.examples.some(known => known.id === row.id));
 const listed: Listed[] = ["skills", "keywords", "education"];
-export const somethingWaits = (saved: Business, form: Business) => newExamples(saved, form).some(row => !row.use) ||
+export const somethingWaits = (form: Business) => form.examples.some(row => row.waiting) ||
   form.jobs.some(job => waitingAt(form, job).length > 0) || listed.some(field => waitingIn(form, field).length > 0);
 
-// Ticks and adds whatever waits, in the order of the page. What the settings have no room for keeps waiting.
-export function addEverything(saved: Business, form: Business): Business {
-  const known = check(form).problems;
+// Ticks and adds whatever waits, in the order of the page. What a list has no room for keeps waiting.
+export function addEverything(form: Business): Business {
   let next = form;
-  function add(change: Partial<Business>) {
-    const tried = { ...next, ...change };
-    if (Object.keys(check(tried).problems).every(field => field in known)) next = tried;
+  function add(change: Partial<Business>, ...to: Checked[]) {
+    const tried = { ...next, ...change }, { full } = check(tried);
+    if (!to.some(list => full.has(list))) next = tried;
   }
-  for (const row of newExamples(saved, form)) if (!row.use) add(changeExample(next, row, { use: true }));
+  for (const row of form.examples) if (row.waiting) add(changeExample(next, row, { use: true }), "evidence", "experience");
   for (const job of form.jobs) for (const line of waitingAt(form, job)) {
-    add({ jobs: next.jobs.map(row => row.id === job.id ? addWaiting(next, row, [line]) : row) });
+    add({ jobs: next.jobs.map(row => row.id === job.id ? addWaiting(next, row, [line]) : row) }, "experience");
   }
-  for (const field of listed) for (const item of waitingIn(form, field)) add(addFound(next, field, [item]));
+  for (const field of listed) for (const item of waitingIn(form, field)) add(addFound(next, field, [item]), field);
   return next;
 }
 
 // What saving the form would add to the saved business, down to each line of work, and what waits for the person.
 export function whatIsNew(saved: Business, form: Business): { text: string; lines?: string[] }[] {
-  const examples = newExamples(saved, form);
+  const examples = form.examples.filter(row => !saved.examples.some(known => known.id === row.id));
   const news = (label: string, items: string[]) => items.length ? [{ text: `${label}: ${items.join(", ")}` }] : [];
   const filled = ([["name", "your name"], ["years", "years of experience"], ["headline", "what you do"], ["offer", "what you offer"]] as const)
     .filter(([field]) => !saved[field].trim() && form[field].trim()).map(([, label]) => label);
@@ -316,7 +292,7 @@ export function whatIsNew(saved: Business, form: Business): { text: string; line
 // A line that is confirmed as work history is not news.
 export function addReading(current: Business, reading: Business): Business {
   const confirmed = new Set(current.jobs.flatMap(job => lines(job.bullets)));
-  const examples = reading.examples.filter(row => !confirmed.has(row.text)).map(row => ({ ...row, use: false }));
+  const examples = reading.examples.filter(row => !confirmed.has(row.text)).map(row => ({ ...row, use: false, waiting: true as const }));
   const next = combine(current, blank, { ...reading, examples, skills: "", keywords: "", education: "" });
   const ofExamples = withheld(next.examples);
   const jobs = next.jobs.map(job => {
@@ -357,7 +333,7 @@ const wrong: Record<Checked, string> = {
   enabled: "Choose whether Kite looks for clients.",
 };
 
-// What still needs attention, by field, or the settings Kite may use.
+// What still needs attention, by field, or the settings Kite may use. Full: each list that is too long, whatever else is wrong in it.
 export function check(business: Business) {
   const { name, country, headline, resumeName, clients: enabled } = business;
   const examples = business.examples.filter(row => row.use && row.text.trim());
@@ -376,9 +352,10 @@ export function check(business: Business) {
     enabled, offer: business.offer, keywords: values(business.keywords), address: business.address,
     perDay: business.perDay.trim() ? Number(business.perDay) : undefined,
   });
-  const problems: Problems = {};
-  for (const { path } of [...profile.error?.issues ?? [], ...clients.error?.issues ?? []]) {
-    const [field, row, part] = path[0] === "cv" ? path.slice(1) : path;
+  const problems: Problems = {}, full = new Set<unknown>();
+  for (const issue of [...profile.error?.issues ?? [], ...clients.error?.issues ?? []]) {
+    const [field, row, part] = issue.path[0] === "cv" ? issue.path.slice(1) : issue.path;
+    if (issue.code === "too_big" && issue.origin === "array") full.add(field);
     if (field === "evidence" && typeof row === "number") {
       problems["example " + examples[row]!.id] = "Keep an example under 1,200 characters.";
     } else if (field === "experience" && typeof row === "number") {
@@ -393,7 +370,7 @@ export function check(business: Business) {
   if (enabled && !business.offer.trim()) problems.offer = wrong.offer;
   if (enabled && !values(business.keywords).length) problems.keywords = wrong.keywords;
   const ready = !Object.keys(problems).length && profile.data && clients.data;
-  return { problems, confirmed: ready ? { profile: profile.data, clients: clients.data } : undefined };
+  return { problems, full, confirmed: ready ? { profile: profile.data, clients: clients.data } : undefined };
 }
 
 export function startSettings(base: Settings, confirmed: Pick<Settings, "profile" | "clients">, goal: Goal, provider?: string): Settings {

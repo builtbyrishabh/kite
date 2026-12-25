@@ -3,9 +3,10 @@ import { test } from "node:test";
 import { initialSettings, profileSchema } from "../src/core/model.ts";
 import { clientsSchema, defaultClients } from "../src/core/clients/model.ts";
 import {
-  addEverything, addFound, addReading, addWaiting, blank, changeExample, changeLines, check, fromReading, fromSettings, jobsOnly, leftBehind, merge, somethingWaits, startSettings, waitingAt, whatIsNew, type Business, type Example, type LineEdit,
+  addEverything, addFound, addReading, addWaiting, blank, changeExample, changeJob, check, fromReading, fromSettings, jobsOnly, leftBehind, merge, somethingWaits, startSettings, waitingAt, waitingIn, whatIsNew, type Business, type Example, type Job,
 } from "../src/renderer/business-draft.ts";
 import { countries } from "../src/renderer/countries.ts";
+import { difference } from "../src/renderer/edits.ts";
 import { summarize } from "../src/renderer/resume.ts";
 
 const resume = [
@@ -96,55 +97,49 @@ test("a corrected example corrects the same line in the work history, letter by 
   assert.deepEqual(history(edited(card, "Tested with five shops.", { use: true })), [[errors, "Tested with five shops."]]);
 });
 
-// Each text is what the field holds after one key.
-function typed(card: Business, role: number, ...texts: string[]): Business {
-  let line: LineEdit | undefined;
-  for (const text of texts) {
-    const next = changeLines(card, card.jobs[role]!, text, line);
-    line = next.line;
-    card = { ...card, ...next.change };
-  }
-  return card;
-}
-const backspace = (text: string) => [...text].map((_, i) => text.slice(0, text.length - 1 - i));
 const proof = (card: Business) => check({ ...card, country: "GB" }).confirmed?.profile.evidence;
 
-test("a corrected line of the work history corrects its example, letter by letter", () => {
-  const card = read(), better = errors.replace("30%", "45%");
-  const both = (first: string) => first + "\n" + tests;
-  const keys = [both(errors.replace("30%", "3%")), both(errors.replace("30%", "%")), both(errors.replace("30%", "4%")), both(better)];
-  assert.deepEqual(proof(typed(card, 0, ...keys)), [better, tests]);
-  assert.deepEqual(proof(typed(card, 0, ...keys, "\n" + both(better), "New\n" + both(better), both(better))), [better, tests]);
-  // Halfway, the text equals the other line. Both keep their own example.
-  const mixed = typed(card, 0, both(tests), both(tests + " Twice."));
-  assert.deepEqual([proof(mixed), history(mixed)], [[tests + " Twice.", tests], [[tests + " Twice.", tests]]]);
-  // An unticked example is not in the work history, and the same sentence under another role follows.
-  const one = edited(card, tests, { use: false });
-  const twice = { ...one, jobs: [...one.jobs, { id: "b", heading: "Editor · Elm Shop", bullets: "Wrote the guide.\n" + errors }] };
-  const next = typed(twice, 0, better);
-  assert.deepEqual([proof(next), next.jobs[1]!.bullets], [[better], "Wrote the guide.\n" + better]);
+// Two employers with the same two lines. Only the number is a ticked example.
+const number = "Cut errors by 90%.", ran = "Ran tests.";
+const twoRoles: Business = { ...read(), examples: [{ id: number, text: number, use: true }],
+  jobs: ["Oak", "Ash"].map(id => ({ id, heading: id, bullets: number + "\n" + ran })) };
+// Each text is what the field holds after one key. Without a text the role is removed.
+const changed = (card: Business, id: string, ...texts: (string | undefined)[]) => texts.reduce<Business>((form, bullets) =>
+  ({ ...form, ...changeJob(form, form.jobs.find(job => job.id === id)!, bullets === undefined ? undefined : { bullets }) }), card);
+const left = (card: Business, id?: string) => leftBehind(card, id ? card.jobs.find(job => job.id === id) : undefined).map(row => row.text);
+
+test("whatever happens to the lines of a role, its examples and the other roles stay, and the role says what it lost", () => {
+  const nine = number.replace("90", "9");
+  for (const [what, lost, ...keys] of [
+    ["corrected", [number], nine + "\n" + ran],
+    ["corrected, then joined", [number], nine + "\n" + ran, nine + ran],
+    ["corrected, then split", [number], nine + "\n" + ran, "Cut errors\nby 9%.\n" + ran],
+    ["deleted", [number], ran],
+    ["pasted in reverse", [], ran + "\n" + number],
+    ["corrected and taken back", [], nine + "\n" + ran, number + "\n" + ran],
+  ] as [string, string[], ...string[]][]) {
+    const next = changed(twoRoles, "Oak", ...keys);
+    assert.deepEqual([proof(next), next.jobs.map(job => job.bullets)], [[number], [keys.at(-1), number + "\n" + ran]], what);
+    assert.deepEqual([left(next, "Oak"), left(next, "Ash"), left(next)], [lost, [], []], what);
+    assert.equal(JSON.stringify(next.examples) === JSON.stringify(twoRoles.examples), !lost.length, what); // No trace once it is back
+  }
+  // Correcting the example settles it, in every role. So does unticking it. Then no mark is left either.
+  const settled = edited(changed(twoRoles, "Oak", nine + "\n" + ran), number, { text: nine });
+  assert.deepEqual([proof(settled), history(settled), left(settled, "Oak")], [[nine], [[nine, ran], [nine, ran]], []]);
+  assert.equal(JSON.stringify(edited(settled, nine, { text: number })), JSON.stringify(twoRoles));
+  assert.deepEqual(left(edited(changed(twoRoles, "Oak", ran), number, { use: false }), "Oak"), []);
+  // The same text read once more does not offer what the person took out of the role.
+  const form = changed({ ...twoRoles, seen: [number, ran] }, "Oak", nine + "\n" + ran);
+  assert.equal(somethingWaits(addReading(form, { ...blank, jobs: twoRoles.jobs })), false);
 });
 
-test("a line that is deleted, split or joined leaves its example alone, and the role says so", () => {
-  const card = read(), role = card.jobs[0]!;
-  const left = (next: Business) => leftBehind(next, next.jobs[0]!).map(row => row.text);
-  const emptied = backspace(errors).map(text => text + "\n" + tests);
-  for (const keys of [emptied, [...emptied, tests], [tests]]) {
-    const next = typed(card, 0, ...keys);
-    assert.deepEqual([proof(next), history(next), left(next)], [[errors, tests], [[tests]], [errors]]);
-  }
-  const split = role.bullets.replace(" with", "\nwith"), joined = role.bullets.replace("\n", " ");
-  assert.deepEqual([proof(typed(card, 0, split)), left(typed(card, 0, split))], [[errors, tests], [errors]]);
-  assert.deepEqual([proof(typed(card, 0, joined)), left(typed(card, 0, joined))], [[errors, tests], [errors, tests]]);
-  // Taking it back, or a new sentence in the emptied line, connects the two again.
-  const better = "Cut checkout errors by 45%.";
-  const back = typed(card, 0, split, role.bullets);
-  assert.deepEqual([JSON.stringify(back.examples), left(back)], [JSON.stringify(card.examples), []]);
-  assert.deepEqual(proof(typed(card, 0, split, role.bullets, better + "\n" + tests)), [better, tests]);
-  assert.deepEqual(proof(typed(card, 0, ...emptied, better + "\n" + tests)), [better, tests]);
-  // The person unticks what they no longer claim.
-  const deleted = typed(card, 0, tests);
-  assert.deepEqual(left(edited(deleted, errors, { use: false })), []);
+test("a removed role leaves its examples, and the page asks about each one that no role holds any more", () => {
+  const once = changed(twoRoles, "Oak", undefined);
+  assert.deepEqual([proof(once), left(once), once.jobs.map(job => job.id)], [[number], [], ["Ash"]]);
+  const gone = changed(once, "Ash", undefined);
+  assert.deepEqual([proof(gone), left(gone), gone.jobs], [[number], [number], []]);
+  const again = { ...gone, jobs: [{ id: "Elm", heading: "Elm", bullets: "" }] };
+  assert.deepEqual([left(again), left(changed(again, "Elm", number))], [[number], []]);
 });
 
 test("reading again keeps an unticked example out of every role", () => {
@@ -240,9 +235,9 @@ test("one button takes over a full résumé, and single things can still go befo
   const saved = short(), long = "Wrote a guide that 12 shops still use.", reading = read(resume.replace("\n\nSkills", "\n\nEducation\nDesign diploma, Oak College\n\nSkills"));
   const role = { ...reading.jobs[0]!, bullets: reading.jobs[0]!.bullets + "\n" + long };
   const form = addReading(edited(saved, "Old claim.", { use: false }), { ...reading, jobs: [role] });
-  assert.equal(somethingWaits(saved, form), true);
-  const all = addEverything(saved, form);
-  assert.equal(somethingWaits(saved, all), false);
+  assert.equal(somethingWaits(form), true);
+  const all = addEverything(form);
+  assert.equal(somethingWaits(all), false);
   assert.ok(whatIsNew(saved, all).every(row => !row.text.includes("only if")));
   assert.deepEqual(proof(all), ["Runs a studio.", errors, tests]); // What the person unticked themselves stays out
   assert.deepEqual(history(all), [[errors, tests, long]]);
@@ -257,15 +252,53 @@ test("the button adds what the settings have room for and leaves the rest waitin
     bullets: i ? `Kept ledger ${i}.` : Array.from({ length: 12 }, (_, n) => `Fixed till ${n + 1}.`).join("\n") }));
   const skills = Array.from({ length: 70 }, (_, i) => "Skill " + i).join(", ");
   const form = addReading(saved, { ...blank, jobs, skills, education: "A\nB\nC\nD\nE", examples: facts.map(text => ({ id: text, text, use: true })) });
-  const all = addEverything(saved, form), { problems, confirmed } = check(all);
+  const all = addEverything(form), { problems, confirmed } = check(all);
   assert.deepEqual(problems, {});
   assert.equal(confirmed?.profile.evidence.length, 25);
   assert.equal(confirmed?.profile.skills.length, 60);
   assert.deepEqual([confirmed?.profile.cv?.education.length, confirmed?.profile.cv?.experience.map(row => row.bullets.length)], [4, [8, 1, 1, 1, 1, 1, 1, 1]]);
-  assert.equal(somethingWaits(saved, all), true);
+  assert.equal(somethingWaits(all), true);
   assert.deepEqual(waitingAt(all, all.jobs[0]!), ["Fixed till 9.", "Fixed till 10.", "Fixed till 11.", "Fixed till 12."]);
   assert.deepEqual(waitingAt(all, all.jobs[9]!), ["Kept ledger 9."]);
-  assert.deepEqual(addEverything(saved, all), all);
+  assert.deepEqual(addEverything(all), all);
+});
+
+test("the button leaves alone what the person decided, and what was added once is no suggestion any more", () => {
+  const typed = { id: "typed", text: "Confidential launch.", use: true }, start = short();
+  const mine = edited({ ...start, examples: [...start.examples, typed] }, typed.text, { use: false });
+  const line = "Moved 40 shops to a faster checkout page.", role: Job = { id: "Oak", heading: "Oak", bullets: line };
+  const form = addReading(mine, { ...blank, skills: "SQL", keywords: "SQL", education: "Diploma", jobs: [role],
+    examples: [errors, tests, ran].map(text => ({ id: text, text, use: true })) });
+  const decided = edited(edited(edited(form, errors, { use: true }), errors, { use: false }), tests, { text: tests + " Twice." });
+  const all = addEverything(decided);
+  assert.deepEqual(proof(all), ["Runs a studio.", "Old claim.", ran]);
+  assert.deepEqual([all.skills, all.keywords, all.education, history(all)], ["Figma, SQL", "shop, SQL", "Diploma", [[line]]]);
+  // Everything added goes out again, added all at once or one by one.
+  const single = { ...form, ...addFound(form, "skills"), jobs: form.jobs.map(job => addWaiting(form, job)) };
+  assert.deepEqual([waitingIn({ ...single, skills: "Figma" }, "skills"), waitingIn(single, "keywords")], [[], ["SQL"]]);
+  assert.deepEqual(waitingAt(single, { ...single.jobs[0]!, bullets: "" }), []);
+  const out = { ...changed(all, "Oak", ""), skills: "Figma", keywords: "shop", education: "" };
+  assert.equal(somethingWaits(out), false);
+  assert.deepEqual(addEverything(out), out);
+});
+
+test("a skill the settings refuse does not hide that the list is full", () => {
+  const skills = Array.from({ length: 60 }, (_, i) => "Skill " + i).join(", ");
+  const form = addReading({ ...short(), skills: "x".repeat(141) }, { ...blank, skills });
+  const all = addEverything(form);
+  assert.equal(all.skills.split(", ").length, 60);
+  assert.deepEqual(waitingIn(all, "skills"), ["Skill 59"]);
+});
+
+test("an unsaved update holds only what it changed, so an address saved elsewhere stays", () => {
+  const saved = short();
+  const update = difference(saved, addReading(saved, { ...read(), skills: "Webflow" }));
+  assert.deepEqual(["address", "offer", "years", "country", "skills"].filter(field => field in update), []);
+  const later = { ...saved, address: "12 Willow Lane" }, form = { ...later, ...update };
+  const all = { ...form, ...difference(form, addEverything(form)) };
+  assert.deepEqual(check(all).problems, {});
+  assert.equal(check(all).confirmed?.clients.address, "12 Willow Lane");
+  assert.match(all.skills, /Webflow/);
 });
 
 test("a second text keeps the first one while something on the page comes from it", () => {

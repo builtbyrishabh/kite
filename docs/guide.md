@@ -43,7 +43,7 @@ Check the summary. Complete an example that a line break cut short, tick the exa
 
 ![The summary after the first start, filled in for a fictional designer](first-run.png)
 
-**You → Business** holds the same details later, also companies per day and companies to skip. **Update from a résumé** lists what is new and keeps what you confirmed. New examples wait until you tick them. New skills, words, education and lines of work wait at their place until you add them. **Add everything new** does all of it at once, as far as there is room, and you can still take single things out before you save. Only empty fields are filled in. When you untick or correct an example, the same line in your work history follows. When you correct the line, its example follows. When you delete, split or join lines, the example stays and Kite tells you so.
+**You → Business** holds the same details later, also companies per day and companies to skip. **Update from a résumé** lists what is new and keeps what you confirmed. New examples wait until you tick them. New skills, words, education and lines of work wait at their place until you add them. **Add everything new** does all of it at once, as far as there is room, except for examples you have already ticked, unticked or corrected. You can still take single things out before you save. Only empty fields are filled in. When you untick or correct an example, the same line in your work history follows. What you change in your work history never changes an example. If a ticked example loses its line there, Kite asks you to correct or untick it.
 
 **Work history for tailored CVs** takes your roles with the most recent first, and education. The contact line is added to the PDF on your device, and no specialist sees it.
 
