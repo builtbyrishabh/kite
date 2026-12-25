@@ -10,3 +10,5 @@
 .heading:has(.client-actions) { flex-wrap: wrap; }
 .heading:has(.client-actions) .filter-input { flex: 1 1 160px; max-width: 245px; min-width: 0; }
 .client-actions { flex-shrink: 0; }
+.client-search { margin-bottom: 12px; }
+.client-link { text-decoration: underline; text-underline-offset: 3px; }

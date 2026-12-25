@@ -125,7 +125,8 @@ export function Contact({ job, prepare, changeStage }: { job: Opportunity; chang
       <div className="contact-summary">
         <strong>{routes[plan.route]}</strong>{person && <span>{person.role} · {person.name}</span>}
       </div>
-      {!directContact(job) && <p className="warning">This listing restricts direct contact. Follow the original instructions.</p>}
+      {plan.limit === "personal" && <p className="warning">{plan.instruction}</p>}
+      {!plan.directAllowed && <p className="warning">This listing restricts direct contact. Follow the original instructions.</p>}
       {note ? <Message key={note.version} job={job} note={note} active={canWrite} changeStage={changeStage}/> :
         canWrite && <div className="panel stack">
           <h2>{pending ? plan.project ? "Pitch the first deliverable" : "Introduce yourself" : "Check in once"}</h2>

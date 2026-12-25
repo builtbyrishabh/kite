@@ -161,7 +161,7 @@ function Conversation({ close, job, page, prepare }: {
   </Sheet>;
 }
 
-type Place = { list: ReturnType<typeof unsaved<string>>; page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; revision?: number }; from?: Place };
+type Place = { list: ReturnType<typeof unsaved<string>>; page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; revision?: number; addedClient?: boolean }; from?: Place };
 
 function Toast({ className, text, dismiss }: { className: string; text: string; dismiss: () => void }) {
   return <div className={className}>{text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X size={14}/></button></div>;
@@ -211,18 +211,25 @@ function App() {
     document.addEventListener("keydown", shortcuts);
     return () => document.removeEventListener("keydown", shortcuts);
   }, [configured]);
+  const job = data?.jobs.find(row => row.id === place.job?.id);
   useEffect(() => {
     const previous = shown.current;
     if (previous === place || !main.current) return;
+    // The save can finish before the snapshot containing the new project arrives.
+    if (place.job?.addedClient && !job) return;
     shown.current = place;
     main.current.scrollTo({ top: 0 });
+    const target = place.job?.addedClient ? "[data-project-back]" :
+      previous.job?.addedClient && previous.from === place ? "[data-add-client]" : undefined;
+    const button = target && main.current.querySelector<HTMLButtonElement>(target);
+    if (button) { button.focus(); return; }
     // A tab keeps the focus. A new page, or a control that is gone, hands it to the heading.
     const moved = previous.page !== place.page || previous.client !== place.client || previous.job !== place.job;
     const heading = main.current.querySelector("h1");
     if (!heading || !moved && document.activeElement !== document.body) return;
     heading.tabIndex = -1;
     heading.focus();
-  }, [place]);
+  }, [place, job]);
 
   const actions = useMemo<Actions>(() => {
     // Keep the page on screen until the code for the next one is ready.
@@ -235,7 +242,7 @@ function App() {
         if (result.error) { toast(result.error, true); return; }
         if (command.type === "addOpening" && result.openingId) {
           const id = result.openingId;
-          navigate(current => open(current, { job: { id, tab: command.project ? "Contact" : "Application" } }));
+          navigate(current => open(current, { job: { id, addedClient: current.page === "Clients", tab: command.project ? "Contact" : "Application" } }));
         }
         if (command.type === "applicationFiles" || command.type === "downloadMaterials") {
           if (!result.documents) throw new Error("Missing application files");
@@ -266,7 +273,6 @@ function App() {
   if (!data) return <div className="empty"><Logo/>Opening Kite…</div>;
   const back = () => startTransition(() => move(current => current.from ?? { page: current.page, view: current.view, list: current.list }));
   const { page, view } = place;
-  const job = data.jobs.find(row => row.id === place.job?.id);
   const client = data.prospects.find(row => row.id === place.client);
   function content() {
     if (job && place.job) return <Detail key={JSON.stringify(place.job)} job={job} back={back} initialTab={place.job.tab}/>;

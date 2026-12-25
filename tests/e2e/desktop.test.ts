@@ -1092,6 +1092,39 @@ test("keyboard focus remains on the opening through a pitch, stage changes and U
   });
 });
 
+test("keyboard shortcuts and Add a client focus the first field and restore focus after saving", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Clients").press("Enter");
+    const add = button(page, "Add a client");
+    const dialog = page.getByRole("dialog");
+    const focused = (control: Locator) => control.and(page.locator(":focus")).waitFor();
+    await add.focus();
+    for (const [key, label] of [["k", "Find by name"], ["j", "Ask Kite"]] as const) {
+      await page.keyboard.press("Control+" + key);
+      await dialog.waitFor();
+      await page.keyboard.type("Quill");
+      assert.equal(await dialog.getByLabel(label).inputValue(), "Quill");
+      await page.keyboard.press("Escape");
+      await focused(add);
+    }
+    await page.keyboard.press("Enter");
+    await dialog.waitFor();
+    await page.keyboard.type("Quill");
+    assert.equal(await dialog.getByLabel("Company").inputValue(), "Quill");
+    await dialog.getByLabel("Project title").fill("Booking dashboard");
+    await dialog.getByLabel("Public listing URL").fill("https://example.org/projects/booking");
+    await dialog.getByLabel("Project description").fill("Build a booking dashboard with React. Please write your proposal in your own words.");
+    await button(dialog, "Save opening").press("Enter");
+    await focused(button(page, "Back"));
+    const warning = page.locator("main .warning:visible");
+    assert.match(await warning.allTextContents().then(lines => lines.join(" ")), /write their own application/);
+    assert.equal(await page.getByText(/This listing restricts direct contact/).count(), 0);
+    await page.keyboard.press("Enter");
+    await focused(add);
+  });
+});
+
 test("a client answer begins with the reply and decisions, and closing Add keeps pasted work", async t => {
   await workspace(t, store => {
     const now = Date.now();
@@ -1182,7 +1215,7 @@ test("a client message to send yourself stays visible and Undo restores it witho
     await visible("Copy message to Dune Ledger");
     await visible("Open contact page");
     await visible("I sent it to Dune Ledger");
-    await button(page, "Copy subject").press("Enter");
+    await button(page, "Copy subject for Dune Ledger").press("Enter");
     await page.getByText("Subject copied").waitFor();
     assert.equal(await readClipboard(), client.draft.subject);
     await button(page, "Copy message to Dune Ledger").press("Enter");

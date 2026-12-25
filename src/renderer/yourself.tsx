@@ -27,7 +27,7 @@ export function SendActions({ prospect, sent, children }: { prospect: Message; s
   }
   return <div className="inline wrap">
     <button className="primary" aria-label={`Copy message to ${company}`} onClick={() => void copyPart(draft.body, "Message copied")}><Clipboard size={15} aria-hidden/>Copy</button>
-    <button className="button" onClick={() => void copyPart(draft.subject, "Subject copied")}>Copy subject</button>
+    <button className="button" aria-label={`Copy subject for ${company}`} onClick={() => void copyPart(draft.subject, "Subject copied")}>Copy subject</button>
     <ContactPage prospect={prospect} className="button"/>
     <button className="button" aria-label={`I sent it to ${company}`} onClick={() => { sent?.(id); void run({ type: "prospect", id, stage: "contacted" }); }}>I sent it</button>
     {children}

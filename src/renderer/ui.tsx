@@ -120,6 +120,7 @@ export function Sheet({ title, close, children }: { title: string; close: () => 
   useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    dialog.querySelector<HTMLElement>("input:enabled:not([type=hidden]), textarea:enabled, select:enabled")?.focus();
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} aria-label={title} onCancel={close} onClick={event => { if (event.target === ref.current) close(); }}>

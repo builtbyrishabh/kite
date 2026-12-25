@@ -91,17 +91,17 @@ export function Clients({ view = "all", list }: ListProps) {
     <Heading title="Clients">
       {input}
       <div className="inline client-actions">
-        <button className="button" onClick={() => add(true)}><Plus size={15} aria-hidden/>Add a client</button>
+        <button data-add-client className="button" onClick={() => add(true)}><Plus size={15} aria-hidden/>Add a client</button>
         <button className="primary" disabled={!!busy || paused} onClick={() => void run({ type: "findClients" })}>Find clients now</button>
       </div>
     </Heading>
     {adding && <OpeningForm close={() => add(false)} initial={{ project: true, title: "", url: "" }}/>}
     {paused ? <button className="link" onClick={() => go("Today")}>Kite is paused. Resume on Today</button> :
       !enabled ? <button className="link" onClick={() => go("You", "business")}>Turn on client finding in You</button> :
-      last && <p className="muted">Last search · {date(last.at)} · {last.state} · {counted(last.ready - byHand, "email")}
+      last && <p className="muted client-search">Last search · {date(last.at)} · {last.state} · {counted(last.ready - byHand, "email")}
         {byHand > 0 && " and " + counted(byHand, "message") + " to send yourself"} · {last.held} held</p>}
     {last?.full && <div className="warning"><p>Five messages are still unsent. Review them on{" "}
-      <button className="link" onClick={() => go("Today")}>Today</button> before Kite looks for more companies.</p></div>}
+      <button className="link client-link" onClick={() => go("Today")}>Today</button> before Kite looks for more companies.</p></div>}
     {!!last?.waitingForAddress && !address && <div className="warning stack">
       <p>{counted(last.waitingForAddress, "company is", "companies are")} waiting for your postal address. Until then, Kite prepares messages you send yourself.</p>
       <AddressForm/>
@@ -157,7 +157,7 @@ export function ClientPage({ prospect: client, back }: { prospect: Prospect; bac
       {item.id === client.answer && !!decide?.length && <div className="panel"><strong>For you to decide</strong>
         <ul className="bullets">{decide.map((point, i) => <li key={i}>{point}</li>)}</ul></div>}
       <Sequence item={item}>
-        <button className="link" onClick={() => go("Today")}>Review for approval on Today</button>
+        <button className="link client-link" onClick={() => go("Today")}>Review for approval on Today</button>
       </Sequence>
     </div></Section>;
   }
