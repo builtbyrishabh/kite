@@ -39,7 +39,7 @@ for (const [alias, skill] of Object.entries(skillAliases)) {
   (synonyms[key] ??= [key]).push(clean(alias));
 }
 
-function contains(normalized: string, term: string) {
+export function contains(normalized: string, term: string) {
   const key = clean(term);
   return (Object.hasOwn(synonyms, key) ? synonyms[key]! : [key]).some(alias => alias && normalized.includes(` ${alias} `));
 }

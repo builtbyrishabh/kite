@@ -79,6 +79,7 @@ test("the selected subscription receives each model override and can stop on mis
   writeFileSync(join(dir, "codex"), `#!/usr/bin/env node
 const fs = require("node:fs");
 if (process.argv.includes("status")) console.log("Logged in using ChatGPT");
+else if (process.argv.includes("--help")) console.log("Usage");
 else {
   const input = JSON.parse(fs.readFileSync(0, "utf8").trim().split("\\n").at(-1));
   const model = process.argv[process.argv.indexOf("--model") + 1];
