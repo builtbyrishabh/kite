@@ -675,7 +675,7 @@ export class Kite {
   async #replies(signal: AbortSignal) {
     const { mail, now } = this.#deps;
     const binding = this.#db.outreach().email?.binding;
-    if (!mail?.threadStatus || !binding || binding !== this.#binding()) return;
+    if (!mail?.readThread || !binding || binding !== this.#binding()) return;
     const jobs = this.#db.list("opportunities").filter(job => job.stage === "applied" &&
       job.sentThread?.binding === binding && job.stageAt >= now() - 30 * 86_400_000);
     const targets = jobs.flatMap(j => j.sentThread?.to ? [{ to: j.sentThread.to, since: j.stageAt }] : []);
@@ -692,7 +692,8 @@ export class Kite {
       const thread = job.sentThread;
       if (!thread) continue;
       try {
-        const result = thread.to && failures.has(thread.to) ? "bounced" : await mail.threadStatus(thread.id, signal);
+        const status = thread.to && failures.has(thread.to) ? "bounced" : (await mail.readThread(thread.id, signal)).status;
+        const result = status === "optout" ? "declined" : status;
         if (result === "none") continue;
         if (result === "acknowledged") {
           if (!thread.acknowledged) {
@@ -862,6 +863,7 @@ export class Kite {
     const key = "email-" + fingerprint(to);
     const message = await this.#application(job, settings, to, resumeId, signal);
     signal.throwIfAborted();
+    if (message.attachments?.length !== 2) throw new Error("Missing résumé and cover letter.");
     const attemptedAt = now();
     const claimed = this.#db.atomic(() => {
       if (!this.#db.claimOutreach(key, "Application · " + job.company, attemptedAt, 5)) return false;
