@@ -568,6 +568,33 @@ test("an opt-out from an application that is not in the outbox is stored for eve
   assert.equal(f.job().stage, "reply");
 });
 
+test("an opt-out in an application's conversation wins over a failure notice outside it", async t => {
+  const keys = ["jobs@example.org", "example.org", "pat@example.net", "example.net"];
+  for (const [messageText, stage, blocked] of [["Unsubscribe", "reply", keys], ["Can we talk?", "bounced", ["jobs@example.org"]]] as const) {
+    const f = await setup(t);
+    const { binding } = f.store.outreach().email!;
+    const stageAt = Date.now(), messageTimestamp = new Date(stageAt + 1000).toISOString();
+    f.store.update("opportunities", f.job().id, job => ({ ...job, stage: "applied", stageAt, sentThread: { id: "abc", binding, to: "jobs@example.org" } }));
+    const { readThread, deliveryFailures } = createComposio({ apiKey: "fixture", userId: "example", connectedAccountId: "example", digestRecipient: "owner@example.org" });
+    Object.assign(f.mail, { readThread, deliveryFailures });
+    const notice = { sender: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)", messageTimestamp,
+      messageText: "Your message wasn't delivered to jobs@example.org because the address couldn't be found." };
+    const answer = { sender: "pat@example.net", messageId: "ab", labelIds: ["INBOX"], messageTimestamp, messageText };
+    let readable = false;
+    const network = t.mock.method(globalThis, "fetch", async (request: Request) => {
+      const search = request.url.endsWith("GMAIL_FETCH_EMAILS");
+      return search || readable ? Response.json({ successful: true, data: { messages: [search ? notice : answer] } }) : new Response(null, { status: 503 });
+    });
+    await f.app.act({ type: "scan" });
+    assert.equal(f.job().stage, "applied", "Kite waits until it has read the conversation.");
+    readable = true;
+    await f.app.act({ type: "scan" });
+    network.mock.restore();
+    assert.equal(f.job().stage, stage);
+    assert.deepEqual(keys.filter(key => f.store.suppressed([key])), blocked);
+  }
+});
+
 test("a reviewer model or unrelated exclusion does not revoke an approved application", async t => {
   const f = await setup(t);
   await f.refresh();

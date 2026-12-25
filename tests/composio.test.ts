@@ -318,7 +318,7 @@ test("opt-outs outrank everything else, but not our quoted footer", async t => {
   messages.push({ ...message, messageTimestamp: "unknown", messageText: "Newer?" });
   assert.deepEqual(await read(), { status: "reply" });
   messages.pop();
-  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again", "NO!", "No, thanks."]) {
+  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again", "STOP!"]) {
     messages[0]!.messageText = messageText + "\n> Reply no";
     assert.equal((await read()).status, "optout");
   }
@@ -432,13 +432,13 @@ test("automatic evidence, explicit stops and spam determine thread status", asyn
     ["bounced", "Failed", { sender: "MicrosoftExchange123@example.test", subject: "Non remis : Offer" }],
     ["acknowledged", "Retrying", { sender: "postmaster@example.test", subject: "Delivery delayed" }],
     ["none", "Unsubscribe", { labelIds: ["DRAFT"] }],
-    ["optout", "Hi Sam,\nNo, thanks.\n--\nDana"],
-    ["optout", "Stop"],
+    ["reply", "Hi Sam,\nNo, thanks.\n--\nDana"],
+    ["optout", "Hi Sam,\nStop, please."],
     ["optout", "", { subject: "Unsubscribe" }],
     ["reply", "", { subject: "Re: Unsubscribe" }],
     ["acknowledged", "Action: delayed", { sender: "postmaster@example.test", subject: "Avis" }],
     ["optout", "Please remove me from your list.", {}, "auto-replied"],
-    ["optout", "Thanks.\nPlease remove us from your list."],
+    ["reply", "Thanks.\nPlease remove us from your list."],
     ["reply", "No Problem!"], ["reply", "No Worries"], ["reply", "No, Tuesday"],
     ["reply", "No\nBut please send it to Dana."], ["reply", "Interested\nNo"],
     ["reply", "No\n> Is it useful?\nYes!"], ["reply", "Remove me from the CC, Dana can help."],
@@ -464,16 +464,11 @@ test("new replies, signatures, automatic notices and delivery reports", async t 
     ["reply", "", "Re: Please remove me"],
     ["reply", "Available now", "Re: Automatic reply"],
     ["reply", "Looking into it", "Ticket received - Shipping"],
-    ["optout", "No thanks.\nKind regards,\nRin"],
+    ["reply", "No thanks.\nKind regards,\nRin"],
     ["bounced", "Action: failed\r\nStatus: 4.4.7", "Final report", system],
-    ["optout", "No\nRin West"],
-    ["optout", "No, cheers!\nRin"],
-    ["optout", "No thanks\nRin\nStudio Director\nGreen Hill"],
-    ["optout", "No\nSent from my tablet"],
-    ["optout", "No, thank you\nGet Outlook for iOS"],
+    ["reply", "NO!"],
     ["reply", "No\nWe can meet tomorrow."],
-    ["reply", "No\nPlease call instead"],
-    ["reply", "No\nRin\nWest\nStudio\nDirector"],
+    ["reply", "No.\nTry Sam"],
     ["reply", "No, Wednesday is better."],
     ["reply", "> Should I wait?\nNo"],
     ["unclear", "I can help.", "Re: Next steps", "postmaster@example.test"],
@@ -508,17 +503,12 @@ test("marked history is removed while unmarked and inline answers survive", asyn
     "Yes\nFrom: Sam\nSent: Thursday\nTo: Dana\nSubject: Pitch\n\nOld",
     "Yes\n-------- Original message --------\nFrom: Sam\nDate: Thursday\nTo: Dana\nSubject: Pitch\nOld",
     "Yes\n    On Thursday, 24 Dec 2026, Sam <sam@example.test> wrote:\n\nOld",
-    "Yes\n\n-----Original Message-----\nPlease remove me from your list.",
-    "Yes\n\nFrom: Sam\nSent: Tuesday\nDo not contact me again.",
-    "Yes\n\n---------- Forwarded message ---------\nFrom: Rin <rin@example.test>\nDate: Tuesday\nSubject: Pitch\nTo: Dana\n\nRemove me.",
-    "Yes\n\nBegin forwarded message:\n\nFrom: Rin <rin@example.test>\nSubject: Pitch\nDate: Tuesday\nTo: Dana\n\nRemove me.",
-    "Yes\n\n________________________________\nVon: Sam\nGesendet: Dienstag\nAn: Dana\nBetreff: Pitch\n\nRemove me.",
+    "Yes\n________________________________\nVon: Sam\nGesendet: Dienstag\nAn: Dana\nCc: Rin\nBetreff: Pitch\n\nOld",
     "<div>Yes</div><blockquote type='cite'>No</blockquote>",
     "<div>Yes</div><div class='gmail_quote'>Old</div>",
     "<blockquote type='cite'>Old</blockquote><p>Yes</p>",
   ]) assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, "Yes", messageText);
-  for (messageText of ["From: Sam\nYes, send it", "We can talk.\nFrom: Monday we are back.\nWhen can you start?",
-    "One parcel.\nFrom: Oslo\nTo: Paris\nDate: 3 May\nWhat does it cost?", "One trip.\nFrom: Oslo\nDate: 3 May\nWhat does it cost?"]) {
+  for (messageText of ["From: Sam\nYes, send it", "No.\nFrom: Oslo\nDate: 3 May\nTo: Paris\nCan you quote?"]) {
     assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, messageText);
   }
 });
@@ -537,7 +527,7 @@ test("only marked history disappears, including localized attribution lines", as
 
 const footer = "This is a sales email. Reply “no” and I won't write again.";
 
-test("a clear request to be left alone is an opt-out above any signature, and Writer gets every other answer to read", async t => {
+test("only a clear request in the first line is an opt-out, and Writer gets every other answer to read", async t => {
   let messageText = "";
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
   for (messageText of [
@@ -547,8 +537,7 @@ test("a clear request to be left alone is an opt-out above any signature, and Wr
     "Could you please remove us from your mailing list?\n\nKind regards,\nIda Sommer | Office Manager\nPaper Boat Studio",
     "Stop sending me emails.\n\nSent from my iPhone",
     "This is spam!! Do not write to us any more!!\nDIRECTOR\nEXAMPLE FREIGHT",
-    "Unsubscribe - we have a team", "Opt out, thanks.\nRin", "Not interested. Can you unsubscribe us?", "Remove this address, please.",
-    "Please stop.\n\nKind regards,\nRuth Hale", "Please do not contact us\n  again.",
+    "Opt out, thanks.\nRin", "Not interested. Can you unsubscribe us?", "Hello!\n\nPlease don’t email us again.\nOn Tuesday, May 5, 2026, Sam wrote:\nHi", "Please stop!",
     "<div>Please do not contact me anymore.</div><div>Marta Quill<br>Operations Lead<br>North Harbour<br>+1 555 0142</div><blockquote>Hello</blockquote>",
   ]) assert.equal((await createComposio(options).readThread("abc", signal)).status, "optout", messageText);
   for (messageText of [
@@ -568,13 +557,19 @@ test("a clear request to be left alone is an opt-out above any signature, and Wr
     "Our last agency would not stop emailing us, so one weekly update is enough.",
     "Don't write to us at hello@example.test, Dana is the right person: dana@example.test",
     "Never email passwords, please use our portal. Otherwise we are in.",
-    "We are moving to another office at the moment, so please be patient.\nPlease do not contact us\nbefore January.",
-    "Do not contact us\n until January.", "Stop.\nI got approval! Can you start today?",
-    "Please don't email me. Call me.", "Stop emailing me, call me.", "Please take my name off the list of speakers.", "Unsubscribe rates are our problem.",
+    // Whatever starts below the first line can be a quoted message.
+    "Yes!\nOn Tuesday, May 5, 2026, Pat wrote:\nDo not contact us again.", "Yes!\nAm Dienstag schrieb Pat:\nDo not contact us again.",
+    "Sounds good.\n\nFrom: Pat\nSent: Tuesday\nDo not contact us again.", "Fine\nSent from my iPhone\nDo not contact us again.",
+    "Yes\n\n---------- Forwarded message ---------\nFrom: Rin <rin@example.test>\nDate: Tuesday\nSubject: Pitch\nTo: Dana\n\nRemove me.",
+    "Do not contact us again\n until January.", "Do not contact us again\nBefore January.", "Stop.\nI got approval! Can you start today?",
+    "Thank you for applying. Please do not contact us. We will contact you.", "Please don't email me. Call me.",
+    "Please remove this address from your list. Use dana@example.test instead.", "Remove me from your list, the old one. Tell me more!",
+    "“Stop emailing me.” is what our customers write. Can you help?", "Unsubscribe us? Never!", "Unsubscribe, preferences and the footer need a redesign.",
+    "Stop emailing me, call me.", "Please take my name off the list of speakers.", "Unsubscribe rates are our problem.",
     "Interesting.\n> " + footer + "\n> Remove me from your list\nHow much is it?",
     // Writer can hold back here.
     "Merci de ne plus jamais m’écrire.", "Ikke kontakt meg igjen.", "One more email and I will report you.", "Leave me alone.",
-    "Not interested. Please don't email us again, and delete my address from your records.",
+    "Not interested. Please don't email us again, and delete my address from your records.", "No", "Please stop.\n\nKind regards,\nRuth Hale",
   ]) {
     const { status, latest } = await createComposio(options).readThread("abc", signal);
     assert.deepEqual([status, latest?.id], ["reply", "ab"], messageText);

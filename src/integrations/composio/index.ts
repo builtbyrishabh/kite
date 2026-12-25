@@ -147,9 +147,9 @@ function deliveryStatus(message: Metadata) {
 
 const noReply = /^(?:no-?|donot)reply@/i;
 
-function inbound(message: Metadata, text: string, subject: string, automated: boolean): ThreadStatus {
+function inbound(text: string, subject: string, automated: boolean): ThreadStatus {
   const answer = text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject);
-  if (optedOut(answer, message.messageText ?? "")) return "optout";
+  if (optedOut(answer)) return "optout";
   if (automated) return "acknowledged";
   if (/\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject) ||
       /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
@@ -179,7 +179,7 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     const subject = subjectOf(message);
     const automated = automatic.test(subject) || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
       (noReply.test(from) && receiptSubject.test(subject));
-    const status = delivery ?? inbound(message, text, subject, automated);
+    const status = delivery ?? inbound(text, subject, automated);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
     if (delivery || noReply.test(from)) continue;
     const valid = mailSchema.shape.to.safeParse(from).success;

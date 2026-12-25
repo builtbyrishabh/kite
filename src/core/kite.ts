@@ -3,7 +3,7 @@ import { selectExample } from "./outgoing-text.ts";
 import { AccountChanged, requestLife, sendReply, waiting, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
-import { MailNotSent, type ThreadState, type ThreadStatus } from "./ports.ts";
+import { MailNotSent, type ThreadStatus } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
 import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, outdateDrafts, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
@@ -980,7 +980,9 @@ export class Kite {
       try {
         const bounced = thread.to && failures.has(thread.to);
         if (!bounced && monitored.has(thread.id)) continue;
-        const { status, optouts = [] }: ThreadState = bounced ? { status: "bounced" } : await mail.readThread(thread.id, signal);
+        const { status: found, optouts = [] } = await mail.readThread(thread.id, signal);
+        // An opt-out in the conversation wins over a failure notice outside it.
+        const status = bounced && found !== "optout" ? "bounced" : found;
         if (status === "optout" || status === "bounced") {
           for (const address of [thread.to, ...optouts]) if (address) suppress(this.#db, address, status, now());
         }
