@@ -4,7 +4,7 @@ import { z } from "zod";
 import { companyDomain } from "../src/core/clients/qualify.ts";
 import { Kite } from "../src/core/kite.ts";
 import { initialSettings, type Opportunity, type Settings } from "../src/core/model.ts";
-import { SourceError, type AgentRequest, type JobSource, type Lead, type LeadSource, type MailAdapter, type SitePage, type SiteReader, type ThreadState } from "../src/core/ports.ts";
+import { MailNotSent, SourceError, type AgentRequest, type JobSource, type Lead, type LeadSource, type MailAdapter, type SitePage, type SiteReader, type ThreadState } from "../src/core/ports.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { createLeadSources } from "../src/integrations/leads/index.ts";
@@ -86,13 +86,14 @@ function setup(t: TestContext, { leads = [lead()], pages = {}, settings }: {
   const find = () => app.act({ type: "findClients" });
   const prospect = (id = "quillharbor.example") => app.snapshot().prospects.find(row => row.id === id);
   return {
-    get app() { return app; }, store, boards, leads, pages, site, feeds, specialists, calls, sent, alerts, opened, find, prospect,
+    get app() { return app; }, store, mail, boards, leads, pages, site, feeds, specialists, calls, sent, alerts, opened, find, prospect,
     restart() { app = kite(); },
     advance(ms: number) { now += ms; },
     thread(state: ThreadState) { thread = state; },
     asked: (role: Input["role"]) => calls.filter(call => call.input.role === role).length,
     // Approves everything that waits and lets the ten minutes pass.
     async send() {
+      await app.checkProviders();
       const items = app.snapshot().outbox.filter(item => item.canApprove).map(({ id, fingerprint }) => ({ id, fingerprint }));
       assert.deepEqual(await app.act({ type: "approve", items }), {});
       now += 600_000;
@@ -800,6 +801,39 @@ test("a paused Kite drafts no answer, and alerts stay off if the user wants none
   assert.deepEqual(f.alerts, []);
 });
 
+test("an answer that Gmail didn't confirm is never written again, and one that didn't leave is", async t => {
+  const f = setup(t);
+  const { reply } = f.mail;
+  const again = () => f.app.act({ type: "prospect", id: "quillharbor.example", stage: "found" });
+  await replied(f, "Tell me more.");
+  f.mail.reply = async () => { throw new MailNotSent("Gmail refused it."); };
+  await f.send();
+  const { answer: refused } = f.prospect()!;
+  assert.deepEqual(await f.app.act({ type: "stopOutgoing", id: refused }), {});
+  assert.deepEqual(await again(), {});
+  await f.app.tick();
+  assert.notEqual(f.prospect()?.answer, refused);
+  f.mail.reply = async (...message) => { await reply(...message); throw new Error("No receipt."); };
+  await f.send();
+  assert.equal(f.sent.length, 2);
+
+  const held = "Gmail didn’t confirm your answer, so it may already have gone out. Look for it in Gmail under Sent. If it isn’t there, answer them in Gmail.";
+  assert.deepEqual([f.prospect()?.stage, f.prospect()?.held], ["replied", held]);
+  f.restart();
+  f.advance(2 * hour);
+  const drafts = f.asked("answer");
+  assert.deepEqual(await again(), { error: held });
+  await f.app.tick();
+  assert.deepEqual([f.prospect()?.held, f.asked("answer"), f.sent.length], [held, drafts, 2]);
+
+  f.mail.reply = reply;
+  f.thread({ status: "reply", latest: { from: "dana@quillharbor.example", id: "2", at: start + day, text: "Are you still there?" } });
+  f.advance(hour);
+  await f.app.tick();
+  await f.send();
+  assert.equal(f.sent.length, 3, "A new message from them gets an answer of its own.");
+});
+
 test("a stopped answer is tried again later", async t => {
   const f = setup(t);
   const writing = gate();
@@ -1118,6 +1152,7 @@ test("no further company is started while five emails are unsent, and Kite says 
   assert.equal(f.app.snapshot().prospects.length, 7, "New companies are still recorded.");
   const [first, second] = unsent();
   f.advance(day);
+  await f.app.checkProviders();
   await f.app.act({ type: "approve", items: [{ id: first!.id, fingerprint: first!.fingerprint }] });
   await f.find();
   assert.deepEqual([unsent().length, notes(), f.asked("client-research")], [5, 1, 5], "An approved email is still unsent.");
@@ -1233,6 +1268,7 @@ test("a later post that refuses sales messages stops everything Kite wants to se
   await waiting.find();
   const approved = setup(t);
   await approved.find();
+  await approved.app.checkProviders();
   await approved.app.act({ type: "approve", items: approved.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
   const byHand = setup(t, { pages: byForm });
   await byHand.find();
@@ -1256,6 +1292,7 @@ test("a later post that refuses sales messages stops everything Kite wants to se
   for (const text of ["Recruitment agencies, please do not contact us about this position.", "Vendors, do not hesitate to contact us."]) {
     const open = setup(t);
     await open.find();
+    await open.app.checkProviders();
     await open.app.act({ type: "approve", items: open.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
     open.leads.push(lead(undefined, undefined, text));
     await open.find();

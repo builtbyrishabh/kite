@@ -57,12 +57,12 @@ export type Choice = { fingerprint: string; ticked: boolean };
 export const batchSize = 20;
 
 // The selection belongs to the list as it first appeared. Whatever arrives later waits for a tick of its own,
-// and so do answers and everything with a warning.
+// and so do answers and everything with a warning or a withdrawn approval.
 export function newChoices(items: Item[], held: ReadonlyMap<string, Choice>, appeared: boolean) {
   const added = items.filter(item => !held.has(item.id));
   let room = appeared && added.length === items.length ? batchSize : 0;
-  return added.map(({ id, kind, fingerprint, canApprove, warning }): [string, Choice] => {
-    const ticked = room > 0 && kind !== "reply" && canApprove && !warning;
+  return added.map(({ id, kind, fingerprint, canApprove, problem, warning }): [string, Choice] => {
+    const ticked = room > 0 && kind !== "reply" && canApprove && !problem && !warning;
     if (ticked) room--;
     return [id, { fingerprint, ticked }];
   });

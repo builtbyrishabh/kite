@@ -5,6 +5,7 @@ import { optOutLine, safeOutgoingText, selectExample } from "../src/core/outgoin
 import { Outbox, outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
 import { recipientKeys } from "../src/core/mail-threads.ts";
 import { MailNotSent, type MailAdapter, type MailReceipt, type ThreadStatus } from "../src/core/ports.ts";
+import { fingerprint } from "../src/core/review.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { Store } from "../src/storage/store.ts";
@@ -41,9 +42,12 @@ function setup(t: TestContext) {
     store.put("outbox", { ...item, review: { verdict: "pass", summary: "OK", findings: [], fingerprint, reviewer: "Demo" } });
     return { id: item.id, fingerprint };
   }
-  return { app, store, mail, sent, add, watch(value: typeof watch) { watch = value; }, advance(days: number) { now += days * day; },
+  return { app, store, mail, sent, add, now: () => now, watch(value: typeof watch) { watch = value; }, advance(days: number) { now += days * day; },
     status(value: typeof status) { status = value; },
-    async approve(...items: ReturnType<typeof add>[]) { assert.deepEqual(await app.act({ type: "approve", items }), {}); } };
+    async approve(...items: ReturnType<typeof add>[]) {
+      await app.checkProviders();
+      assert.deepEqual(await app.act({ type: "approve", items }), {});
+    } };
 }
 
 test("the address of the mailbox follows the connection and a failed question waits 15 minutes", async t => {
@@ -75,6 +79,107 @@ test("the address of the mailbox follows the connection and a failed question wa
   assert.equal(asked, 2);
 });
 
+test("an approval covers one sender, and nothing leaves while Gmail doesn't name it", async t => {
+  const f = setup(t);
+  const hour = 1 / 24;
+  let account: string | undefined = "one@example.test";
+  const mail: MailAdapter = { ...f.mail, mode: "live", async account() {
+    if (!account) throw new Error("Account unavailable.");
+    return account;
+  } };
+  const start = () => new Kite({ store: f.store, now: f.now, demo: false, agents: [demoAgent()], sources: () => [], mail,
+    mailboxId: "account", recipient: "user@example.test", changed() {}, notify() {}, async open() {} });
+  let app = start();
+  const item = (id: string) => app.snapshot().outbox.find(row => row.id === id)!;
+  const approve = (...ids: string[]) => app.act({ type: "approve", items: ids.map(id => ({ id, fingerprint: item(id).fingerprint })) });
+  // Reviewed for this connection
+  const add = (to: string, label: string) => {
+    const { id } = f.add(to, "pitch", label);
+    f.store.update("outbox", id, row => ({ ...row, review: { ...row.review!, fingerprint: outgoingFingerprint(row, fingerprint(["account", "user@example.test"])) } }));
+    return id;
+  };
+  const running = add("hi@running.test", "Running"), waiting = add("hi@waiting.test", "Waiting");
+
+  assert.match((await approve(running)).error ?? "", /still asking Gmail/, "No approval without a sender on the screen");
+  await app.checkProviders();
+  assert.deepEqual(await approve(running), {});
+  f.advance(hour);
+  await app.tick();
+  assert.deepEqual(f.sent, ["hi@running.test"]);
+  assert.deepEqual(await approve(waiting), {});
+
+  // Gmail doesn't answer after a restart.
+  account = undefined;
+  app = start();
+  await app.checkProviders();
+  f.advance(hour);
+  await app.tick();
+  const unnamed = "Kite couldn’t check which Gmail address this goes out from. It asks Gmail again every 15 minutes.";
+  assert.deepEqual([item(waiting).state, item(waiting).problem, item(waiting).retryAt], ["approved", unnamed, undefined]);
+  const late = add("hi@late.test", "Late");
+  assert.deepEqual([item(late).canApprove, item(late).problem], [false, unnamed]);
+  assert.equal(f.sent.length, 1);
+
+  // The same connection now belongs to somebody else.
+  account = "two@example.test";
+  f.advance(hour);
+  await app.tick();
+  const reason = "You approved this to go out from one@example.test, but Gmail was connected as two@example.test. Check the sender and approve it again.";
+  assert.deepEqual([item(waiting).state, item(waiting).problem, item(waiting).canApprove], ["waiting", reason, true]);
+  assert.equal(app.snapshot().activity.find(row => row.title === "Approval withdrawn")?.detail, "Waiting · " + reason);
+  assert.equal(item(running).problem, "This conversation is in one@example.test, but Gmail is now connected as two@example.test.");
+  let reads = 0;
+  mail.readThread = async () => { reads++; return { status: "none" }; };
+  f.advance(4);
+  await app.tick();
+  assert.deepEqual([item(running).state, item(running).canApprove, reads, f.sent.length], ["waiting", false, 0, 1]);
+  assert.deepEqual(await approve(waiting), {});
+  f.advance(hour);
+  await app.tick();
+  assert.deepEqual(f.sent, ["hi@running.test", "hi@waiting.test"]);
+
+  // Back in the first mailbox, its conversation can go on.
+  account = "one@example.test";
+  app = start();
+  await app.checkProviders();
+  assert.deepEqual(await approve(running), {});
+  f.advance(hour);
+  await app.tick();
+  assert.equal(f.sent.length, 3);
+});
+
+test("the sender is checked again before an email leaves, even if Kite never restarted", async t => {
+  const f = setup(t);
+  let account = "one@example.test";
+  f.mail.account = async () => account;
+  const { id } = f.add();
+  await f.approve({ id, fingerprint: f.app.snapshot().outbox[0]!.fingerprint });
+  account = "two@example.test";
+  f.advance(1 / 24);
+  await f.app.tick();
+  assert.deepEqual([f.sent, f.app.snapshot().outbox[0]?.state, f.app.snapshot().mail.account], [[], "waiting", account]);
+});
+
+test("an approval from a version that didn't record the sender asks for a new one", async t => {
+  const f = setup(t);
+  const first = f.add(), running = f.add("hi@running.test", "pitch", "Running");
+  await f.approve(first, running);
+  const { sender, ...old } = f.store.get("outbox", first.id)!;
+  assert.equal(sender, "alex@example.test");
+  f.store.put("outbox", old);
+  const active: Outgoing = { ...f.store.get("outbox", running.id)!, sender: undefined, state: "active", thread: "abc", sent: [{ at: f.now(), id: "a" }] };
+  f.store.put("outbox", { ...active, review: { ...active.review!, fingerprint: outgoingFingerprint(active, "emulator") } });
+  await f.app.tick();
+  const item = (id: string) => f.app.snapshot().outbox.find(row => row.id === id)!;
+  const reason = "Kite now ties each approval to the address it goes out from. Check the sender and approve this again.";
+  assert.deepEqual([item(first.id).state, item(first.id).problem, item(first.id).canApprove], ["waiting", reason, true]);
+  assert.equal(item(running.id).state, "active", "A follow-up asks once it is due.");
+  f.advance(4);
+  await f.app.tick();
+  assert.deepEqual([item(running.id).state, item(running.id).problem], ["waiting", reason]);
+  assert.deepEqual(f.sent, []);
+});
+
 test("one example wins by overlap and ties keep profile order, contact details must match exactly", () => {
   assert.equal(selectExample(["Built search", "Built billing", "Billing app"], "Billing"), "Built billing");
   const proof = "See https://example.test/page and team@example.test";
@@ -86,6 +191,7 @@ test("one example wins by overlap and ties keep profile order, contact details m
 test("a batch is atomic, concurrent ticks claim one first contact per domain", async t => {
   const f = setup(t);
   const a = f.add(), b = f.add("hi@example.test");
+  await f.app.checkProviders();
   assert.ok((await f.app.act({ type: "approve", items: [a, { ...b, fingerprint: a.fingerprint }] })).error);
   assert.ok(f.app.snapshot().outbox.every(i => i.canApprove));
   await f.approve(a, b);
@@ -312,14 +418,17 @@ test("a full cross-channel budget explains the next slot once and waits for it",
 test("a second tick cannot start another delivery while the first receipt is pending", async t => {
   const f = setup(t);
   await f.approve(f.add("team@first.test"), f.add("team@second.test"));
+  const leaving = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   f.mail.sendOutreach = async message => {
     f.sent.push(message.to);
+    leaving.resolve();
     await release.promise;
     return { id: "sent", threadId: "abc" };
   };
   const first = f.app.tick();
   const second = f.app.tick();
+  await leaving.promise;
   assert.deepEqual(f.sent, ["team@first.test"]);
   assert.equal(f.app.snapshot().deliveries.length, 1);
   release.resolve();
@@ -372,6 +481,7 @@ test("approval requires canApprove even with an exact fingerprint", async t => {
   const f = setup(t);
   const item = f.add();
   f.store.suppress("example.test", "optout", 1);
+  await f.app.checkProviders();
   assert.ok(!f.app.snapshot().outbox[0]?.canApprove);
   assert.ok((await f.app.act({ type: "approve", items: [item] })).error);
   assert.equal(f.app.snapshot().outbox[0]?.state, "waiting");
@@ -719,6 +829,82 @@ for (const followUp of [false, true]) test(`claim checks removed skills before a
   assert.equal(f.app.snapshot().deliveries.length, followUp ? 1 : 0);
 });
 
+test("an incoming message gets one answer, however often it is drafted", async t => {
+  const failures = { lost: new Error("No receipt."), refused: new MailNotSent("Gmail refused it."), none: undefined };
+  for (const [name, attempts] of [["lost", 1], ["none", 1], ["refused", 2]] as const) {
+    const f = setup(t);
+    f.mail.readThread = async () => ({ status: "reply", latest: { id: "inbound", at: 0, from: "hi@client.test", text: "Yes" } });
+    f.mail.reply = async (thread, { body }) => {
+      f.sent.push(body);
+      if (f.sent.length === 1 && failures[name]) throw failures[name];
+      return { id: "next", threadId: thread };
+    };
+    await f.approve(f.add("hi@client.test", "reply"));
+    await f.app.tick();
+    f.advance(1);
+    const again = f.add("hi@client.test", "reply");
+    await f.approve(again);
+    await f.app.tick();
+    assert.equal(f.sent.length, attempts, name);
+    const { state, stopped } = f.store.get("outbox", again.id)!;
+    assert.deepEqual([state, stopped], name === "refused" ? ["done", undefined] : ["stopped", "This delivery has already been attempted."]);
+  }
+});
+
+test("an opt-out covers every part of the company's domain, also one from an earlier version", async t => {
+  const f = setup(t);
+  await f.approve(f.add("hello@example.test"), f.add("team@jobs.other.test", "pitch", "Other"));
+  f.mail.sendOutreach = async ({ to }) => { f.sent.push(to); return { id: "a", threadId: to }; };
+  await f.app.tick();
+  // Two sequences with one company, as earlier versions allowed.
+  const { id } = f.add("team@jobs.example.test", "pitch", "Jobs");
+  const active = { ...f.store.get("outbox", f.app.snapshot().outbox.find(item => item.to === "hello@example.test")!.id)!, id, to: "team@jobs.example.test", thread: "jobs" };
+  const key = outgoingFingerprint(active, "emulator");
+  f.store.put("outbox", { ...active, approval: { ...active.approval!, fingerprint: key }, review: { ...active.review!, fingerprint: key } });
+  f.mail.readThread = async thread => ({ status: thread === "hello@example.test" ? "optout" : "none" });
+  f.advance(4);
+  await f.app.tick();
+  assert.equal(f.store.get("outbox", id)?.state, "stopped");
+  assert.deepEqual(f.sent.filter(to => to.includes("example.test") && !to.startsWith("hello")), []);
+
+  f.store.suppress("careers.old.test", "optout", 1);
+  f.store.suppress("first:app.written.test", "First contact", 1);
+  f.store.suppress("someone@gmail.com", "optout", 1);
+  const app = new Kite({ store: f.store, now: f.now, demo: true, agents: [demoAgent()], sources: () => [], mail: f.mail, changed() {}, notify() {}, async open() {} });
+  await app.checkProviders();
+  const allowed = (to: string) => {
+    const added = f.add(to, "pitch", to);
+    return app.snapshot().outbox.find(item => item.id === added.id)!.canApprove;
+  };
+  const addresses = ["hi@careers.old.test", "hi@old.test", "hi@app.written.test", "hi@written.test", "someone@gmail.com", "other@gmail.com", "hi@shop1.old.test"];
+  assert.deepEqual(addresses.filter(allowed), ["other@gmail.com", "hi@shop1.old.test"]);
+});
+
+test("a stopped email keeps the wait between two reads of an unreadable conversation", async t => {
+  const f = setup(t);
+  const item = f.add();
+  await f.approve(item);
+  await f.app.tick();
+  let reads = 0;
+  f.mail.readThread = async () => { reads++; throw new Error("Offline."); };
+  f.advance(4);
+  await f.app.tick();
+  const { unreadableSince } = f.store.get("outbox", item.id)!;
+  assert.ok(reads === 1 && unreadableSince);
+  assert.deepEqual(await f.app.act({ type: "stopOutgoing", id: item.id }), {});
+  const minute = async () => { for (let i = 0; i < 60; i++) { f.advance(1 / 86_400); await f.app.tick(); } };
+  await minute();
+  assert.equal(reads, 1);
+  f.advance(1 / 3);
+  await minute();
+  assert.equal(reads, 2, "It still looks for an answer.");
+  // Stopped by an earlier version, which forgot when to look again
+  f.store.update("outbox", item.id, row => ({ ...row, unreadableSince }));
+  f.advance(1 / 24);
+  await minute();
+  assert.equal(reads, 3);
+});
+
 test("consumer ISP mailboxes cannot suppress unrelated subscribers", () => {
   for (const domain of ["orange.fr", "free.fr", "t-online.de", "comcast.net", "att.net", "btinternet.com"]) {
     assert.deepEqual(recipientKeys("Alex+work@" + domain), ["alex@" + domain, ""]);
@@ -795,7 +981,7 @@ function timed(t: TestContext) {
     async sendOutreach() { return { id: "first", threadId: "unanswered" }; },
     async readThread(thread) { return thread === "abc" ? { status: "reply", latest: { id: "inbound", at: 0, from: "hi@client.test", text: "Yes" } } : { status: "none" }; } };
   const clock = { now: 100 * day };
-  const outbox = new Outbox({ store, now: () => clock.now, hold: 10 * minute, agents: [], mailbox: () => ({ mail, binding: "emulator" }),
+  const outbox = new Outbox({ store, now: () => clock.now, hold: 10 * minute, agents: [], mailbox: () => ({ mail, binding: "emulator", account: "alex@example.test" }),
     valid: () => true, async attachments() { return undefined; }, reviewContext: () => ({ task: "", evidence: [] }), event() {}, changed() {} });
   const slots = () => outbox.slots(store.list("outbox"));
   return { store, mail, clock, outbox, add, slots,
@@ -898,7 +1084,7 @@ test("the times shown for a mixed list are the times at which Kite sends", async
   f.use(20 * hour, 15 * hour, 2 * hour);
   f.approve(...add(9, "company"));
   f.clock.now += 20 * minute;
-  f.approve(f.add("hi@client.test", "reply"), ...add(3, "late"), f.add("hi@client.test", "reply"));
+  f.approve(...add(3, "late"), f.add("hi@client.test", "reply"));
 
   const shown: { id: string; index: number; at: number }[] = [];
   for (const end = start + 17 * day; f.clock.now < end; f.clock.now += 10 * minute) {
@@ -993,13 +1179,13 @@ test("closing stops the question whose mailbox this is and waits until it ended"
     await release.promise;
     return "late@example.test";
   };
-  await f.app.tick();
+  const ticking = f.app.tick();
   let closed = false;
   const closing = f.app.close().then(() => { closed = true; });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual([stopped?.aborted, closed], [true, false]);
   release.resolve();
-  await closing;
+  await Promise.all([ticking, closing]);
   assert.equal(f.app.snapshot().mail.account, undefined);
 });
 

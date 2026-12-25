@@ -56,7 +56,7 @@ export class Store {
       this.#db.exec("COMMIT");
       return result;
     } catch (error) {
-      this.#db.exec("ROLLBACK");
+      if (this.#db.isTransaction) this.#db.exec("ROLLBACK"); // SQLite rolls back by itself when the disk is full.
       throw error;
     }
   }
@@ -95,6 +95,11 @@ export class Store {
 
   release(key: string, reason: string) {
     this.#db.prepare("DELETE FROM suppressions WHERE key=? AND reason=?").run(key, reason);
+  }
+
+  suppressions() {
+    return this.#db.prepare("SELECT key,reason,at FROM suppressions").all().map(row =>
+      ({ key: String(row.key), reason: String(row.reason), at: Number(row.at) }));
   }
 
   suppressed(keys: readonly string[]) {
@@ -218,8 +223,9 @@ export class Store {
   }
 
   recordDelivery(key: string, status: "confirmed" | "simulated" | "unknown" | "failed", receipt?: string) {
-    this.#db.prepare("UPDATE deliveries SET status=?,receipt=? WHERE key=? AND status='pending'")
+    const { changes } = this.#db.prepare("UPDATE deliveries SET status=?,receipt=? WHERE key=? AND status='pending'")
       .run(status, receipt ?? null, key);
+    if (changes !== 1) throw new Error("Kite has no open delivery to record this result for.");
   }
 
   deliveries() {

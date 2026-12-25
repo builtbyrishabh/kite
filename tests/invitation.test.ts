@@ -70,6 +70,7 @@ test("an enabled mail account sends only to an invited application address after
   const queue = app.snapshot().outbox;
   assert.deepEqual(queue.map(item => item.to), ["recruiting@example.test"]);
   const { id, fingerprint } = queue[0]!;
+  await app.checkProviders();
   assert.deepEqual(await app.act({ type: "approve", items: [{ id, fingerprint }] }), {});
   now += 600_000;
   await app.tick();

@@ -423,6 +423,7 @@ export function awaitingAnswer({ store, settings, now }: Pick<Work, "store" | "s
 }
 
 const noAnswer = "Kite couldn’t draft an answer. Reply to them in Gmail, or try again.";
+const unconfirmed = "Gmail didn’t confirm your answer, so it may already have gone out. Look for it in Gmail under Sent. If it isn’t there, answer them in Gmail.";
 const unwelcome = "They may not want to hear from you. Read their reply in Gmail.";
 
 async function answer(work: Work, { id, company, reply, outgoing }: Prospect, signal: AbortSignal) {
@@ -444,7 +445,7 @@ async function answer(work: Work, { id, company, reply, outgoing }: Prospect, si
   const item: Outgoing = {
     id: crypto.randomUUID(), version: crypto.randomUUID(), kind: "reply", owner: first.owner, label: company, to: reply.from, source: first.source,
     thread: first.thread, messages, proof: first.proof, attachments: false, state: "waiting", sent: [],
-    createdAt: now(), answering: reply.id, originalTo: first.to, mailbox: first.mailbox,
+    createdAt: now(), answering: reply.id, originalTo: first.to, mailbox: first.mailbox, sender: first.sender,
   };
   queue(work, item, review, () => advance(store, id, "replied", { answer: item.id, decide, retryAt: undefined }));
   activity("Draft prepared", company, false, "writer");
@@ -479,7 +480,8 @@ export function prospectEvent(store: Store, { item, type, latest }: OutboxEvent)
       case "sent": return current.stage === "ready" ? move("contacted") : current;
       case "stopped":
         if (current.stage === "ready") return move("held", item.stopped);
-        return current.stage === "replied" && item.id === current.answer ? { ...current, held: item.stopped } : current;
+        return current.stage === "replied" && item.id === current.answer
+          ? { ...current, held: item.unconfirmedAt === undefined ? item.stopped : unconfirmed } : current;
       case "outdated": // The profile, a permission or the mailbox changed. That says nothing about the company, so Kite writes again.
         if (current.stage === "ready") return { ...current, stage: "found", outgoing: undefined };
         return current.stage === "replied" && item.id === current.answer ? { ...current, answer: undefined, decide: undefined } : current;
@@ -519,6 +521,7 @@ export function clientContext(store: Store, { kind, owner }: Outgoing) {
 function tryAgain(store: Store, prospect: Prospect, blocked: Blocked) {
   const { id, company, website, signal, source, firstSeen, lastSeen, score, reasons, attempts, stage, contact, reply, held } = prospect;
   const [run] = store.list("client_runs", 1);
+  if (prospect.answer && store.get("outbox", prospect.answer)?.unconfirmedAt !== undefined) throw new Error(unconfirmed);
   if (stage === "replied" && reply?.text && held) {
     return store.put("prospects", { ...prospect, held: undefined, answer: undefined, decide: undefined, retryAt: undefined });
   }

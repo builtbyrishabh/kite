@@ -138,7 +138,7 @@ function Consequence({ items, noun }: { items: OutboxItem[]; noun: Noun }) {
   const free = nextSend(deliveries, Date.now());
   const room = Math.max(0, dailySends - used - queued);
   const followUps = Math.max(0, ...items.map(item => item.messages.length - 1));
-  return <p>From {account ? <strong>{account}</strong> : "your connected Gmail account"}. {account === null && "Kite couldn’t read its address. "}{noun === "answer" ? "Sent in the same conversation." : followUps
+  return <p>From {account ? <strong>{account}</strong> : "your connected Gmail account"}. {noun === "answer" ? "Sent in the same conversation." : followUps
     ? `Then up to ${counted(followUps, "follow-up")}${items.length === 1 ? "" : " each"}. Any answer ends them.` : "No follow-ups."}
     {paused ? " Kite is paused, so approved emails wait until you resume."
       : free !== undefined ? ` The limit of ${dailySends} sends is reached, so the next one can go ${moment(free)}.`
