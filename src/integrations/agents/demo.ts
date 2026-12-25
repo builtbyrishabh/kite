@@ -209,7 +209,7 @@ export function demoAgent(): AgentProvider {
           if (discover) return {
             answer: discover === "agent" ? "Use your agent’s authorized search tools. Bring the public listings here for a local check before saving."
               : discover === "reddit" ? "Review the recent requests that match your searches. Check the original post before responding."
-              : discover === "sources" ? "Choose a board or connection to include in Discover."
+              : discover === "sources" ? "Choose a board or connection for your scans."
                 : "Check the public search phrase before you search. Your confirmed examples stay out of the query.",
             choice: discover, opening: -1, questions: [],
           };

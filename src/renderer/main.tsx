@@ -242,7 +242,7 @@ function App() {
         }
         if (command.type === "applicationFiles" || command.type === "downloadMaterials") {
           if (!result.documents) throw new Error("Missing application files");
-          const { downloadApplication, downloadDocument } = await import("./resume.ts");
+          const { downloadApplication, downloadDocument } = await import("./files.ts");
           if (result.documents.length === 1) downloadDocument(result.documents[0]);
           else await downloadApplication(result.documents, latest().jobs.find(job => job.id === command.id)?.company ?? "Application",
             command.type === "downloadMaterials" && command.letterFirst);

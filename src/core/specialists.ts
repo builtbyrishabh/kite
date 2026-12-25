@@ -30,7 +30,7 @@ export function reader(agent: Agent, profile: Profile) {
 
 export function evidence(agent: Agent, profile: Profile) {
   if (!agent.access.includes("evidence")) throw new Error("Allow confirmed evidence in Specialists.");
-  if (!profile.evidence.length) throw new Error("Confirm an example of your work in Profile before drafting.");
+  if (!profile.evidence.length) throw new Error("Confirm an example of your work under Business before drafting.");
   return profile.evidence;
 }
 
@@ -162,7 +162,7 @@ export function copyIssues(text: string, facts: string[], years?: number) {
   const claims = text.replace(/\b(\d+) years? (?:of )?(?:overall |professional )?experience(?=\s*[.!?,;]|$)/gi,
     (full, n) => Number(n) === years ? "" : full);
   if (numbers(claims).some(value => !verified.has(value))) {
-    issues.push("A number is missing from the selected evidence. Remove it or confirm the fact in Profile.");
+    issues.push("A number is missing from the selected evidence. Remove it or confirm the fact under Business.");
   }
   return issues;
 }
