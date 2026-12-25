@@ -1200,6 +1200,18 @@ test("a later post that refuses sales messages stops everything Kite wants to se
     assert.equal(f.prospect()?.held, refusal, "The post counts after it has left the feed.");
   }
 
+  for (const text of ["Recruitment agencies, please do not contact us about this position.", "Vendors, do not hesitate to contact us."]) {
+    const open = setup(t);
+    await open.find();
+    await open.app.act({ type: "approve", items: open.app.snapshot().outbox.map(({ id, fingerprint }) => ({ id, fingerprint })) });
+    open.leads.push(lead(undefined, undefined, text));
+    await open.find();
+    assert.equal(open.app.snapshot().outbox[0]?.state, "approved", text);
+    open.advance(hour);
+    await open.app.tick();
+    assert.equal(open.sent.length, 1, text);
+  }
+
   const contacted = setup(t);
   await contacted.find();
   await contacted.send();
@@ -1453,6 +1465,14 @@ test("a reply that quotes an earlier postal address reaches no specialist with i
   assert.doesNotMatch(requests, /Kite House|42 Kite Lane|IN 000000|76 Oak Path/);
   assert.match(requests, /How does it link a source\?/);
   assert.match(requests, /Would a small demo help\?/, "The rest of the first email stays.");
+});
+
+test("a number in a reply stays, even if it is also the user's postcode", async t => {
+  const f = setup(t, { settings: ({ clients }) => { clients.address = "42 Kite Lane, Example City, 12345"; } });
+  await replied(f, "Can you import 12345 records?\n> 42 Kite Lane, Example City,\n> 12345\nDo you still work at 42 Kite Lane?");
+  const reply = String(f.calls.find(({ input }) => input.role === "answer")?.input.reply);
+  assert.match(reply, /Can you import 12345 records\?/);
+  assert.doesNotMatch(reply, /Kite Lane|Example City|> ?12345/);
 });
 
 test("after an edit the Reviewer sees every word of the user but not the postal address", async t => {

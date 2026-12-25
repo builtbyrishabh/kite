@@ -44,7 +44,7 @@ test("a mailbox doesn't count if its own line or its heading gives it to somebod
     recipient(id, { text, emails: [...new Set(text.toLowerCase().match(/[\w.]+@[\w.-]+\w/g))], links: links.map(name => ({ text: name, url: `https://${id}/x` })) });
   for (const text of [
     box + " · Existing clients only", "Careers only: " + box, "Careers\n" + box, "Jobs\nWe look for people who care.\n" + box, "For press: " + box, "Members only: " + box,
-    "Billing inquiries: " + box, "Billing\n" + box, "Media: " + box, "Legal and privacy requests\n" + box, "Security issues? " + box,
+    "Billing inquiries: " + box, "Billing\n" + box, "Media: " + box, "Legal and privacy requests\n" + box, "Security issues? " + box, "For privacy concerns, email " + box,
     "Applicants write to Hello@" + id, "Existing customers | " + box, "Support\n" + box, "Current clients\nWrite to us at any time.\n" + box,
     "Contact\n" + box + "\nCareers\n" + box,
   ]) assert.equal(await write(text), undefined, text);
@@ -129,7 +129,8 @@ test("a notice to senders closes a company, a promise to customers does not", ()
     "No spam, unsubscribe anytime.", "You will never receive marketing emails.", "Don't hesitate to write to us with sales inquiries.", "Sales inquiries: hello@quill.example",
     "This does not constitute an offer to sell or a solicitation of an offer to buy securities.", "We do not share your address\nSales inquiries",
     "No vendor lock-in.", "Never miss an email from a vendor.", "Wir zeigen keine Anzeigen.",
-    "We will never sell your data to anyone.", "Our vendors do not contact you.", "Vendors who have questions can contact us.", "Don't pitch your idea before you know your customers.",
+    "We will never sell your data to anyone.", "Our vendors do not contact you.", "Vendors who have questions can contact us.",
+    "Recruitment agencies, please do not contact us about this position.", "Vendors, do not hesitate to contact us.", "Don't pitch your idea before you know your customers.",
   ]) assert.equal(refusesSales(text), false, text);
 });
 
@@ -149,10 +150,20 @@ test("a country counts if a line says where the company itself is", async () => 
     ["Quill Harbor Ltd is registered in England and Wales No. 01234567.", "GB"], ["Quay House, Dublin 2, D02 X285", "IE"],
     ["SARL Quill Harbor, 12 rue des Exemples, 75002 Paris, France", "FR"], ["US company based in Austin", "US"], ["US headquarters in Tampa", "US"],
     ["Quill Harbor is a US-based company.", "US"], ["We're a Canadian-owned company based in Example City, Canada.", "CA"], ["Storgata 5, 0155 Oslo, Norway", "NO"],
-    ["We are a family-owned company based in Austin, Texas.", "US"], ["We are a venture-backed startup based in Austin, Texas.", "US"],
+    ["We are a family-owned company based in Austin, Texas.", "US"], ["We are an owner-operated studio based in Austin, Texas.", "US"], ["We are a venture-backed startup based in Austin, Texas.", "US"],
   ] as const) {
     assert.equal(await hold(text), undefined, text);
     assert.equal(await hold(text, code), undefined, text);
+  }
+});
+
+test("a line above an address takes it away only if it introduces somebody else", async () => {
+  const address = "5 Pier Road, Columbus, OH 43004";
+  for (const above of ["Built for boat owners", "Backed by Vale Capital", "Owner-operated since 2019"]) {
+    assert.equal(await hold(above + "\n" + address, "US", { quote: address }), undefined, above);
+  }
+  for (const above of ["Our parent company:", "Blog\nParent company\nVale Bikes", "The owner:", "Our funders"]) {
+    assert.equal(await hold(above + "\n" + address, "US", { quote: address }), unknownCountry, above);
   }
 });
 

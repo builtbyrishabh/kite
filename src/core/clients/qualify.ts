@@ -73,7 +73,7 @@ const refusals = [
   new RegExp(String.raw`\b(?:not|don['’]t|never|cannot|can['’]t) (?:accept|answer|consider|read|reply to|respond to|want|welcome)\b[^\n.!?]{0,40}?\b(?:` + salesMessage + String.raw`|solicitations?)\b`, "i"),
   new RegExp(String.raw`\b(?:` + salesMessage + String.raw`|solicitations?)\b[^\n.!?]{0,40}\b(?:(?:not|never) (?:be )?(?:accepted|answered|considered|permitted|read|welcome)|deleted|ignored|prohibited|unwelcome)\b`, "i"),
   /(?<!\bwe )\b(?:do not|don['’]t|never) (?:solicit|cold[- ](?:call|e-?mail)|(?:pitch|spam) us|pitch(?: [\w'’]+){1,3} to us|(?:market|sell) to)\b|\bno (?:\w+ )?(?:soliciting|solicitors?|solicitations?)\b|\bnot for (?:advertising|marketing|sales|solicitations?)\b/i,
-  /\b(?:agencies|marketers|salespeople|suppliers|vendors)\b[^\n.!?]{0,30}\b(?:avoid|don['’]t|never|not|refrain)\b[^\n.!?]{0,20}\b(?:approach|call|contact|e-?mail|messag|pitch|writ)\w*(?: to)? us\b/i,
+  /\b(?:marketers|salespeople|suppliers|vendors)\b[^\n.!?]{0,30}\b(?:avoid|don['’]t|never|not|refrain)\b(?! hesitate)[^\n.!?]{0,20}\b(?:approach|call|contact|e-?mail|messag|pitch|writ)\w*(?: to)? us\b/i,
   // France, Germany and Norway
   /\b(?:pas de|aucune?) (?:d[ée]marchage|prospection|sollicitations?)\b|\bd[ée]marchage (?:commercial )?(?:interdit|refus[ée])/i,
   /\bkeine (?:unaufgeforderte |unerwünschte )?(?:werbe\w*|werbung|akquise\w*|kaltakquise)\b/i,
@@ -133,7 +133,7 @@ const departments = /^(?:abuse|accounts?|billing|careers?|help|hr|jobs|legal|med
 // These words give a mailbox to somebody else.
 const limits = /\b(?:only|careers?|jobs?|hiring|join[- ]us|vacanc(?:y|ies)|applicants?|(?:current|existing) (?:clients?|customers?)|press|support)\b/i;
 // These also stand in most menus. They count as a heading, or if the line says that the address is for them.
-const topicLimits = /^(?:billing|legal|media|privacy|security)$|\b(?:billing|legal|media|privacy|security)\b(?:\s*:|[^\n.·]{0,25}\b(?:enquiries|inquiries|issues|matters|questions|requests)\b)/im;
+const topicLimits = /^(?:billing|legal|media|privacy|security)$|\b(?:billing|legal|media|privacy|security)\b(?:\s*:|[^\n.·]{0,25}\b(?:concerns|enquiries|inquiries|issues|matters|questions|requests)\b)/im;
 
 // The title of a page, the heading above an address or its own line can limit it.
 function limitedAddresses({ url, title, text, links, emails }: SitePage, id: string) {
@@ -265,8 +265,9 @@ function countriesIn(text: string) {
   return found;
 }
 
+const holders = "(?:funders?|owners?(?!-)|parent (?:company|firm|group|organi[sz]ation))";
 // From one of these words on, a sentence is about somebody else.
-const others = /\b(?:(?:acquired|backed|funded|owned)(?: and \w+)? by|across|clients?|customers?|for|funders?|investors?|helps?|helping|owners?|parent (?:company|firm|group|organi[sz]ation)|partners?|serv(?:e|es|ing)|ships?|shipping|supporting|supports|teams|trusted|users?|work(?:s|ing)? with)\b/i;
+const others = new RegExp(String.raw`\b(?:${holders}|(?:acquired|backed|funded|owned)(?: and \w+)? by|across|clients?|customers?|for|investors?|helps?|helping|partners?|serv(?:e|es|ing)|ships?|shipping|supporting|supports|teams|trusted|users?|work(?:s|ing)? with)\b`, "i");
 const seat = /\b(?:based|headquartered|located|incorporated|registered(?: (?:business|company|office))?) (?:as|at|in|under)\b|\b(?:address|headquarters|hq|offices?)(?: (?:is|are))?(?::| at\b| in\b)/i;
 const itself = /^(?!(?:their|your)\b)(?:we\b|(?:our |the )?(?:\w+ ){0,2}(?:address|agency|company|headquarters|hq|offices?|startup|studio|team)\b|founded|established|proudly|based|headquartered|incorporated|located|registered in\b)/i;
 // "A US company based in Austin" and "US headquarters in Tampa" name the country first.
@@ -286,7 +287,8 @@ function placeAtEnd(address: string) {
 }
 
 const register = /\b(?:NZBN|SIREN|SIRET)\b|\bRCS (?!Lux)[A-Z]|\bOrg\.? ?nr\b.{0,20}\bMVA\b/;
-const hosting = /\b(?:hosted by|hosting|h[ée]berg)/i; // A legal notice also names the company that runs the server
+// The next lines give the address of a holder or of the company that runs the server.
+const elsewhere = new RegExp(String.raw`\b(?:hosted by|hosting|h[ée]berg)|^(?:our |the )?${holders}\b`, "im");
 
 interface Place {
   line: string;
@@ -300,7 +302,7 @@ const longest = 160; // Of a line in an address
 // and its register and address, which can take up several lines. Other lines that only name a place are uncertain.
 function placeAt(lines: string[], i: number, name: RegExp): Place | undefined {
   const line = lines[i]!;
-  if (hosting.test(lines.slice(Math.max(0, i - 3), i + 1).join("\n"))) return;
+  if (elsewhere.test(lines.slice(Math.max(0, i - 3), i + 1).join("\n"))) return;
   if (register.test(line)) return { line, countries: countriesIn(line), own: true };
   const named = name.exec(plain(line));
   const about = line.split(others, 1)[0]!;
