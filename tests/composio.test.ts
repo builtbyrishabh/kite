@@ -318,7 +318,7 @@ test("opt-outs outrank everything else, but not our quoted footer", async t => {
   messages.push({ ...message, messageTimestamp: "unknown", messageText: "Newer?" });
   assert.deepEqual(await read(), { status: "reply" });
   messages.pop();
-  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again", "STOP!"]) {
+  for (const messageText of ["unsubscribe", "remove me", "Please stop emailing me.", "Do not contact me again"]) {
     messages[0]!.messageText = messageText + "\n> Reply no";
     assert.equal((await read()).status, "optout");
   }
@@ -537,6 +537,7 @@ test("only a clear request in the first line is an opt-out, and Writer gets ever
     "Could you please remove us from your mailing list?\n\nKind regards,\nIda Sommer | Office Manager\nPaper Boat Studio",
     "Stop sending me emails.\n\nSent from my iPhone",
     "This is spam!! Do not write to us any more!!\nDIRECTOR\nEXAMPLE FREIGHT",
+    "<div dir=ltr>Unsubscribe</div><br><div class=gmail_quote><div>On 2 May Sam wrote:</div><blockquote>Hello</blockquote></div>",
     "Opt out, thanks.\nRin", "Not interested. Can you unsubscribe us?", "Hello!\n\nPlease don’t email us again.\nOn Tuesday, May 5, 2026, Sam wrote:\nHi", "Please stop!",
     "<div>Please do not contact me anymore.</div><div>Marta Quill<br>Operations Lead<br>North Harbour<br>+1 555 0142</div><blockquote>Hello</blockquote>",
   ]) assert.equal((await createComposio(options).readThread("abc", signal)).status, "optout", messageText);
@@ -557,7 +558,12 @@ test("only a clear request in the first line is an opt-out, and Writer gets ever
     "Our last agency would not stop emailing us, so one weekly update is enough.",
     "Don't write to us at hello@example.test, Dana is the right person: dana@example.test",
     "Never email passwords, please use our portal. Otherwise we are in.",
-    // Whatever starts below the first line can be a quoted message.
+    // Above an answer there can be a quoted message, with or without a mark.
+    "From: Joe <joe@example.test>\nSent: Monday\nTo: Kit\nSubject: Footer copy\nUnsubscribe.\n\nCould we use that wording in the footer?",
+    "On 2 May Kit <kit@example.test> wrote:\nUnsubscribe.\n\nI like this link. Can we talk?", "> Unsubscribe.\nI like this link.",
+    "<blockquote>Unsubscribe.</blockquote><p>I like this link.</p>", "<p>Hi,</p><div class=gmail_quote>Unsubscribe.</div><p>I like this link.</p>",
+    "<blockquote>Unsubscribe.<p>I like this link.", "<p><b>From:</b> Joe<br><b>Sent:</b> Monday<br><b>To:</b> Kit<br><b>Subject:</b> Footer</p><p>Unsubscribe.</p><p>Nice!</p>",
+    // Whatever starts below the first line can be one too.
     "Yes!\nOn Tuesday, May 5, 2026, Pat wrote:\nDo not contact us again.", "Yes!\nAm Dienstag schrieb Pat:\nDo not contact us again.",
     "Sounds good.\n\nFrom: Pat\nSent: Tuesday\nDo not contact us again.", "Fine\nSent from my iPhone\nDo not contact us again.",
     "Yes\n\n---------- Forwarded message ---------\nFrom: Rin <rin@example.test>\nDate: Tuesday\nSubject: Pitch\nTo: Dana\n\nRemove me.",
@@ -569,7 +575,7 @@ test("only a clear request in the first line is an opt-out, and Writer gets ever
     "Interesting.\n> " + footer + "\n> Remove me from your list\nHow much is it?",
     // Writer can hold back here.
     "Merci de ne plus jamais m’écrire.", "Ikke kontakt meg igjen.", "One more email and I will report you.", "Leave me alone.",
-    "Not interested. Please don't email us again, and delete my address from your records.", "No", "Please stop.\n\nKind regards,\nRuth Hale",
+    "Not interested. Please don't email us again, and delete my address from your records.", "No", "Please stop.\n\nKind regards,\nRuth Hale", "Stop\n\n> Hello",
   ]) {
     const { status, latest } = await createComposio(options).readThread("abc", signal);
     assert.deepEqual([status, latest?.id], ["reply", "ab"], messageText);

@@ -157,9 +157,41 @@ test("hidden elements stay hidden until they end, also in malformed markup", asy
   });
 });
 
-test("a section that fades in keeps its text and its address", async () => {
-  const page = await read("<section style='opacity:0;transform:translateY(20px)'>No solicitation. info@example.org</section>");
-  assert.deepEqual([page.text, page.emails], ["No solicitation. info@example.org", ["info@example.org"]]);
+test("an address that an inline style hides is not published", async () => {
+  for (const [style, hidden] of [
+    ["display:none", true], ["visibility:hidden", true], ["Visibility :\n hidden ! important", true],
+    ["font-size:0", true], ["font-size:0px", true], ["color:red;FONT-SIZE :\t0.0em !important;top:0", true], ["font-size:.0rem", true], ["font-size:0%", true],
+    ["font-size:0.9em", false], ["font-size:.5rem", false], ["font-size:0.05em", false], ["font-size:10px", false], ["--font-size:0", false],
+    ["visibility:visible", false], ["display:block", false],
+  ] as const) {
+    const page = await read(`<p>Orbit</p><div style="${style}"><a href=mailto:trap@example.org>Mail</a> team@example.org</div>`);
+    assert.deepEqual([page.text, page.emails], hidden ? ["Orbit", []] : ["Orbit\nMail team@example.org", ["trap@example.org", "team@example.org"]], style);
+  }
+});
+
+test("a section that fades in keeps its text and its links, but gives no address", async () => {
+  for (const [style, faded] of [
+    ["opacity:0", true], ["opacity: 0.0", true], ["opacity:0;transform:translateY(20px)", true], ["OPACITY :\n 0 !important", true], ["opacity:0%", true],
+    ["opacity:0.9", false], ["opacity:.05", false], ["opacity:1", false], ["fill-opacity:0", false],
+  ] as const) {
+    const page = await read(`<section style="${style}">No solicitation. info@example.org <a href=mailto:a@example.org>Mail</a> <a href=/team>Team</a></section>`);
+    assert.deepEqual([page.text, page.emails, page.links], ["No solicitation. info@example.org Mail Team",
+      faded ? [] : ["a@example.org", "info@example.org"], [{ text: "Team", url: "https://example.org/team" }]], style);
+  }
+  for (const [body, expected] of [
+    // The same address where everybody sees it
+    ["<p style=opacity:0>a@example.org <a href=mailto:b@example.org>Mail</a></p>a@example.org <a href=mailto:b@example.org>Mail</a>", ["b@example.org", "a@example.org"]],
+    ["<a href=mailto:b@example.org style=opacity:0>a@example.org</a> a@example.org", ["a@example.org"]],
+    // A link that shows nothing
+    ["<a href=mailto:a@example.org><b style=opacity:0>Mail</b></a> <a href=mailto:b@example.org><img src=x style=opacity:0></a>x", []],
+    ["<a href=mailto:a@example.org style=opacity:0><svg></svg></a><i style=opacity:0><a href=mailto:b@example.org><img src=x></a></i>x", []],
+    ["<a href=mailto:a@example.org>Mail <b style=opacity:0>b@example.org</b></a>", ["a@example.org"]],
+    // It ends with its own element, whatever that contains
+    ["<div style=opacity:0><p style=opacity:1>a@example.org</p><i hidden>x</i><i style=opacity:0>x</i> b@example.org</div>c@example.org", ["c@example.org"]],
+    ["<b style=opacity:0 aria-hidden=true>x</b> <img src=x style=opacity:0> a@example.org", ["a@example.org"]],
+    ["<span><div style=opacity:0>x</span>a@example.org</div>", []],
+    ["info@example.org<b style=opacity:0>.uk</b>", []],
+  ] as const) assert.deepEqual(await emails(body), expected, body);
 });
 
 test("only a complete address that a reader can see is published", async () => {

@@ -6,6 +6,8 @@ const attribution = /^(?:On .+ wrote|Am .+ schrieb .+|Le .+ a écrit|El .+ escri
 const original = /^-{2,}\s*Original Message\s*-{2,}$/i;
 const from = /^\*?(?:From|Von|De) *:/i;
 const sent = /^\*?(?:Sent|Date|Gesendet|Envoyé) *:/i;
+const markup = /<(?:html|body|div|p|br|blockquote|span|table)\b/i;
+const quote = /^<blockquote\b|\b(?:gmail_quote|yahoo_quoted)\b/i;
 
 function htmlText(html: string) {
   // Drop closed quote blocks only. A bottom-posted answer can follow them.
@@ -14,7 +16,7 @@ function htmlText(html: string) {
   const visible = parts.filter((part, i) => {
     if (i % 2 === 0) return !depth;
     if (depth) depth += part.startsWith("</") ? -1 : 1;
-    else if (!part.startsWith("</") && /^(?:<blockquote\b)|\b(?:gmail_quote|yahoo_quoted)\b/i.test(part)) depth++;
+    else if (!part.startsWith("</") && quote.test(part)) depth++;
     else return true;
     return false;
   });
@@ -23,7 +25,7 @@ function htmlText(html: string) {
 
 export function replyText(raw: string) {
   const body = raw.slice(0, messageLimit);
-  const text = /<(?:html|body|div|p|br|blockquote|span|table)\b/i.test(body) ? htmlText(body) : decodeHTML(body);
+  const text = markup.test(body) ? htmlText(body) : decodeHTML(body);
   const lines = text.split(/\r?\n/);
   const result: string[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -60,14 +62,17 @@ const requests = [
   /^(?:do not|don't|never) (?:contact|e-?mail|message|write to) (?:me|us) (?:again|any ?more)[.!]*$/i,
 ];
 
-// An opt-out blocks the company for good, so it takes a clear request in the first line. What follows can be a quoted message.
-// Writer reads every other answer.
-export function optedOut(text: string) {
+// An opt-out blocks the company for good, so it takes a clear request in the first line of the message. Quotes stay in here,
+// because a quoted request can also stand above an answer. Writer reads every other answer.
+export function optedOut(message: string) {
+  const body = message.slice(0, messageLimit);
+  const text = markup.test(body)
+    ? plainText(body.replace(/<(?:div|blockquote)\b[^<>]*>/gi, tag => quote.test(tag) ? "<br>&gt;" : tag)) : decodeHTML(body);
   const answer = text.trim().replaceAll("’", "'").replace(greeting, "");
   if (/^stop[.!]*$/i.test(answer.replace(polite, ""))) return true;
   const [line = "", next = ""] = answer.split("\n", 2).map(part => part.trim());
   // "Do not contact us again" can go on with "before January" on the next line.
-  if (next && !/[.!?]$/.test(line)) return false;
+  if (/^[^>]/.test(next) && !/[.!?]$/.test(line)) return false;
   const sentences = line.replace(/\s+/g, " ").split(/(?<=[.!?]) /).map(sentence => sentence.replace(question, "$1").replace(polite, ""));
   return optOutWord.test(sentences[0]!) || sentences.some(sentence => requests.some(request => request.test(sentence)));
 }
