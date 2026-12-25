@@ -18,10 +18,6 @@ reviews:
         direct model calls or a second reasoning or tool loop. Check that a review
         applies to the exact work being used and cannot authorize an external action.
         Report concrete failure cases and how to reproduce them.
-    - path: "prototype/**"
-      instructions: |
-        Keep the demo offline. Check that sample applications and interviews stay
-        attached to the correct opportunity, including after edits and retries.
     - path: ".github/workflows/**"
       instructions: |
         Check permissions on untrusted pull requests, secrets in logs, pinned actions

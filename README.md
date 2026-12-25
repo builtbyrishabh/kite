@@ -26,8 +26,6 @@ pnpm demo
 4. Try **Northstar Labs → Prepare application → Prepare documents**. When writing pauses, confirm a fictional example of checking an answer against its source. This fact belongs to that opening. You can also save the brief and return through **Jobs → Drafts**.
 5. Quit the demo. Run `pnpm start` for your own workspace. The sample database stays separate.
 
-The [original browser prototype](prototype/index.html) is a standalone design sketch with scripted applications and replies. The desktop app uses the workflow below.
-
 ## From a search to first contact
 
 Try these paths in the offline sample. The names, openings, documents and replies are fictional.
