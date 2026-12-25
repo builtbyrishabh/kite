@@ -1035,7 +1035,12 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     page.off("dialog", stay);
     page.once("dialog", dialog => void dialog.accept());
     await button(page, "Discard").click();
-    // Nothing is unsaved now, so there is nothing to ask. The row that was opened in a list does not count.
+    // Nothing is unsaved now, also after a change undone by hand, so there is nothing to ask. The row that was opened in a list does not count.
+    await page.getByLabel("Name", { exact: true }).fill("Alexa");
+    await button(page, "Discard").waitFor();
+    await page.getByLabel("Name", { exact: true }).press("Backspace");
+    assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Alex");
+    assert.equal(await button(page, "Discard").count(), 0);
     await button(page, "Sample workspace").click();
     await about.waitFor();
     const state = await page.evaluate(() => window.kite.snapshot());
