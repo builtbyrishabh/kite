@@ -20,6 +20,7 @@
 .batch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 14px 20px; }
 .batch .grow { flex-basis: 260px; }
 .batch .muted, .countdown { font-size: 13px; }
+.batch .problem { font-size: 13px; color: #6f4711; margin-top: 4px; }
 .countdown { color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .before-sending { gap: 12px; }
 .before-sending p { font-size: 13px; color: #415360; }

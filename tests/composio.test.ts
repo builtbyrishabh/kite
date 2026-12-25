@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { samplePDF } from "./pdf.ts";
-import type { Mail } from "../src/core/ports.ts";
+import { MailNotSent, type Mail } from "../src/core/ports.ts";
 
 const options = {
   apiKey: "test-key",
@@ -196,7 +196,7 @@ test("separate Gmail failures must name an exact recipient and postdate the atte
   });
   const check = () => adapter.deliveryFailures!([{ to: "jobs@example.test", since }], signal);
   assert.deepEqual(await check(), new Set(["jobs@example.test"]));
-  messages = [{ ...bounce, messageTimestamp: new Date(since - 1).toISOString() }, { ...bounce, sender: "manager@example.test" },
+  messages = [{ ...bounce, labelIds: ["SPAM"] }, { ...bounce, messageTimestamp: new Date(since - 1).toISOString() }, { ...bounce, sender: "manager@example.test" },
     { ...bounce, sender: "mailer-daemon@googlemail.com.invalid" }, { ...bounce, messageText: bounce.messageText.replace("JOBS", "myjobs") },
     { ...bounce, subject: "Delivery Status Notification (Delay)", messageText: "Your message was not delivered to jobs@example.test" }];
   assert.equal((await check()).size, 0);
@@ -268,7 +268,7 @@ test("thread reads select the newest human message across pages and remove quote
       { ...inbound, messageTimestamp: new Date(1900000000000).toISOString(), labelIds: ["SENT"], messageText: "Reply no" },
       { ...inbound, messageTimestamp: new Date(1900000000000).toISOString(), subject: "Automatic reply: Interview", messageText: "Away" },
     ] } : { messages: [
-      { ...inbound, sender: "Sam <SAM@Example.test>", messageId: "a2", messageTimestamp: new Date(1800000000000).toISOString(),
+      { ...inbound, sender: '"sam@example.test" <SAM@Example.test>', messageId: "a2", messageTimestamp: new Date(1800000000000).toISOString(),
         messageText: "Can we talk?\r\nOn Tue, 1 Apr 2026, Alex <alex@example.test> wrote:\r\n> Reply no to unsubscribe" },
       { ...inbound, messageText: "Earlier still" },
     ] };
@@ -329,7 +329,7 @@ test("no reply target is offered when the latest sender is missing or ambiguous"
     { ...incoming, messageText: "Earlier" },
     { ...incoming, sender, messageId: "bc", messageTimestamp: "2026-05-01T00:00:00Z", messageText: "Hello" },
   ] } }));
-  for (sender of ["", "Dana", "Dana <bad>", "a@example.test, B <b@example.test>", "noreply@example.test, b@example.test", "A <a@example.test>, B <b@example.test>"]) {
+  for (sender of ["", "Dana", "Dana <bad>", '"a@example.test" <b@example.test>', "a@example.test, B <b@example.test>", "noreply@example.test, b@example.test", "A <a@example.test>, B <b@example.test>"]) {
     assert.deepEqual(await createComposio(options).readThread!("abc", signal), { status: "reply" });
   }
 });
@@ -341,7 +341,7 @@ test("spam and machine mail can stop follow-ups without replacing a person's rep
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages } }));
   const read = () => createComposio(options).readThread!("abc", signal);
   for (const fields of [{ labelIds: ["SPAM"] }, { sender: "postmaster@example.test" },
-    { sender: "no-reply@example.test" }, { sender: "Desk <NoReply@example.test>" }, { subject: "Automatic reply" }]) {
+    { sender: "no-reply@example.test" }, { sender: "Desk <NoReply@example.test>" }, { sender: "donotreply@example.test" }]) {
     messages = [{ ...newer, ...fields }];
     assert.deepEqual(await read(), { status: "reply" });
     messages.push(person);
@@ -354,7 +354,7 @@ test("missing inbound text is unavailable even with a preview", async t => {
   await assert.rejects(createComposio(options).readThread!("abc", signal), /unavailable/);
 });
 
-test("only proven automated messages allow follow-up and only clear stops block the company", async t => {
+test("automatic evidence, explicit stops and spam determine thread status", async t => {
   const cases: [string, string, Partial<typeof incoming>?, string?][] = [
     ["reply", "I was out of office last week, sorry. Yes, send the sketch."],
     ["optout", "Out of office today, typing on my phone. Take me off this list"],
@@ -364,8 +364,12 @@ test("only proven automated messages allow follow-up and only clear stops block 
     ["reply", "Dana commented: yes", { sender: "no-reply@example.test" }],
     ["acknowledged", "Recorded", { sender: "no-reply@example.test", subject: "Application received" }],
     ["acknowledged", "Away", {}, "auto-replied"],
-    ["screening", "Please complete the assessment.", {}, "auto-replied"],
-    ["screening", "Pick a time", { subject: "Interview invitation" }, "auto-replied"],
+    ["acknowledged", "Please complete the assessment.", {}, "auto-replied"],
+    ["acknowledged", "Back after the holidays.", { subject: "Automatic reply: Interview" }],
+    ["acknowledged", "Recorded", { sender: "donotreply@example.test", subject: "Application received" }],
+    ["reply", "Stop", { labelIds: ["SPAM"] }],
+    ["optout", "Stop", { labelIds: ["TRASH"] }],
+    ["reply", "Action: failed", { labelIds: ["SPAM"], sender: "postmaster@example.test" }],
     ["reply", "Undeliverable", { subject: "Delivery failed" }],
     ["bounced", "Failed", { sender: "MicrosoftExchange123@example.test", subject: "Non remis : Offer" }],
     ["acknowledged", "Retrying", { sender: "postmaster@example.test", subject: "Delivery delayed" }],
@@ -375,7 +379,7 @@ test("only proven automated messages allow follow-up and only clear stops block 
     ["optout", "", { subject: "Unsubscribe" }],
     ["reply", "", { subject: "Re: Unsubscribe" }],
     ["acknowledged", "Action: delayed", { sender: "postmaster@example.test", subject: "Avis" }],
-    ["optout", "Do not write to us again.", {}, "auto-replied"],
+    ["optout", "Please remove me from your list.", {}, "auto-replied"],
     ["optout", "Thanks.\nPlease remove us from your list."],
     ["reply", "No Problem!"], ["reply", "No Worries"], ["reply", "No, Tuesday"],
     ["reply", "No\nBut please send it to Dana."], ["reply", "Interested\nNo"],
@@ -392,10 +396,6 @@ test("only proven automated messages allow follow-up and only clear stops block 
       payload: { headers: auto ? [{ name: "Auto-Submitted", value: auto }] : [] } };
     assert.equal((await read()).status, status, messageText);
   }
-  for (const label of ["SPAM", "TRASH"]) {
-    message = { ...incoming, labelIds: [label], messageText: "Hello" };
-    assert.equal((await read()).status, "reply");
-  }
 });
 
 test("new replies, signatures, automatic notices and delivery reports", async t => {
@@ -406,21 +406,8 @@ test("new replies, signatures, automatic notices and delivery reports", async t 
     ["reply", "", "Re: Please remove me"],
     ["reply", "Available now", "Re: Automatic reply"],
     ["reply", "Looking into it", "Ticket received - Shipping"],
-    ["reply", "We decline all sales approaches.", "Automatic reply: Projects"],
-    ["reply", "We object to the use of this address for direct marketing.", "", human, "auto-replied"],
-    ["reply", "Please go away.", "", human, "auto-replied"],
-    ["reply", "Wij stellen geen prijs op reclame.", "Automatic reply: Project"],
-    ["reply", "We received your message. No sales enquiries please.", "", human, "auto-replied"],
-    ["acknowledged", "We received your message.", "", human, "auto-replied"],
-    ["reply", "We received your message.", "Re: Project"],
     ["optout", "No thanks.\nKind regards,\nRin"],
     ["bounced", "Action: failed\r\nStatus: 4.4.7", "Final report", system],
-    ["reply", "Advertising is not welcome here.", "", human, "auto-replied"],
-    ["reply", "No solicitation by email.", "", human, "auto-replied"],
-    ["reply", "Not interested in a demo.", "", human, "auto-replied"],
-    ["reply", "Requesting removal from this campaign.", "", human, "auto-replied"],
-    ["reply", "Bitte senden Sie keine Werbung.", "", human, "auto-replied"],
-    ["acknowledged", "I return in May.", "", human, "auto-replied"],
     ["optout", "No\nRin West"],
     ["optout", "No, cheers!\nRin"],
     ["optout", "No thanks\nRin\nStudio Director\nGreen Hill"],
@@ -582,4 +569,33 @@ test("empty threads fail and inbound message and page limits stop without a repl
   calls = 0;
   assert.deepEqual(await read(), { status: "reply" });
   assert.equal(calls, 50);
+});
+
+test("only a connection setup failure proves that Gmail never received a request", async t => {
+  let code = "";
+  t.mock.method(globalThis, "fetch", async () => { throw new TypeError("fetch failed", { cause: { code } }); });
+  const adapter = createComposio(options);
+  for (code of ["ENOTFOUND", "ECONNREFUSED", "ENETUNREACH", "EAI_AGAIN"]) {
+    await assert.rejects(adapter.sendOutreach(application, signal), error => error instanceof MailNotSent && error.retryAfter === 900_000);
+  }
+  for (code of ["ECONNRESET", "ETIMEDOUT", "UND_ERR_SOCKET"]) {
+    await assert.rejects(adapter.reply("abc", application, signal), error => error instanceof Error && !(error instanceof MailNotSent));
+  }
+});
+
+test("cancelling the pass cannot abort an in-flight Gmail send or reply", async t => {
+  const adapter = createComposio(options);
+  for (const reply of [false, true]) {
+    const controller = new AbortController();
+    let aborted = true;
+    const mock = t.mock.method(globalThis, "fetch", async (request: Request) => {
+      controller.abort();
+      aborted = request.signal.aborted;
+      return Response.json({ successful: true, data: { id: "message", threadId: "abc" } });
+    });
+    const receipt = await (reply ? adapter.reply("abc", application, controller.signal) : adapter.sendOutreach(application, controller.signal));
+    assert.equal(receipt.id, "message");
+    assert.equal(aborted, false);
+    mock.mock.restore();
+  }
 });

@@ -150,7 +150,7 @@ export function initialSettings(provider: string, sample: boolean): Settings {
       titles: [...search.titles, "TypeScript", "Next.js", "workflow", "automation", "web developer", "freelance", "AI", "LLM"],
     }],
     agents: {
-      recruiter: { ...common, skills: ["concise"] }, scout: { ...common, skills: ["constraints"], autonomy: "automatic" }, researcher: { ...common, skills: ["constraints"] },
+      recruiter: { ...common, skills: ["concise"] }, scout: { ...common, skills: ["constraints"], autonomy: "automatic" }, researcher: { ...common, skills: ["constraints"], autonomy: "automatic" },
       writer: { ...writing, skills: ["concise", "proof"] }, reviewer: { ...writing, skills: ["constraints"] },
       cv: { ...writing, autonomy: "manual", skills: ["concise"] },
     },

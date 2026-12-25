@@ -60,7 +60,7 @@ test("WhatsApp requests count as things that need the user, oldest first", () =>
 
 test("a reply waits for the user until someone answers it", () => {
   const replied = (id: string, answer?: Item) => ({
-    prospect: client(id, { stage: "replied", reply: { at: now, text: "Can we talk?" }, answer: answer?.id }), answer,
+    prospect: client(id, { stage: "replied", reply: { id: "m1", from: "hello@example.test", at: now, text: "Can we talk?" }, answer: answer?.id }), answer,
   });
   const rows = [
     replied("no-draft"), replied("drafted", email("a1", { kind: "reply" })), replied("sending", email("a2", { kind: "reply", state: "approved" })),
@@ -125,14 +125,14 @@ test("the next send opens a day after the fifth most recent one", () => {
 });
 
 function records(changes: Partial<Records> = {}): Records {
-  return { activity: [], deliveries: [], inbox: [], jobs: [], prospects: [], scans: [], settings: initialSettings("demo", true), ...changes };
+  return { activity: [], deliveries: [], inbox: [], jobs: [], outbox: [], prospects: [], scans: [], settings: initialSettings("demo", true), ...changes };
 }
 const scan = (id: string, at: number, changes: Partial<Snapshot["scans"][number]> = {}): Snapshot["scans"][number] =>
   ({ id, at, finished: at + 1000, state: "completed", total: 9, added: 1, strong: 0, excluded: {}, sources: [], ...changes });
 
 test("the history tells replies, sends and problems newest first and leaves out what the user did", () => {
   const events = happened(records({
-    prospects: [client("Fern", { reply: { at: now - hour, text: "Yes please" } })],
+    prospects: [client("Fern", { reply: { id: "m1", from: "hello@example.test", at: now - hour, text: "Yes please" } })],
     deliveries: [{ key: "outreach-email-1", at: now - 3 * hour, status: "unknown", label: "Opal" }, { key: "digest-1", at: now, status: "confirmed", label: "Digest" }],
     jobs: [job("Mine", { stage: "reply" }), job("Bounced", { stage: "bounced", stageAt: now - 2 * hour, sentThread: { id: "t", binding: "b" } })],
     inbox: [{ id: "n", at: now - 4 * hour, title: "2 new matches", body: "Engineer at A\nEngineer at B", opportunityIds: [], read: true }],
@@ -143,6 +143,27 @@ test("the history tells replies, sends and problems newest first and leaves out 
   assert.deepEqual(events.map(event => event.title), ["Fern replied", "The email to Bounced came back", "Not confirmed: Opal", "2 new matches", "Needs attention"]);
   assert.deepEqual(events.map(event => !!event.problem), [false, true, true, false, true]);
   assert.equal(events[3]!.notice, undefined);
+});
+
+test("a problem that has its own event is not told twice", () => {
+  const stopped = "Gmail could not deliver this email.";
+  const events = happened(records({
+    outbox: [email("Opal", { state: "stopped", stopped, inbound: "bounced:m1" })],
+    deliveries: [{ key: "outreach-email-1", at: now - hour, status: "unknown", label: "Fern" }],
+    activity: [{ at: now, title: "Email stopped", detail: `Opal · ${stopped}` }, { at: now - hour, title: "Delivery unconfirmed", detail: "Fern · Check your Sent folder.", error: true }],
+  }));
+  assert.deepEqual(events.map(({ title, at, target }) => [title, at, target]), [
+    ["The email to Opal came back", now, { client: "Opal.example.test" }], ["Not confirmed: Fern", now - hour, { page: "Team", view: "log" }]]);
+});
+
+test("a notice opens the page that lists its matches", () => {
+  const notice = (id: string, opportunityIds: string[]) => ({ id, at: now, title: id, body: "", opportunityIds, read: false });
+  const events = happened(records({
+    jobs: [job("Role"), job("Project", { title: "Freelance product designer", kind: "contract" })],
+    inbox: [notice("both", ["Role", "Project"]), notice("project", ["Project"]), notice("emails", [])],
+  }));
+  assert.deepEqual(events.map(({ title, target }) => [title, target]), [
+    ["both", { page: "Jobs", view: "strong" }], ["project", { page: "Clients" }], ["emails", { page: "Clients", view: "ready" }]]);
 });
 
 test("a gap between scheduled scans is told once, and a silent board is counted", () => {
@@ -159,7 +180,7 @@ test("the team numbers cover the last 24 hours", () => {
   assert.deepEqual(progress({
     activity: [{ at: now, title: "Researcher", detail: "", role: "researcher" }, { at: now, title: "Draft prepared", detail: "", role: "writer" },
       { at: now, title: "Draft prepared", detail: "", role: "writer" }, { at: old, title: "Draft reviewed", detail: "", role: "reviewer" }],
-    prospects: [client("a"), client("b", { firstSeen: old, reply: { at: now, text: "Hi" } })],
+    prospects: [client("a"), client("b", { firstSeen: old, reply: { id: "m1", from: "hello@example.test", at: now, text: "Hi" } })],
     jobs: [job("c"), job("d", { stage: "reply", stageAt: old })],
     outbox: [email("1"), email("2", { state: "done" })],
     outreach: { publicExamples: [], email: false, available: true, conversations: [chat("asks"), { ...chat("answered"), status: "handoff" }] },

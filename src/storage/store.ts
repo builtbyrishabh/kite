@@ -105,12 +105,14 @@ export class Store {
       ({ key: String(row.key), label: String(row.label), at: Number(row.at), status: String(row.status) }));
   }
 
-  releaseContact(domain: string) {
+  releaseDelivery(key: string, domain?: string) {
+    this.#db.prepare("DELETE FROM deliveries WHERE key=? AND status='pending'").run(key);
+    if (!domain) return;
     this.#db.prepare("DELETE FROM suppressions WHERE key=?").run("first:" + domain);
   }
 
   hasDelivery(key: string) {
-    return !!this.#db.prepare("SELECT 1 FROM deliveries WHERE key=?").get(key);
+    return !!this.#db.prepare("SELECT 1 FROM deliveries WHERE key=? AND status!='failed'").get(key);
   }
 
   sentToday(now: number) {
@@ -175,6 +177,9 @@ export class Store {
   }
 
   claimOutreach(key: string, label: string, at: number, limit: number) {
+    if (key.startsWith("email-") || key.startsWith("reply-")) {
+      this.#db.prepare("DELETE FROM deliveries WHERE key=? AND status='failed'").run("outreach-" + key);
+    }
     return this.#db.prepare(`INSERT OR IGNORE INTO deliveries(key,label,at,status)
       SELECT ?,?,?,'pending' WHERE (${outreachAttempts}) < ?`)
       .run("outreach-" + key, label, at, at, limit).changes === 1;

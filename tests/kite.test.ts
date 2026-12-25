@@ -568,13 +568,18 @@ test("only authorized, verified invitations send once and a thread response surv
   assert.equal(sent, 1);
   f.restart();
   await f.act({ type: "scan" });
+  await f.app.tick();
   f.restart();
   await f.act({ type: "scan" });
+  f.advance(1);
+  await f.app.tick();
   const warnings = f.state.activity.filter(entry => entry.title === "Reply check unavailable");
   assert.equal(warnings.length, 1);
   assert.ok(warnings[0]!.detail.includes(listing.company));
   unavailable = false;
   await f.act({ type: "scan" });
+  f.advance(1);
+  await f.app.tick();
   const accepted = f.state.jobs.find(j => j.externalId === "post-2");
   assert.equal(accepted?.stage, "applied");
   assert.equal(accepted?.sentThread?.acknowledged, true);
@@ -583,6 +588,8 @@ test("only authorized, verified invitations send once and a thread response surv
   listing.externalId = "post-3";
   await f.act({ type: "scan" });
   assert.equal(sent, 1);
+  f.advance(1);
+  await f.app.tick();
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
   f.restart({ mailboxId: "different" });
   assert.equal(f.state.outreach.email, false);
@@ -622,6 +629,8 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
   await f.approveAndSend();
   assert.equal(sends, 1);
   await f.act({ type: "scan" });
+  f.advance(1);
+  await f.app.tick();
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
 });
 
