@@ -1,6 +1,7 @@
+import { copy } from "./clipboard.ts";
 import { useState } from "react";
 import { ArrowRight, ArrowUpRight, Check, Clipboard, MessageSquare, ShieldCheck } from "lucide-react";
-import { canPitch, planFor } from "./openings.tsx";
+import { directContact, planFor } from "./openings.tsx";
 import { MessageEditor, ReviewResult } from "./message.tsx";
 import { unsaved, useSaving } from "./unsaved.ts";
 import { canPrepare, followUpDue, stale } from "../core/freshness.ts";
@@ -73,7 +74,7 @@ function Message({ job, note, active, changeStage }: { job: Opportunity; note: I
         onClick={async () => { if (await save(() => run({ type: "editIntro", id, version, body, subject }, "Saved. Review the edited message."))) saved(); }}>Save message</button>
         : <>
           {pass ? <button className="primary" disabled={!!data.busy} onClick={async () => {
-            try { await navigator.clipboard.writeText(body); toast("Message copied. Nothing sent."); }
+            try { await copy(body); toast("Message copied. Nothing sent."); }
             catch { toast("Clipboard unavailable. Select the message text instead.", true); }
           }}><Clipboard size={15}/>Copy message</button> :
             <button className="primary" disabled={!!data.busy || data.settings.agents.reviewer.autonomy === "off"}
@@ -113,7 +114,7 @@ export function Contact({ job, prepare, changeStage }: { job: Opportunity; chang
   const now = Date.now();
   const pending = job.stage === "new";
   const due = followUpDue(job, now);
-  const canWrite = pending && plan.project ? canPitch(job) : plan.directAllowed && plan.limit !== "personal" && (pending ? canPrepare(job, now) :
+  const canWrite = directContact(job) && (pending ? canPrepare(job, now) :
     due && !stale(job, now) && !job.verificationFailed && job.source.id !== "application-record");
   const note = pending ? job.introduction : job.followUp;
   const subject = pending ? plan.project ? "pitch" : "introduction" : "follow-up";
@@ -124,7 +125,7 @@ export function Contact({ job, prepare, changeStage }: { job: Opportunity; chang
       <div className="contact-summary">
         <strong>{routes[plan.route]}</strong>{person && <span>{person.role} · {person.name}</span>}
       </div>
-      {!plan.directAllowed && <p className="warning">This listing restricts direct contact. Follow the original instructions.</p>}
+      {!directContact(job) && <p className="warning">This listing restricts direct contact. Follow the original instructions.</p>}
       {note ? <Message key={note.version} job={job} note={note} active={canWrite} changeStage={changeStage}/> :
         canWrite && <div className="panel stack">
           <h2>{pending ? plan.project ? "Pitch the first deliverable" : "Introduce yourself" : "Check in once"}</h2>

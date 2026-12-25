@@ -1,3 +1,4 @@
+import { copy } from "./clipboard.ts";
 import { useRef, useState } from "react";
 import { ArrowUpRight, Clipboard, Plus } from "lucide-react";
 import { existingOpening } from "../core/opening-key.ts";
@@ -36,8 +37,8 @@ export function AgentLeads() {
   const lead = selected && agent?.id === selected.id ? agent.leads[selected.index] : undefined;
   const enabled = !data.busy && active.length > 0 && settings.agents.scout.autonomy !== "off" &&
     settings.agents.scout.access.includes("listing");
-  async function copy() {
-    try { await navigator.clipboard.writeText(prompt); toast("Search request copied"); }
+  async function copyPreview() {
+    try { await copy(prompt); toast("Search request copied"); }
     catch { preview.current?.select(); toast("Use your copy shortcut to copy the selected request."); }
   }
   async function screen() {
@@ -64,7 +65,7 @@ export function AgentLeads() {
           <label>Public role or service<input value={phrase} maxLength={80} onChange={e => setPhrase(e.target.value)}/></label>
           {term ? <>
             <textarea aria-label="Request for your agent" ref={preview} readOnly rows={8} value={prompt}/>
-            <button className="button self" onClick={() => void copy()}><Clipboard size={15}/>Copy search request</button>
+            <button className="button self" onClick={() => void copyPreview()}><Clipboard size={15}/>Copy search request</button>
           </> : <small>Enter a short public role or service without contact details or links.</small>}
         </div>
       </details>

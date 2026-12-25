@@ -131,7 +131,7 @@ function questions({ busy, jobs, team }: Work, now: number): Task[] {
   });
 }
 
-function reviewed(job: Opportunity) {
+export function reviewed(job: Opportunity) {
   return !job.hold && (job.materials ? job.materials.review : job.review)?.verdict === "pass";
 }
 

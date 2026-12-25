@@ -1,3 +1,4 @@
+import { copy } from "./clipboard.ts";
 import { memo, useCallback, useState, type ReactNode } from "react";
 import { ArrowUpRight, Clipboard, Undo2 } from "lucide-react";
 import type { Prospect } from "../core/clients/model.ts";
@@ -6,6 +7,7 @@ import { useFocusAfter } from "./focus.ts";
 import { MailText } from "./message.tsx";
 import { hasMessage, type Message } from "./queue.ts";
 import { useActions } from "./ui.tsx";
+import { displaySite } from "./words.ts";
 import { useData } from "./workspace.ts";
 
 // Many sites have no contact page. Then the same command opens their home page.
@@ -19,12 +21,13 @@ export function ContactPage({ prospect: { id, contact }, className = "link" }: {
 export function SendActions({ prospect, sent, children }: { prospect: Message; sent?: (id: string) => void; children?: ReactNode }) {
   const { run, toast } = useActions();
   const { id, company, draft } = prospect;
-  async function copy() {
-    try { await navigator.clipboard.writeText(draft.body); toast("Message copied"); }
+  async function copyPart(text: string, notice: string) {
+    try { await copy(text); toast(notice); }
     catch { toast("Kite couldn’t copy it. Select the text and copy it yourself.", true); }
   }
   return <div className="inline wrap">
-    <button className="primary" aria-label={`Copy message to ${company}`} onClick={() => void copy()}><Clipboard size={15} aria-hidden/>Copy</button>
+    <button className="primary" aria-label={`Copy message to ${company}`} onClick={() => void copyPart(draft.body, "Message copied")}><Clipboard size={15} aria-hidden/>Copy</button>
+    <button className="button" onClick={() => void copyPart(draft.subject, "Subject copied")}>Copy subject</button>
     <ContactPage prospect={prospect} className="button"/>
     <button className="button" aria-label={`I sent it to ${company}`} onClick={() => { sent?.(id); void run({ type: "prospect", id, stage: "contacted" }); }}>I sent it</button>
     {children}
@@ -45,7 +48,7 @@ function Ready({ prospect, sent }: { prospect: Message; sent: (id: string) => vo
   const { id, company, contact, draft, manual, website } = prospect;
   const page = contact && ("form" in contact ? contact.form : contact.page);
   return <div className="stack">
-    <p>{manual} {page ? "Send the message through" : "Look for a way to write to them on"} <bdi>{(page || website).replace(/^https:\/\//, "")}</bdi>.</p>
+    <p>{manual} {page ? "Send the message through" : "Look for a way to write to them on"} <bdi>{displaySite(page || website)}</bdi>.</p>
     <div className="mail"><MailText {...draft}/></div>
     <SendActions prospect={prospect} sent={sent}>
       <button className="link" aria-label={`Not a fit: ${company}`} onClick={() => {

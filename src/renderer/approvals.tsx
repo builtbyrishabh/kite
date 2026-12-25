@@ -6,7 +6,7 @@ import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
 import { batches, batchSize, chosen, dailySends, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
 import { day, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
-import { counted } from "./words.ts";
+import { counted, displaySite } from "./words.ts";
 import "./approvals.css";
 
 // A tick belongs to the version that was on screen. When an email changes, the tick is gone.
@@ -29,7 +29,7 @@ export function SignalReason({ id }: { id: string }) {
   const { run } = useActions();
   const signal = useData(data => data.prospects.find(row => row.id === id)?.signal);
   const at = signal && Date.parse(signal.at);
-  return signal && <p className="why"><strong>Why now</strong> <bdi>{signal.text}</bdi>
+  return signal && <p className="why"><strong>Why now</strong> <bdi>{displaySite(signal.text)}</bdi>
     {!!at && <span className="muted"> · {day(at)}</span>} <button className="link" onClick={() => void run({ type: "openProspect", id, target: "signal" })}>
       Open source<ArrowUpRight size={13} aria-hidden/></button></p>;
 }
@@ -67,7 +67,7 @@ export const AnswerCard = memo(function AnswerCard({ item }: { item: OutboxItem 
 
 const addresses = unsaved<string>();
 
-function AddressForm() {
+export function AddressForm({ children }: { children?: ReactNode }) {
   const { run } = useActions();
   const busy = useData(data => data.busy);
   const value = addresses.useHeld("address") ?? "";
@@ -81,7 +81,7 @@ function AddressForm() {
   return <form className="stack" onSubmit={event => void save(event)}>
     <label>Your postal address<input name="address" autoComplete="street-address" required maxLength={200} value={value}
       placeholder="Street, city, country" onChange={event => addresses.hold("address", event.target.value || undefined)}/>
-      <small>Laws on sales email ask for it. It appears below your name in every email to a new client. Until then, Kite prepares messages that you send yourself, and companies it could email wait.</small></label>
+      {children}</label>
     <button className="button self" disabled={!!busy || !value.trim()}>Save address</button>
     {busy && <small>You can save when Kite finishes the current task. Your text stays here.</small>}
   </form>;
@@ -96,7 +96,7 @@ export function BeforeSending({ address, mailbox }: ReturnType<typeof missing>) 
     <h3>Before Kite can send</h3>
     {mailbox && <div className="inline wrap"><p className="grow">Connect the Gmail account your emails should come from. Do this before you edit the emails below. Kite writes them again for the account you connect.</p>
       <button className="button" onClick={() => go("You", "accounts")}>Connect Gmail</button></div>}
-    {(address || typing) && <AddressForm/>}
+    {(address || typing) && <AddressForm><small>Laws on sales email ask for it. It appears below your name in every email to a new client. Until then, Kite prepares messages that you send yourself, and companies it could email wait.</small></AddressForm>}
   </div>;
 }
 

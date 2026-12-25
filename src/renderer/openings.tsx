@@ -26,9 +26,13 @@ export function listed(job: Opportunity) {
   return job.stage !== "closed" && (current(job) || job.stage !== "new" || job.saved || hasWork(job) || job.source.id === "manual-opening");
 }
 
-export function canPitch(job: Opportunity) {
+export function directContact(job: Opportunity) {
   const plan = planFor(job);
-  return plan.project && canPrepare(job, Date.now()) && plan.directAllowed && plan.limit !== "personal";
+  return plan.directAllowed && plan.limit !== "personal";
+}
+
+export function canPitch(job: Opportunity) {
+  return planFor(job).project && canPrepare(job, Date.now()) && directContact(job);
 }
 
 const search = new WeakMap<Opportunity, string>();
@@ -41,8 +45,8 @@ export function searchText(job: Opportunity) {
   return text;
 }
 
-const queries = unsaved<string>();
-export function useFilter(page: "Jobs" | "Clients") {
+export type ListProps = { view?: string; list: ReturnType<typeof unsaved<string>> };
+export function useFilter(page: "Jobs" | "Clients", queries: ListProps["list"]) {
   const query = queries.useHeld(page) ?? "";
   return {
     needle: useDeferredValue(query.trim().toLowerCase()),

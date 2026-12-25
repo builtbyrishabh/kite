@@ -8,6 +8,7 @@ import { _electron as electron, type Locator, type Page } from "playwright";
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { initialSettings } from "../../src/core/model.ts";
+import { outgoingFingerprint, type Outgoing } from "../../src/core/outbox.ts";
 import { Store } from "../../src/storage/store.ts";
 import { agentBriefSchema } from "../../src/core/brief.ts";
 
@@ -31,7 +32,7 @@ function workspace(t: TestContext, seed?: (store: Store) => void) {
     assert.equal(leaked, false, "The demo touched the live database");
     assert.deepEqual(errors, []);
   });
-  return async (use: (page: Page, archive: string) => Promise<void>) => {
+  return async (use: (page: Page, archive: string, readClipboard: () => Promise<string>) => Promise<void>) => {
     const args = executablePath ? ["--demo"] : [".", "--demo"];
     const app = await electron.launch({ executablePath, args, env, timeout: 30_000 });
     try {
@@ -48,7 +49,7 @@ function workspace(t: TestContext, seed?: (store: Store) => void) {
       await app.evaluate(({ session }, path) => {
         session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path));
       }, archive);
-      await use(page, archive);
+      await use(page, archive, () => app.evaluate(({ clipboard }) => clipboard.readText()));
       assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
     } finally {
       await app.close();
@@ -374,7 +375,7 @@ test("a pasted opening supports a CV on its own and resolves a duplicate to the 
 });
 
 test("the agent brief shares only selected examples and the exact preview can be used by the CLI", async t => {
-  await workspace(t)(async page => {
+  await workspace(t)(async (page, _archive, readClipboard) => {
     await page.setViewportSize({ width: 820, height: 620 });
     await openProject(page);
     await button(page, "Application").click();
@@ -393,12 +394,9 @@ test("the agent brief shares only selected examples and the exact preview can be
     assert.match(input.candidate.evidence[0]!, /Next.js/);
     assert.match(input.candidate.experience[0]!.heading, /Northwind/);
     assert.doesNotMatch(text, /Alex|alex@example|search assistant|resumeName|excludedCompanies/);
-    // Exercise the copy action without changing the machine's clipboard.
-    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (value: string) => { document.body.dataset.copied = value; } },
-    }));
     await button(page, "Copy JSON").click();
-    assert.equal(await page.evaluate(() => document.body.dataset.copied), text);
+    await page.getByText("Copied to your clipboard. Nothing was sent.").waitFor();
+    assert.equal(await readClipboard(), text);
     await button(page, "Close preview").click();
     const snapshot = await page.evaluate(() => window.kite.snapshot());
     assert.ok(snapshot.jobs.every(j => !j.materials && !j.draft));
@@ -562,7 +560,7 @@ test("the approval works by keyboard, and what is typed during a save stays", as
 });
 
 test("a message to send yourself is copied, marked as sent, taken back and dismissed on Today", async t => {
-  await workspace(t)(async page => {
+  await workspace(t)(async (page, _archive, readClipboard) => {
     await page.setViewportSize({ width: 820, height: 620 });
     page.on("dialog", dialog => void dialog.accept());
     const client = () => page.evaluate(async () => (await window.kite.snapshot()).prospects.find(row => row.company === "Dune Ledger"));
@@ -571,13 +569,9 @@ test("a message to send yourself is copied, marked as sent, taken back and dismi
     const before = await waiting();
     const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Dune Ledger" }) });
     await card.getByText("duneledger.example.test/contact").waitFor();
-    // Exercise the copy action without changing the machine's clipboard.
-    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: async (value: string) => { document.body.dataset.copied = value; } },
-    }));
     await button(card, "Copy message to Dune Ledger").click();
     await page.getByText("Message copied").waitFor();
-    assert.equal(await page.evaluate(() => document.body.dataset.copied), (await client())?.draft?.body);
+    assert.equal(await readClipboard(), (await client())?.draft?.body);
 
     await button(card, "I sent it to Dune Ledger").press("Enter");
     const undo = button(card, "Undo: I didn’t send it to Dune Ledger");
@@ -819,6 +813,7 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     await button(page, "Clients").click();
     await button(page, "Confirm and search").click();
     await button(page, "See 1 client project").click();
+    assert.equal(await button(page, "Projects").getAttribute("aria-pressed"), "true");
     await page.getByRole("button", { name: /Bluebird Studio.*Plan pitch/ }).click();
     await page.getByRole("heading", { name: "Ada Lane" }).waitFor();
     const live = await page.evaluate(() => window.kite.snapshot());
@@ -901,7 +896,10 @@ test("a client pitch stays distinct from a payment until manually updated", asyn
     await button(page, "Update stage").click();
     await page.getByText("Stage updated", { exact: true }).waitFor();
     await button(page, "Back").click();
+    assert.equal(await stages.inputValue(), "pitch");
+    await button(page, "Jobs").press("Enter");
     await button(page, "Pipeline").click();
+    assert.equal(await stages.inputValue(), "");
     await stages.selectOption("paid");
     await page.getByRole("button", { name: /Sample Press.*Payment received/ }).waitFor();
     assert.ok(await page.evaluate(() => document.body.scrollWidth <= innerWidth));
@@ -992,6 +990,10 @@ test("a chat request replaces the edited brief and completed documents stay visi
     const original = await letter.inputValue();
     await button(page, "Change brief").click();
     await instructions.fill("Never submitted");
+    page.once("dialog", dialog => void dialog.dismiss());
+    await button(page, "Back to current documents").press("Enter");
+    assert.equal(await instructions.inputValue(), "Never submitted");
+    page.once("dialog", dialog => void dialog.accept());
     await button(page, "Back to current documents").click();
     await button(page, "Back").click();
     await openJob(page, "Loft Signal");
@@ -1018,7 +1020,11 @@ test("client and job filters survive Back and keep dismissed work separate", asy
       source: { id: "demo", name: "Sample launches" }, reasons: [], score: 70 });
   })(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Clients").press("Enter");
+    await page.getByLabel("Filter clients").fill("zebra");
+    await page.locator(".nav-list button").filter({ hasText: "Today" }).press("Enter");
     await page.getByRole("button", { name: /Kite won’t email/ }).click();
+    assert.equal(await page.getByLabel("Filter clients").inputValue(), "");
     const held = button(page, "Held");
     assert.equal(await held.getAttribute("aria-pressed"), "true");
     await page.getByRole("button", { name: /Tern Workshop/ }).click();
@@ -1062,6 +1068,9 @@ test("client and job filters survive Back and keep dismissed work separate", asy
     await button(page, "Back").click();
     assert.equal(await button(page, "Saved").getAttribute("aria-pressed"), "true");
     assert.equal(await query.inputValue(), "Loft");
+    await button(page, "Jobs").press("Enter");
+    await button(page, "All").and(page.locator('[aria-pressed="true"]')).waitFor();
+    assert.equal(await query.inputValue(), "");
   });
 });
 
@@ -1093,9 +1102,13 @@ test("a client answer begins with the reply and decisions, and closing Add keeps
       source: { id: "demo", name: "Sample launches" }, reasons: [], score: 70, contact: { to, page: website },
       stage: "replied", reply: { id: "inbound", at: now, from, text: "Can you start next week?" },
       answer: "answer", decide: ["Choose a start date."] });
-    store.put("outbox", { id: "answer", owner: { type: "prospect", id }, label: "Willow Studio", kind: "reply",
-      createdAt: now, version: "v1", source: website, to: from, state: "waiting", sent: [], attachments: false, proof: "",
-      messages: [{ subject: "Re: New tool", body: "Which part would you like to start with?", after: 0 }] });
+    const answer: Outgoing = { id: "answer", owner: { type: "prospect", id }, label: "Willow Studio", kind: "reply",
+      createdAt: now, version: "v1", source: website, to: from, originalTo: to, answering: "inbound", thread: "thread",
+      state: "waiting", sent: [], attachments: false, proof: initialSettings("demo", true).profile.evidence[0]!,
+      messages: [{ subject: "Re: New tool", body: "Which part would you like to start with?", after: 0 }] };
+    answer.review = { verdict: "pass", reviewer: "Reviewer", summary: "The question matches the reply.", findings: [],
+      fingerprint: outgoingFingerprint(answer, "emulator") };
+    store.put("outbox", answer);
   })(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
     await button(page, "Clients").press("Enter");
@@ -1103,6 +1116,8 @@ test("a client answer begins with the reply and decisions, and closing Add keeps
     await page.getByRole("button", { name: /Willow Studio/ }).press("Enter");
     const reply = page.locator("section").filter({ hasText: "Their reply" });
     await reply.getByText(/jo@willow.example.test/).waitFor();
+    assert.equal(await page.locator(".recipient strong").first().textContent(), "jo@willow.example.test");
+    assert.equal(await page.locator(".sequence .problem").count(), 0);
     assert.deepEqual((await page.locator("main h2").allTextContents()).slice(0, 2), ["Their reply", "Your answer"]);
     const decisions = page.locator(".panel").filter({ hasText: "Choose a start date." });
     const gap = await decisions.evaluate(panel => panel.nextElementSibling!.getBoundingClientRect().top - panel.getBoundingClientRect().bottom);
@@ -1112,6 +1127,8 @@ test("a client answer begins with the reply and decisions, and closing Add keeps
     const text = page.getByLabel("Project description");
     await text.fill("Build a dashboard.");
     await page.keyboard.press("Escape");
+    await text.waitFor({ state: "hidden" });
+    assert.ok(await button(page, "Add a client").evaluate(el => el === document.activeElement));
     await button(page, "Add a client").press("Enter");
     assert.equal(await text.inputValue(), "Build a dashboard.");
   });
@@ -1136,8 +1153,7 @@ test("client search explains the unsent limit and opens the missing postal addre
     });
     assert.equal(result.error, undefined);
     await button(page, "Find clients now").press("Enter");
-    await page.getByText(/^1 company waits for your postal address/).waitFor();
-    await page.getByText("Add your postal address", { exact: true }).press("Enter");
+    await page.getByText(/^1 company is waiting for your postal address/).waitFor();
     const address = page.getByLabel("Your postal address");
     await address.fill("15 Sample Street, Example City");
     await button(page, "Save address").press("Enter");
@@ -1147,7 +1163,7 @@ test("client search explains the unsent limit and opens the missing postal addre
 });
 
 test("a client message to send yourself stays visible and Undo restores it without a delivery", async t => {
-  await workspace(t)(async page => {
+  await workspace(t)(async (page, _archive, readClipboard) => {
     await page.setViewportSize({ width: 820, height: 620 });
     await button(page, "Clients").press("Enter");
     await button(page, "Ready").press("Enter");
@@ -1166,11 +1182,12 @@ test("a client message to send yourself stays visible and Undo restores it witho
     await visible("Copy message to Dune Ledger");
     await visible("Open contact page");
     await visible("I sent it to Dune Ledger");
-    await page.evaluate(() => {
-      navigator.clipboard.writeText = async text => { document.body.dataset.copied = text; };
-    });
+    await button(page, "Copy subject").press("Enter");
+    await page.getByText("Subject copied").waitFor();
+    assert.equal(await readClipboard(), client.draft.subject);
     await button(page, "Copy message to Dune Ledger").press("Enter");
-    assert.equal(await page.evaluate(() => document.body.dataset.copied), client.draft.body);
+    await page.getByText("Message copied").waitFor();
+    assert.equal(await readClipboard(), client.draft.body);
     await button(page, "Open contact page").press("Enter");
     await page.getByText("Sample links stay offline.").waitFor();
     assert.equal(await page.locator(".mail-body").textContent(), client.draft.body);
@@ -1178,6 +1195,8 @@ test("a client message to send yourself stays visible and Undo restores it witho
     await visible("Undo: I didn’t send it to Dune Ledger");
     const after = await page.evaluate(() => window.kite.snapshot());
     assert.equal(after.prospects.find(item => item.id === client.id)?.stage, "contacted");
+    assert.ok(after.prospects.find(item => item.id === client.id)?.contactedAt);
+    await page.getByText(/You sent the message/).waitFor();
     assert.equal(after.sentToday, before.sentToday);
     assert.deepEqual(after.deliveries, before.deliveries);
     await button(page, "Undo: I didn’t send it to Dune Ledger").press("Enter");
@@ -1185,6 +1204,7 @@ test("a client message to send yourself stays visible and Undo restores it witho
     await button(page, "Back").press("Enter");
     await row.waitFor();
     const undone = await page.evaluate(() => window.kite.snapshot());
+    assert.equal(undone.prospects.find(item => item.id === client.id)?.contactedAt, undefined);
     assert.deepEqual(undone.prospects.find(item => item.id === client.id)?.draft, client.draft);
     assert.equal(undone.sentToday, before.sentToday);
     assert.deepEqual(undone.deliveries, before.deliveries);

@@ -13,6 +13,7 @@ import { canPrepare } from "../core/freshness.ts";
 import { QueueBadge, QueueProvider, Today } from "./today.tsx";
 import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
+import { displaySite } from "./words.ts";
 import { latest, receive, useData, useSnapshot } from "./workspace.ts";
 
 const Clients = lazy(async () => ({ default: (await import("./clients.tsx")).Clients }));
@@ -81,7 +82,7 @@ function Find({ close }: { close: () => void }) {
     <input autoFocus placeholder="Company, role or location" aria-label="Find by name" value={value} onChange={e => set(e.target.value)}/>
     {clients.length > 0 && <><h3>Clients</h3><div className="list">{clients.slice(0, resultLimit).map(({ id, company, signal }) =>
       <button className="job-row" key={id} onClick={() => { close(); openClient(id); }}><Avatar company={company}/>
-        <span className="grow"><strong>{company}</strong><span className="secondary">{signal.text}</span></span><ChevronRight size={15} aria-hidden/></button>)}</div></>}
+        <span className="grow"><strong>{company}</strong><span className="secondary">{displaySite(signal.text)}</span></span><ChevronRight size={15} aria-hidden/></button>)}</div></>}
     {matched.length > 0 && <><h3>Jobs</h3><div className="list">{matched.slice(0, resultLimit).map(job =>
       <Row job={job} key={job.id} action={() => { close(); show(job); }}/>)}</div></>}
     {(clients.length > resultLimit || matched.length > resultLimit) && <p className="muted">Type more of the name to see the rest.</p>}
@@ -160,7 +161,7 @@ function Conversation({ close, job, page, prepare }: {
   </Sheet>;
 }
 
-type Place = { page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; revision?: number }; from?: Place };
+type Place = { list: ReturnType<typeof unsaved<string>>; page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; revision?: number }; from?: Place };
 
 function Toast({ className, text, dismiss }: { className: string; text: string; dismiss: () => void }) {
   return <div className={className}>{text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X size={14}/></button></div>;
@@ -172,7 +173,7 @@ function Failed() {
 
 function App() {
   const data = useSnapshot();
-  const [place, move] = useState<Place>({ page: "Today" });
+  const [place, move] = useState<Place>(() => ({ page: "Today", list: unsaved<string>() }));
   const [modal, setModal] = useState<"find" | "chat">();
   const [collapsed, setCollapsed] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean }>();
@@ -227,7 +228,7 @@ function App() {
     // Keep the page on screen until the code for the next one is ready.
     const navigate = (next: (current: Place) => Place) => { setModal(undefined); startTransition(() => move(next)); };
     const open = (current: Place, next: Pick<Place, "client" | "job">): Place =>
-      ({ page: current.page, view: current.view, ...next, from: next.job?.id && next.job.id === current.job?.id ? current.from : current });
+      ({ page: current.page, view: current.view, list: current.list, ...next, from: next.job?.id && next.job.id === current.job?.id ? current.from : current });
     async function run(command: Command, success?: string) {
       try {
         const result = await window.kite.act(command);
@@ -249,7 +250,9 @@ function App() {
     }
     return {
       run, toast,
-      go: (page, view) => navigate(() => ({ page, view })),
+      go: (page, view) => navigate(current => ({
+        page, view, list: view && current.page === page && !current.job && !current.client ? current.list : unsaved<string>(),
+      })),
       show: (job, tab) => navigate(current => open(current, { job: { id: job.id, tab } })),
       openClient: client => navigate(current => open(current, { client })),
       chat(question) {
@@ -261,7 +264,7 @@ function App() {
 
   if (failure) return <Failed/>;
   if (!data) return <div className="empty"><Logo/>Opening Kite…</div>;
-  const back = () => startTransition(() => move(current => current.from ?? { page: current.page, view: current.view }));
+  const back = () => startTransition(() => move(current => current.from ?? { page: current.page, view: current.view, list: current.list }));
   const { page, view } = place;
   const job = data.jobs.find(row => row.id === place.job?.id);
   const client = data.prospects.find(row => row.id === place.client);
@@ -270,8 +273,8 @@ function App() {
     if (client) return <ClientPage key={client.id} prospect={client} back={back}/>;
     switch (page) {
       case "Today": return <Today/>;
-      case "Clients": return <Clients view={view}/>;
-      case "Jobs": return <Jobs view={view}/>;
+      case "Clients": return <Clients view={view} list={place.list}/>;
+      case "Jobs": return <Jobs view={view} list={place.list}/>;
       case "Team": return <Team view={view}/>;
       case "You": return <You view={view}/>;
     }

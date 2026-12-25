@@ -11,3 +11,8 @@ export function acceptBrief(job: Opportunity, brief: MaterialRequest) {
     ? prior.questions : brief.questions;
   requests.hold(job.id, { ...brief, questions, fact: prior?.fact });
 }
+
+// The writer commits a version before review. A stopped or failed review must leave it open.
+export function interruptedBrief(request: MaterialRequest, prior?: string, current?: string) {
+  return current && current !== prior ? undefined : request;
+}

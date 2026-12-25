@@ -150,7 +150,7 @@ function NeedsYou() {
     <Tasks tasks={tasks}/>
     {!count && <NothingWaits>
       {strong.jobs > 0 && <button className="button" onClick={() => go("Jobs", "strong")}>See {counted(strong.jobs, "strong job match", "strong job matches")}</button>}
-      {strong.projects > 0 && <button className="button" onClick={() => go("Clients")}>See {counted(strong.projects, "client project")}</button>}
+      {strong.projects > 0 && <button className="button" onClick={() => go("Clients", "projects")}>See {counted(strong.projects, "client project")}</button>}
     </NothingWaits>}
     {held > 0 && <More label={`${counted(held, "company", "companies")} Kite won’t email. You can write to them yourself.`} onClick={() => go("Clients", "held")}/>}
   </section>;

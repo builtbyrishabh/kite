@@ -7,6 +7,7 @@ import { useFocusAfter } from "./focus.ts";
 import { date, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { useData } from "./workspace.ts";
+import { displaySite } from "./words.ts";
 import "./message.css";
 
 export type OutboxItem = Snapshot["outbox"][number];
@@ -67,7 +68,7 @@ function Recipient({ item }: { item: OutboxItem }) {
     <dt>To</dt><dd><strong>{item.to}</strong></dd>
     {item.kind === "reply" ? <><dt>In reply to</dt>
       <dd>Their answer to your email{item.originalTo && ` to ${item.originalTo}`}</dd></> : <><dt>Published at</dt>
-      <dd>{item.source.replace(/^https:\/\//, "")} <button type="button" className="link"
+      <dd>{displaySite(item.source)} <button type="button" className="link"
         onClick={() => void run(type === "prospect" ? { type: "openProspect", id, target: "contact" } : { type: "open", id, target: "listing" })}>
         Open page<ArrowUpRight size={13} aria-hidden/></button></dd></>}
     {item.attachments && <><dt>Attached</dt>
@@ -169,26 +170,20 @@ function EditSequence({ item, edit }: { item: OutboxItem; edit: Edit }) {
   </form>;
 }
 
-function Waiting({ item }: { item: OutboxItem }) {
+function WaitingActions({ item, children }: { item: OutboxItem; children?: ReactNode }) {
   const { run } = useActions();
   const busy = useData(data => data.busy);
   const { id, version, review } = item;
-  const problem = reason(item);
   const email = `${item.kind === "reply" ? "answer" : "email"} to ${item.label}`;
-  return <>
-    <ReviewResult review={review}>
-      {item.proof && <details><summary>What the text relies on</summary><p dir="auto">{item.proof}</p></details>}
-    </ReviewResult>
-    {problem && <p className="problem">{problem}</p>}
-    <div className="inline wrap">
-      {review?.verdict !== "pass" && <button className="button" aria-disabled={!!busy} aria-label={`Check again: ${email}`}
-        onClick={() => { if (!busy) void run({ type: "reviewOutgoing", id, version }, "Check finished"); }}><ShieldCheck size={15} aria-hidden/>Check again</button>}
-      <button className="button edit" aria-label={`Edit ${email}`} onClick={() => edits.hold(id, { version, messages: item.messages })}><Pencil size={14} aria-hidden/>Edit</button>
-      <button className="link" aria-label={`Skip ${email}`} onClick={() => {
-        if (confirm(`Skip this ${email}? Kite won’t send it.`)) void run({ type: "stopOutgoing", id }, "Skipped");
-      }}>Skip</button>
-    </div>
-  </>;
+  return <div className="inline wrap">
+    {children}
+    {review?.verdict !== "pass" && <button className="button" aria-disabled={!!busy} aria-label={`Check again: ${email}`}
+      onClick={() => { if (!busy) void run({ type: "reviewOutgoing", id, version }, "Check finished"); }}><ShieldCheck size={15} aria-hidden/>Check again</button>}
+    <button className="button edit" aria-label={`Edit ${email}`} onClick={() => edits.hold(id, { version, messages: item.messages })}><Pencil size={14} aria-hidden/>Edit</button>
+    <button className="link" aria-label={`Skip ${email}`} onClick={() => {
+      if (confirm(`Skip this ${email}? Kite won’t send it.`)) void run({ type: "stopOutgoing", id }, "Skipped");
+    }}>Skip</button>
+  </div>;
 }
 
 function Outcome({ item }: { item: OutboxItem }) {
@@ -197,7 +192,12 @@ function Outcome({ item }: { item: OutboxItem }) {
   const text = reason(item);
   const problem = text && <p className="problem">{text}</p>;
   switch (item.state) {
-    case "waiting": return <Waiting item={item}/>;
+    case "waiting": return <>
+      <ReviewResult review={item.review}>
+        {item.proof && <details><summary>What the text relies on</summary><p dir="auto">{item.proof}</p></details>}
+      </ReviewResult>
+      {problem}
+    </>;
     case "approved": return <>
       {problem}
       <div className="inline wrap">
@@ -218,11 +218,13 @@ function Outcome({ item }: { item: OutboxItem }) {
 }
 
 // One outgoing email with everything there is to know before approving it.
-export function Sequence({ item }: { item: OutboxItem }) {
+export function Sequence({ item, children }: { item: OutboxItem; children?: ReactNode }) {
   const edit = edits.useHeld(item.id);
+  const actions = item.state === "waiting" && <WaitingActions item={item}>{children}</WaitingActions>;
   return <div className="stack sequence" {...useFocusAfter<HTMLDivElement>(root => root.querySelector<HTMLElement>("textarea, .edit"))}>
     {item.warning && <p className="warning">{item.warning}</p>}
+    {!edit && children && actions}
     <Recipient item={item}/>
-    {edit ? <EditSequence item={item} edit={edit}/> : <><SequenceText item={item}/><Outcome item={item}/></>}
+    {edit ? <EditSequence item={item} edit={edit}/> : <><SequenceText item={item}/><Outcome item={item}/>{!children && actions}</>}
   </div>;
 }
