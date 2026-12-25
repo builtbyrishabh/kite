@@ -87,10 +87,15 @@ export function batches(outbox: Item[]) {
   }));
 }
 
-export function undone(stopped: number, asked: number, noun: string) {
-  const gone = asked - stopped;
-  if (gone) return `${stopped ? `${stopped} not sent, ${gone}` : counted(gone, noun)} already on ${gone === 1 ? "its" : "their"} way.`;
-  return `Not sent. ${stopped === 1 ? `The ${noun} waits` : `The ${stopped} ${noun}s wait`} for you again.`;
+// How Undo ended. Only what Kite has claimed or sent is on its way. Any other failure keeps its own words.
+export function undone(results: { id: string; error?: string }[], outbox: Item[], noun: string) {
+  const away = new Set(outbox.filter(({ pending, sent, state }) => pending || sent.length && state !== "approved" && state !== "waiting").map(item => item.id));
+  const failed = results.filter(({ error }) => error);
+  const stopped = results.length - failed.length;
+  if (!failed.length) return `Not sent. ${stopped === 1 ? `The ${noun} waits` : `The ${stopped} ${noun}s wait`} for you again.`;
+  const gone = failed.filter(({ id }) => away.has(id)).length;
+  const known = [stopped && `${stopped} not sent`, gone && `${stopped ? gone : counted(gone, noun)} already on ${gone === 1 ? "its" : "their"} way`].filter(Boolean);
+  return [known.length && known.join(", ") + ".", failed.find(({ id }) => !away.has(id))?.error].filter(Boolean).join(" ");
 }
 
 // As far as Kite knows, nobody has answered this company yet.
@@ -131,7 +136,7 @@ function questions({ busy, jobs, team }: Work, now: number): Task[] {
   });
 }
 
-function reviewed(job: Opportunity) {
+export function reviewed(job: Opportunity) {
   return !job.hold && (job.materials ? job.materials.review : job.review)?.verdict === "pass";
 }
 

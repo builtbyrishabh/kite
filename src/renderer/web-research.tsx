@@ -6,6 +6,9 @@ import { boardFromURL, boardId, boardVacancyKey, discoveryTerm, webQuery, type I
 import { OpeningForm } from "./openings.tsx";
 import { FollowBoard } from "./source-settings.tsx";
 import { Empty, Section, Time, useKite } from "./ui.tsx";
+import { unsaved } from "./unsaved.ts";
+
+const phrases = unsaved<string>();
 
 export type ContactSource = { url: string; suggestion?: Approach["person"] };
 
@@ -19,12 +22,12 @@ export function WebResearch({ job, clients, confirmPage }: { job?: Opportunity; 
   const [includeRole, setIncludeRole] = useState(Boolean(job && previous?.role === job.title));
   const title = job && discoveryTerm.safeParse(job.title).data;
   const role = includeRole ? title : undefined;
-  const [phrases, setPhrases] = useState<Record<string, string>>({});
   const key = job?.id ?? intent;
+  const phrase = phrases.useHeld(key);
   const matching = [...enabled.filter(s => s.kind === intent), ...enabled.filter(s => s.kind === "any")];
   const initial = job?.company ?? matching.find(s => s.publicQuery)?.publicQuery ?? matching[0]?.titles[0];
   const last = previous?.intent === intent ? previous : undefined;
-  const term = phrases[key] ?? last?.term ?? discoveryTerm.safeParse(initial).data ?? "";
+  const term = phrase ?? last?.term ?? discoveryTerm.safeParse(initial).data ?? "";
   const [follow, setFollow] = useState<string>();
   const [opening, setOpening] = useState<{ url: string; title: string; project: boolean }>();
   const valid = discoveryTerm.safeParse(term).data;
@@ -54,7 +57,7 @@ export function WebResearch({ job, clients, confirmPage }: { job?: Opportunity; 
       <div className="inline wrap web-query">
         <label className="grow">{job ? "Public company name" : "Public search phrase"}
           <input value={term} maxLength={80} placeholder={job ? "Employer or studio" : "e.g. TypeScript development"} required
-            onChange={e => setPhrases({ ...phrases, [key]: e.target.value })}/>
+            onChange={e => phrases.hold(key, e.target.value)}/>
         </label>
         <button className="primary" disabled={!canSearch || !!data.busy || !valid || discovery.web === "locked"}>
           <Search size={15}/>{job ? "Find team pages" : "Search the web"}

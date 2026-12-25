@@ -58,7 +58,7 @@ export class SourceSession {
   async read(settings: Settings, now: number, signal: AbortSignal) {
     this.#community = undefined;
     const source = this.#connections.community;
-    if (!source || source === "locked") throw new Error("Connect an approved Reddit app in Discover first.");
+    if (!source || source === "locked") throw new Error("Connect an approved Reddit app under Boards and feeds first.");
     if (!settings.communities.length) throw new Error("Choose at least one community to scan.");
     const posts: CommunityPost[] = [];
     const channels: CommunityReview["channels"] = [];
@@ -83,7 +83,7 @@ export class SourceSession {
   async search(query: Pick<WebReview, "intent" | "term" | "role" | "jobId">, now: number, signal: AbortSignal) {
     const { intent, term, role } = query;
     const web = this.#connections.web;
-    if (!web || web === "locked") throw new Error("Check the web search connection in Discover.");
+    if (!web || web === "locked") throw new Error("Check the web search connection under Boards and feeds.");
     if (intent === "team") this.#team = undefined;
     else this.#results = undefined;
     try {

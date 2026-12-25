@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
 import { optOutLine, safeOutgoingText, selectExample } from "../src/core/outgoing-text.ts";
-import { outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
+import { Outbox, outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
 import { recipientKeys } from "../src/core/mail-threads.ts";
-import { MailNotSent, type MailAdapter, type ThreadStatus } from "../src/core/ports.ts";
+import { MailNotSent, type MailAdapter, type MailReceipt, type ThreadStatus } from "../src/core/ports.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { Store } from "../src/storage/store.ts";
@@ -17,6 +17,7 @@ function setup(t: TestContext) {
   let now = 100 * day;
   let status: ThreadStatus | "offline" = "none";
   const sent: string[] = [];
+  let watch = () => {};
   const mail: MailAdapter = { ...createComposio(),
     async sendOutreach(message) { sent.push(message.to); return { id: "first", threadId: "abc" }; },
     async readThread() {
@@ -26,7 +27,7 @@ function setup(t: TestContext) {
     async reply(thread, message) { sent.push(thread + message.body); return { id: "next", threadId: thread }; },
   };
   const app = new Kite({ store, now: () => now, demo: true, agents: [demoAgent()], sources: () => [], mail,
-    changed() {}, notify() {}, async open() {} });
+    changed: () => watch(), notify() {}, async open() {} });
   function add(to = "Team+tag@Example.test", kind: Outgoing["kind"] = "pitch", label = "Example") {
     const item: Outgoing = {
       id: crypto.randomUUID(), version: crypto.randomUUID(), kind, to, label, source: "https://example.test",
@@ -40,7 +41,7 @@ function setup(t: TestContext) {
     store.put("outbox", { ...item, review: { verdict: "pass", summary: "OK", findings: [], fingerprint, reviewer: "Demo" } });
     return { id: item.id, fingerprint };
   }
-  return { app, store, mail, sent, add, advance(days: number) { now += days * day; },
+  return { app, store, mail, sent, add, watch(value: typeof watch) { watch = value; }, advance(days: number) { now += days * day; },
     status(value: typeof status) { status = value; },
     async approve(...items: ReturnType<typeof add>[]) { assert.deepEqual(await app.act({ type: "approve", items }), {}); } };
 }
@@ -65,7 +66,7 @@ test("the address of the mailbox follows the connection and a failed question wa
   await f.app.tick();
   await settle();
   assert.equal(asked, 1);
-  assert.equal(f.app.snapshot().mail.account, undefined);
+  assert.equal(f.app.snapshot().mail.account, null, "Asked, but not told");
   f.advance(1 / 96);
   await f.app.tick();
   await settle();
@@ -692,6 +693,192 @@ test("repeated delivery delays log once per reason and still advance the retry t
   assert.equal(rows.length, 2);
   assert.match(rows[0]!.detail, /Rate limited/);
   assert.equal(f.app.snapshot().outbox[0]?.retryAt, 100 * day + 41 * 900_000);
+});
+
+test("the window hears about a claim before the email leaves, and Undo is too late from then on", async t => {
+  const f = setup(t);
+  const approved = f.add();
+  await f.approve(approved);
+  let shown = f.app.snapshot().outbox[0]!;
+  f.watch(() => { shown = f.app.snapshot().outbox[0]!; });
+  const leaving = Promise.withResolvers<void>();
+  const receipt = Promise.withResolvers<MailReceipt>();
+  f.mail.sendOutreach = () => { leaving.resolve(); return receipt.promise; };
+  const tick = f.app.tick();
+  await leaving.promise;
+  assert.ok(shown.pending);
+  assert.match((await f.app.act({ type: "undo", id: approved.id })).error ?? "", /can no longer be undone/);
+  receipt.resolve({ id: "first", threadId: "abc" });
+  await tick;
+  assert.deepEqual([shown.state, shown.pending], ["active", undefined]);
+});
+
+const minute = 60_000, hour = 60 * minute;
+const full = "Held back by the daily outreach limit.";
+
+// The outbox on its own, with ten minutes for Undo and a clock that the test moves. Only hi@client.test has written to Kite.
+function timed(t: TestContext) {
+  const { store, mail: base, add } = setup(t);
+  const mail: MailAdapter = { ...base,
+    async sendOutreach() { return { id: "first", threadId: "unanswered" }; },
+    async readThread(thread) { return thread === "abc" ? { status: "reply", latest: { id: "inbound", at: 0, from: "hi@client.test", text: "Yes" } } : { status: "none" }; } };
+  const clock = { now: 100 * day };
+  const outbox = new Outbox({ store, now: () => clock.now, hold: 10 * minute, agents: [], mailbox: () => ({ mail, binding: "emulator" }),
+    valid: () => true, async attachments() { return undefined; }, reviewContext: () => ({ task: "", evidence: [] }), event() {}, changed() {} });
+  const slots = () => outbox.slots(store.list("outbox"));
+  return { store, mail, clock, outbox, add, slots,
+    approve(...items: ReturnType<typeof add>[]) { outbox.approve(items); },
+    // Earlier sends on another channel, by their age.
+    use(...ages: number[]) { for (const age of ages) store.claimOutreach("group-" + crypto.randomUUID(), "Group", clock.now - age, 99); },
+    sent: ({ id }: { id: string }) => store.get("outbox", id)!.sent.map(({ at }) => at),
+    show(...items: { id: string }[]) {
+      const times = slots();
+      return items.map(({ id }) => {
+        const { problem, retryAt } = outbox.snapshot(store.get("outbox", id)!, undefined, [], () => true, times.get(id));
+        return [retryAt, problem];
+      });
+    },
+    async sendAt(at: number) { clock.now = at; await outbox.sendDue(); } };
+}
+
+test("an approved email names the time the daily limit allows, one after the other", t => {
+  const f = timed(t);
+  const { now } = f.clock;
+  const items = Array.from({ length: 7 }, (_, i) => f.add(`hi@company${i}.test`, "pitch", "Company " + i));
+  f.approve(...items);
+  const sendAt = now + 10 * minute;
+  assert.deepEqual(f.show(...items), [...Array(5).fill([undefined, undefined]), ...Array(2).fill([sendAt + day, full])]);
+
+  // Four sends used, one of them runs out before the time for Undo ends.
+  f.use(day - 5 * minute, 3 * minute, 2 * minute, minute);
+  assert.deepEqual(f.show(...items).map(([retryAt]) => retryAt),
+    [undefined, undefined, ...[3, 2, 1].map(ago => now - ago * minute + day), sendAt + day, sendAt + day]);
+
+  // All five used, and the first one runs out in twelve hours.
+  f.use(12 * hour, 6 * hour);
+  assert.deepEqual(f.show(items[0]!), [[now + day / 2, full]]);
+});
+
+test("an approved email counts with a follow-up that takes the last place before it", async t => {
+  const f = timed(t);
+  const client = f.add("hi@client.test"), email = f.add("hi@company.test");
+  f.approve(client);
+  await f.sendAt(f.clock.now + 10 * minute);
+  f.clock.now += 4 * day - 5 * minute;
+  const { now } = f.clock;
+  f.use(10 * hour, 3 * hour, 2 * hour, hour);
+  f.approve(email);
+  assert.deepEqual(f.show(client, email), [[undefined, undefined], [now + 14 * hour, full]]);
+  await f.sendAt(now + 5 * minute);
+  await f.sendAt(now + 10 * minute);
+  assert.deepEqual([f.sent(client).length, f.sent(email)], [2, []]);
+  await f.sendAt(now + 14 * hour);
+  assert.deepEqual(f.sent(email), [now + 14 * hour]);
+});
+
+test("an answer approved after a first email shows the earlier place that it takes", async t => {
+  const f = timed(t);
+  const { now } = f.clock;
+  const email = f.add("hi@company.test"), answer = f.add("hi@client.test", "reply");
+  f.use(20 * hour, 15 * hour, 3 * hour, 2 * hour, hour);
+  f.approve(email);
+  f.clock.now += 9 * minute;
+  f.approve(answer);
+  assert.deepEqual(f.show(answer, email), [[now + 4 * hour, full], [now + 9 * hour, full]]);
+  await f.sendAt(now + 4 * hour);
+  assert.deepEqual([f.sent(answer), f.sent(email)], [[now + 4 * hour], []]);
+  await f.sendAt(now + 9 * hour);
+  assert.deepEqual(f.sent(email), [now + 9 * hour]);
+});
+
+test("follow-ups of the same emails push the last ones back by days", t => {
+  const f = timed(t);
+  const items = Array.from({ length: 30 }, (_, i) => f.add(`hi@company${i}.test`));
+  f.approve(...items);
+  const first = f.clock.now + 10 * minute;
+  const times = f.slots();
+  assert.deepEqual(items.map(({ id }) => (times.get(id)! - first) / day), [0, 1, 2, 3, 8, 9].flatMap(days => Array(5).fill(days)));
+});
+
+test("only messages with a time of their own get a place", async t => {
+  const f = timed(t);
+  assert.equal(f.slots().size, 0);
+  const done = f.add("hi@client.test", "reply"), email = f.add("hi@company.test");
+  f.approve(done, email);
+  await f.sendAt(f.clock.now + 10 * minute);
+  assert.equal(f.store.get("outbox", done.id)?.state, "done");
+  f.add("hi@waiting.test");
+  assert.equal(f.slots().size, 0, "Nothing left, a follow-up in four days and an email that waits for approval");
+  f.clock.now += 4 * day;
+  await f.sendAt(f.clock.now);
+  f.clock.now += 9 * day;
+  f.store.allow({ paused: true });
+  assert.deepEqual([...f.slots()], [[email.id, f.clock.now]], "The last follow-up, even while Kite is paused");
+});
+
+test("the times shown for a mixed list are the times at which Kite sends", async t => {
+  const f = timed(t);
+  const start = f.clock.now;
+  const add = (count: number, name: string) => Array.from({ length: count }, (_, i) => f.add(`hi@${name}${i}.test`));
+  f.approve(...add(4, "early"));
+  await f.sendAt(start + 10 * minute);
+  f.clock.now = start + 3 * day;
+  f.use(20 * hour, 15 * hour, 2 * hour);
+  f.approve(...add(9, "company"));
+  f.clock.now += 20 * minute;
+  f.approve(f.add("hi@client.test", "reply"), ...add(3, "late"), f.add("hi@client.test", "reply"));
+
+  const shown: { id: string; index: number; at: number }[] = [];
+  for (const end = start + 17 * day; f.clock.now < end; f.clock.now += 10 * minute) {
+    if ((f.clock.now - start) % (5 * hour) === 0) {
+      for (const [id, at] of f.slots()) shown.push({ id, at, index: f.sent({ id }).length });
+    }
+    await f.outbox.sendDue();
+  }
+  assert.ok(shown.length > 50);
+  assert.deepEqual(shown, shown.map(({ id, index }) => ({ id, index, at: f.sent({ id })[index] })));
+});
+
+test("a paused Kite names no time for an approved email, and the time for Undo stays", async t => {
+  const f = timed(t);
+  const lost = f.add("hi@lost.test"), client = f.add("hi@client.test"), email = f.add("hi@company.test", "pitch", "Company");
+  f.approve(client);
+  await f.sendAt(f.clock.now + 10 * minute);
+  f.approve(lost);
+  f.mail.sendOutreach = async () => { throw new Error("No answer."); };
+  await f.sendAt(f.clock.now + 10 * minute);
+  const { now } = f.clock;
+  f.approve(email);
+  const paused = [undefined, "Resume Kite to send this message."];
+  const pause = (value?: true) => f.store.allow({ paused: value });
+
+  assert.deepEqual(f.show(email), [[now + hour, "Kite waits an hour after an unconfirmed delivery."]]);
+  pause(true);
+  assert.deepEqual(f.show(email, client), [paused, paused]);
+  pause();
+  f.use(20 * hour, 3 * hour, 2 * hour);
+  assert.deepEqual(f.show(email), [[now + 4 * hour, full]]);
+  pause(true);
+  assert.deepEqual(f.show(email), [paused]);
+  assert.equal(f.store.get("outbox", email.id)?.approval?.sendAt, now + 10 * minute);
+
+  // A delay that Gmail asked for is no plan either.
+  f.store.update("outbox", email.id, item => ({ ...item, retryAt: now + 5 * hour, problem: "Gmail is busy." }));
+  assert.deepEqual(f.show(email), [paused]);
+  pause();
+  assert.deepEqual(f.show(email), [[now + 5 * hour, "Gmail is busy."]]);
+});
+
+test("without Gmail an approved email names no time and no way to save it, because a new connection stops it", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  for (let i = 0; i < 5; i++) f.store.claimOutreach("group-" + i, "Group", 100 * day - hour, 5);
+  const app = new Kite({ store: f.store, now: () => 100 * day, demo: false, agents: [demoAgent()], sources: () => [],
+    changed() {}, notify() {}, async open() {} });
+  const item = () => app.snapshot().outbox[0]!;
+  assert.deepEqual([item().state, item().problem, item().retryAt], ["approved", "Gmail isn’t connected, so Kite can’t send this message.", undefined]);
+  app.changeMail({ ...f.mail, mode: "live" }, "me@example.test", "account");
+  assert.deepEqual([item().state, item().problem], ["stopped", "Your mailbox changed."]);
 });
 
 test("the daily limit does not delay a follow-up scheduled days from now", async t => {

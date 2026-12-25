@@ -6,6 +6,7 @@ import type { Snapshot } from "./model.ts";
 import type { MailPdf } from "./ports.ts";
 import { manualOpeningSchema, requestSchema } from "./brief.ts";
 import { copySchema } from "./materials.ts";
+import { briefLimit } from "./contacts.ts";
 import { discoveryTerm } from "./sourcing.ts";
 import { publicOpeningUrl } from "./opening-key.ts";
 
@@ -36,7 +37,7 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("pause"), paused: z.boolean() }),
   z.strictObject({ type: z.literal("prospect"), id: host, stage: z.enum(["won", "closed", "found", "contacted", "ready"]) }),
   z.strictObject({ type: z.literal("openProspect"), id: host, target: z.enum(["website", "signal", "contact"]) }),
-  z.strictObject({ type: z.literal("readBrief"), provider: id, text: z.string().max(60_000).regex(/\S/) }),
+  z.strictObject({ type: z.literal("readBrief"), provider: id, text: z.string().max(briefLimit).regex(/\S/) }),
   z.strictObject({ type: z.literal("contact"), id, person: z.strictObject({
     name: field.regex(/^[\p{L}\p{M}.'’ -]+$/u), role: field.regex(/^[^@\d]+$/),
     url: z.string().trim().max(2000).refine(publicOpeningUrl), verified: z.literal(true),

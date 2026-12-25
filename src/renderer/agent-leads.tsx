@@ -1,9 +1,13 @@
+import { copy } from "./clipboard.ts";
 import { useRef, useState } from "react";
 import { ArrowUpRight, Clipboard, Plus } from "lucide-react";
 import { existingOpening } from "../core/opening-key.ts";
 import { discoveryTerm } from "../core/sourcing.ts";
 import { OpeningForm } from "./openings.tsx";
 import { Section, Time, useKite } from "./ui.tsx";
+import { unsaved } from "./unsaved.ts";
+
+const drafts = unsaved<string>();
 
 const example = {
   company: "Finch Studio", title: "Contract AI workflow developer", project: true,
@@ -15,8 +19,9 @@ export function AgentLeads() {
   const { data, run, show, toast } = useKite();
   const { settings, discovery: { agent }, demo } = data;
   const active = settings.searches.filter(s => s.enabled);
-  const [phrase, setPhrase] = useState(active.find(s => s.publicQuery)?.publicQuery ?? active[0]?.titles[0] ?? "");
-  const [input, setInput] = useState("");
+  const phrase = drafts.useHeld("phrase") ?? active.find(s => s.publicQuery)?.publicQuery ?? active[0]?.titles[0] ?? "";
+  const input = drafts.useHeld("results") ?? "";
+  const setInput = (text: string) => drafts.hold("results", text || undefined);
   const [replacing, setReplacing] = useState(false);
   const [selected, setSelected] = useState<{ id: string; index: number }>();
   const preview = useRef<HTMLTextAreaElement>(null);
@@ -36,8 +41,8 @@ export function AgentLeads() {
   const lead = selected && agent?.id === selected.id ? agent.leads[selected.index] : undefined;
   const enabled = !data.busy && active.length > 0 && settings.agents.scout.autonomy !== "off" &&
     settings.agents.scout.access.includes("listing");
-  async function copy() {
-    try { await navigator.clipboard.writeText(prompt); toast("Search request copied"); }
+  async function copyPreview() {
+    try { await copy(prompt); toast("Search request copied"); }
     catch { preview.current?.select(); toast("Use your copy shortcut to copy the selected request."); }
   }
   async function screen() {
@@ -61,15 +66,15 @@ export function AgentLeads() {
       <details className="web-lookup">
         <summary>Get a request to give your agent</summary>
         <div className="stack">
-          <label>Public role or service<input value={phrase} maxLength={80} onChange={e => setPhrase(e.target.value)}/></label>
+          <label>Public role or service<input value={phrase} maxLength={80} onChange={e => drafts.hold("phrase", e.target.value)}/></label>
           {term ? <>
             <textarea aria-label="Request for your agent" ref={preview} readOnly rows={8} value={prompt}/>
-            <button className="button self" onClick={() => void copy()}><Clipboard size={15}/>Copy search request</button>
+            <button className="button self" onClick={() => void copyPreview()}><Clipboard size={15}/>Copy search request</button>
           </> : <small>Enter a short public role or service without contact details or links.</small>}
         </div>
       </details>
       <label>Agent results (JSON)
-        <textarea placeholder="Paste the array of openings here…" rows={4} value={input}
+        <textarea placeholder="Paste your agent’s answer here…" rows={4} value={input}
           onChange={e => setInput(e.target.value)}/>
       </label>
       {input.length > 200_000 && <small role="alert" className="danger-text">Keep the 12 listings under 200,000 characters.</small>}

@@ -1,6 +1,7 @@
+import { copy } from "./clipboard.ts";
 import { useRef, useState, type FormEvent } from "react";
 import { Clipboard, Download, FileText, FileUser, Mail, Plus, ShieldCheck, Trash2 } from "lucide-react";
-import { planFor } from "./openings.tsx";
+import { directContact, planFor } from "./openings.tsx";
 import { unsaved, useSaving } from "./unsaved.ts";
 import { canPrepare } from "../core/freshness.ts";
 import { formQuestionIssue, type MaterialRequest } from "../core/brief.ts";
@@ -8,7 +9,8 @@ import type { Materials } from "../core/materials.ts";
 import type { Opportunity } from "../core/model.ts";
 import { AgentBrief } from "./agent-brief.tsx";
 import { useKite } from "./ui.tsx";
-import { defaultRequest, requests } from "./requests.ts";
+import { latest, refresh } from "./workspace.ts";
+import { defaultRequest, interruptedBrief, requests } from "./requests.ts";
 
 type Props = { job: Opportunity; contact: () => void; email?: () => void };
 const copies = unsaved<Materials["copy"]>();
@@ -18,7 +20,7 @@ function EmailOption({ job, email }: Pick<Props, "job" | "email">) {
   const { data, run } = useKite();
   if (!email || (!job.draft && !canPrepare(job, Date.now()))) return null;
   if (job.draft) return <button className="button self" onClick={email}><Mail size={16}/>View email note</button>;
-  if (!planFor(job).directAllowed) return <p className="muted">This listing restricts direct contact. Use the employer’s application route.</p>;
+  if (!directContact(job)) return <p className="muted">This listing restricts direct contact. Use the employer’s application route.</p>;
   if (data.settings.agents.writer.autonomy === "off" || !data.settings.profile.evidence.length) return null;
   return <div className="stack">
     <h3><Mail size={16}/>Just need an email?</h3>
@@ -71,7 +73,7 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
   const [addingFact, setAddingFact] = useState(Boolean(request.fact));
   const [wantIntro, setWantIntro] = useState(!!job.hold?.includeIntro);
   const plan = planFor(job);
-  const canAddIntro = !job.introduction && plan.directAllowed && profile.evidence.length > 0;
+  const canAddIntro = !job.introduction && directContact(job) && profile.evidence.length > 0;
   const includeIntro = canAddIntro && wantIntro;
   const [keepOthers, setKeepOthers] = useState(job.hold?.keep ?? true);
   const [confirming, setConfirming] = useState(false);
@@ -110,7 +112,12 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
     setConfirming(false);
     // Materials can arrive before review finishes. Let that snapshot open the documents.
     requests.hold(job.id, undefined);
-    if (!await save(() => run({ type: "prepareMaterials", ...fields }))) requests.restore(job.id, request);
+    if (!await save(() => run({ type: "prepareMaterials", ...fields }))) {
+      const current = await refresh() ?? latest();
+      const version = current.jobs.find(row => row.id === job.id)?.materials?.version;
+      const brief = interruptedBrief(request, prior?.version, version);
+      if (brief) requests.restore(job.id, brief);
+    }
   }
   return <div className="two-pane">
     <form className="stack brief-form" inert={saving} aria-busy={saving} onChange={() => setConfirming(false)} onSubmit={event => void submit(event)}>
@@ -217,7 +224,7 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
 function CopyButton({ text }: { text: string }) {
   const { toast } = useKite();
   return <button className="button self" onClick={async () => {
-    try { await navigator.clipboard.writeText(text); toast("Copied"); }
+    try { await copy(text); toast("Copied"); }
     catch { toast("Couldn’t copy. Select the text manually.", true); }
   }}><Clipboard size={15}/>Copy text</button>;
 }
@@ -260,7 +267,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
         <div className="inline wrap"><CopyButton text={copy.letter}/><small>{copy.letter.trim().split(/\s+/).filter(Boolean).length} words · The PDF adds your name and sign-off.</small></div>
       </>}
       {tab === "CV" && m.cv && <div className="stack">
-        <div><h2>{profile.name}</h2><p>{m.cv.headline}</p><small>{profile.cv?.contact || "No contact line in Profile"}</small></div>
+        <div><h2>{profile.name}</h2><p>{m.cv.headline}</p><small>{profile.cv?.contact || "No contact line under Business"}</small></div>
         <label>CV summary<textarea rows={3} value={copy.summary} maxLength={700} readOnly={!active || blocked}
           onChange={e => setCopy({ ...copy, summary: e.target.value })}/></label>
         <div><h3>Skills</h3><p>{m.cv.skills.join(" · ")}</p></div>
@@ -268,7 +275,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
           <ul className="bullets">{role.bullets.map((b, j) => <li key={j}>{b}</li>)}</ul></div>)}
         {!!m.cv.projects.length && <div><h3>Selected work</h3><ul className="bullets">{m.cv.projects.map((p, i) => <li key={i}>{p}</li>)}</ul></div>}
         {!!m.cv.education.length && <div><h3>Education</h3>{m.cv.education.map((e, i) => <p key={i}>{e}</p>)}</div>}
-        <small>These details come from Profile. Update them there, then prepare a new CV.</small>
+        <small>These details come from Business. Update them there, then prepare a new CV.</small>
       </div>}
       {tab === "Form answers" && m.request.questions.map((q, i) => {
         const answer = copy.answers[i]!;
@@ -332,7 +339,11 @@ export function ApplicationDocuments(props: Props) {
   if (!existing && !canPrepare(job, Date.now())) return <p className="muted">An active opening is required to prepare documents.</p>;
   if (!existing || editing && canPrepare(job, Date.now())) {
     return <RequestForm {...props}
-      back={existing ? () => { requests.hold(job.id, undefined); setEditing(false); } : undefined}/>;
+      back={existing ? () => {
+        if (held && !confirm("Discard your unsaved brief and return to the current documents?")) return;
+        requests.hold(job.id, undefined);
+        setEditing(false);
+      } : undefined}/>;
   }
   return <Prepared job={job} materials={existing} contact={props.contact} email={props.email} revise={() => setEditing(true)}/>;
 }

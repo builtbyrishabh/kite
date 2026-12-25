@@ -122,7 +122,7 @@ export class Kite {
   #busy = "";
   #outbox: Outbox;
   #closing = false;
-  #account?: string;
+  #account?: string | null;
   #lookup?: { stop: AbortController; done: Promise<string | undefined> };
   #nextLookup = 0;
   #active?: Role;
@@ -158,7 +158,7 @@ export class Kite {
     if (settings?.email && (!this.#binding() || this.#db.consent() !== this.#binding())) {
       this.#db.configure({ ...settings, email: false });
       this.#db.setConsent();
-      this.#activity("Email alerts paused", "The connected account or recipient changed. Check Connections.");
+      this.#activity("Email alerts paused", "The connected account or recipient changed. Check Accounts and limits.");
     }
   }
 
@@ -195,7 +195,7 @@ export class Kite {
 
   #notify(title: string, body: string) {
     if (!this.#db.settings()?.notify) return;
-    try { this.#deps.notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See your Inbox.", true); }
+    try { this.#deps.notify(title, body); } catch { this.#activity("Desktop notification unavailable", "See Today.", true); }
   }
 
   async #openPage(url: string | undefined) {
@@ -262,8 +262,10 @@ export class Kite {
     const nextClientRun = permission.paused ? null : this.#timeOfNextClientRun(settings);
     const jobs = this.#openings(settings);
     const holds = jobs.filter(job => job.stage !== "new" || hasManualWork(job));
-    const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history,
-      message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message)));
+    const messages = this.#db.list("outbox");
+    const slots = this.#outbox.slots(messages);
+    const outbox = messages.map(item => this.#outbox.snapshot(item, settings, history,
+      message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message), slots.get(item.id)));
     const activity = this.#db.list("activity", 100);
     return {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
@@ -321,7 +323,7 @@ export class Kite {
     this.#lookup = { stop, done };
     const account = await done;
     if (stop.signal.aborted) return;
-    this.#account = account;
+    this.#account = account ?? null;
     changed();
   }
 
@@ -436,6 +438,13 @@ export class Kite {
         outdateDrafts(this.#db, settings.profile, previous.profile);
       }
       this.#db.configure(settings);
+      const { social, ...permission } = this.#db.outreach();
+      if (social) {
+        // Publishing was allowed for these exact sentences. One that leaves the profile needs a new permission to return.
+        const facts = new Set(settings.profile.evidence.map(fact => fingerprint(fact)));
+        const proofs = social.proofs.filter(proof => facts.has(proof));
+        this.#db.allow({ ...permission, social: proofs.length ? { ...social, proofs } : undefined });
+      }
       if (previous && previous.profile.name !== settings.profile.name) this.#db.setApplicationResume(null);
       this.#db.setConsent(settings.email ? this.#binding() : undefined);
       for (const stored of this.#db.list("opportunities")) {
@@ -478,6 +487,7 @@ export class Kite {
     if (cmd.type === "readBrief") {
       this.#progress("Recruiter is reading your brief", "recruiter");
       const settings = this.#db.settings() ?? initialSettings(cmd.provider, false);
+      if (settings.agents.recruiter.provider !== cmd.provider) throw new Error("Recruiter provider changed. Check Specialists before sending.");
       return { proposal: await readBrief(cmd.text, settings, agents, signal) };
     }
     if (cmd.type === "configure") return this.#configure(cmd.settings);
@@ -545,7 +555,7 @@ export class Kite {
         this.#db.setApplicationResume(cmd.file);
       });
       this.#activity(cmd.file ? "Application résumé saved" : "Application résumé removed",
-        "Review your PDF in Connections before preparing applications for approval.");
+        "Review your PDF under Accounts and limits before preparing applications for approval.");
       return;
     }
     if (cmd.type === "endConversation") {
@@ -590,7 +600,7 @@ export class Kite {
       }
       const resume = this.#db.applicationResume();
       if (cmd.email && (!resume || resume.id !== cmd.resumeId || !this.#deps.renderLetter)) {
-        throw new Error("Select a PDF résumé in Connections before preparing applications for approval.");
+        throw new Error("Select a PDF résumé under Accounts and limits before preparing applications for approval.");
       }
       let account: string | undefined;
       if (cmd.group) {
@@ -1191,7 +1201,7 @@ export class Kite {
     const { name, headline } = settings.profile;
     const { renderLetter, now } = this.#deps;
     const resume = pdfBytes.safeParse(resumeId && this.#db.resumeBytes(resumeId));
-    if (!resume.success || !renderLetter) throw new Error("Check the application résumé in Connections.");
+    if (!resume.success || !renderLetter) throw new Error("Check the application résumé under Accounts and limits.");
     const date = new Date(now()).toLocaleDateString("en-GB", { dateStyle: "long" });
     const signature = "\n\n" + name;
     const letter = pdfBytes.safeParse(await renderLetter({
@@ -1260,7 +1270,7 @@ export class Kite {
     if (!mail) throw new Error("Check your Composio configuration.");
     signal.throwIfAborted();
     const claim = `${mail.mode}-${kind}-${key}`;
-    if (!this.#db.claim(claim, label, now())) throw new Error("Already attempted. Check the delivery history in Connections.");
+    if (!this.#db.claim(claim, label, now())) throw new Error("Already attempted. Check the delivery history under Accounts and limits.");
     this.#progress(mail.mode === "live" ? "Contacting Gmail" : "Simulating Composio");
     try {
       const result = kind === "draft" ? await mail.createDraft(message, signal) : await mail.sendDigest(message, signal);

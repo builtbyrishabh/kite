@@ -95,7 +95,7 @@ button.state:hover { background: #dceaf4; }
 .stop { max-width: min(60%, 420px); }
 .spinner { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-main { flex: 1; overflow-y: auto; min-height: 0; }
+main { position: relative; flex: 1; overflow-y: auto; min-height: 0; }
 .content { max-width: 1280px; margin: auto; padding: 23px var(--edge) 32px; }
 .narrow { max-width: 790px; margin: 0 auto; }
 .heading { margin: 8px 0 27px; justify-content: space-between; gap: 16px; }
@@ -107,7 +107,7 @@ main { flex: 1; overflow-y: auto; min-height: 0; }
   min-height: clamp(166px, 14.2vw, 203px); border-radius: 16px; color: #1a303e;
 }
 .dateline { font-size: 13px; color: #3c5768; gap: 8px; font-weight: 490; }
-.hero h1, .welcome h1 { font-family: "Iowan Old Style", Georgia, "Times New Roman", serif; font-size: clamp(33px,3.18vw,49px); letter-spacing: -.045em; font-weight: 500; margin: 8px 0 9px; }
+.hero h1 { font-family: "Iowan Old Style", Georgia, "Times New Roman", serif; font-size: clamp(33px,3.18vw,49px); letter-spacing: -.045em; font-weight: 500; margin: 8px 0 9px; }
 .hero h1 { max-width: 68%; }
 .hero p { max-width: 58%; color: #334e60; font-size: 14px; }
 section { margin-top: 25px; }
@@ -259,19 +259,13 @@ details > label { margin-top: 12px; }
 .log-entry + .log-entry { border-top: 1px solid #ecf0f2; }
 .service > .lucide { color: #466275; }
 .service .muted { font-size: 13px; }
-.welcome { text-align: center; padding: 6px 10% 28px; }
-.welcome p { font-size: 15px; color: #556974; margin-bottom: 9px; }
-.welcome h1 { line-height: 1.13; margin-bottom: 16px; }
-.onboarding { max-width: 790px; padding: 40px 38px 70px; margin-inline: auto; }
 .form.stack { gap: 20px; }
-.form-grid, .two-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
-.two-fields { grid-template-columns: 1fr 1fr; }
+.form-grid, .two-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 15px; }
 .upload { background: #f3f8fb; border: 1px dashed #aec4d4; border-radius: 13px; padding: 27px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #324d60; cursor: pointer; position: relative; text-align: center; }
 .upload span { font-size: 13px; color: #536c7d; }
 .upload input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .upload:hover { background: #e9f2f8; }
 .upload:focus-within { outline: 3px solid #7ab3ec; }
-.upload + small { margin-top: -11px; }
 .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
 .check + .check { margin-left: 4px; }
 fieldset.stack { border: 1px solid var(--rule); border-radius: 12px; padding: 14px 17px 16px; margin: 0; gap: 11px; }
@@ -296,7 +290,6 @@ dialog::backdrop { background: #1c304432; }
   .hero { min-height: 152px; padding-block: 24px; }
   .two-pane { grid-template-columns: minmax(0, 1fr) 240px; gap: 23px; }
   .job-row { padding: 14px 15px; gap: 12px; }
-  .form-grid { grid-template-columns: 1fr 1fr; }
   .draft-view .panel .inline input { flex-basis: 100%; }
 }
 @media (max-width: 970px) {
@@ -311,7 +304,6 @@ dialog::backdrop { background: #1c304432; }
   .contact-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
   .two-pane .aside { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
   .review-link { display: inline-flex; }
-  .form-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
   .detail-head { flex-wrap: wrap; }
   .detail-head .grow { flex-basis: calc(100% - 85px); }
   .audit summary span { float: none; display: block; margin-left: 15px; }
@@ -321,8 +313,11 @@ dialog::backdrop { background: #1c304432; }
   .nav-list button { padding-block: 8px; }
   .profile-btn { padding-block: 13px; margin-top: 10px; }
 }
-/* Zoomed in, the sidebar would take half of the smallest window. Its icons are enough there. */
+/* The smallest window at 200 % zoom is 410 pixels wide. The sidebar would take half of it. Its icons are enough there. */
 @media (max-width: 600px) {
+  .top { gap: 6px; padding-inline: 10px; }
+  .heading, .section-title, .service { flex-wrap: wrap; }
+  .heading > div, .service > .grow { flex: 1 1 200px; }
   .side { width: 58px; padding-inline: 8px; }
   .brand { justify-content: center; padding: 0; }
   .brand :is(strong, .spacer, button), .profile-btn .lucide, .top > strong { display: none; }
@@ -343,3 +338,4 @@ dialog::backdrop { background: #1c304432; }
 .job-note:hover { text-decoration: underline; }
 .job-note svg { flex-shrink: 0; }
 body:has(dialog[open]) .toast.error { display: none; }
+main :is(h1, h2)[tabindex="-1"]:focus { outline: none; }

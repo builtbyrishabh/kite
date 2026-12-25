@@ -1,13 +1,13 @@
-import { memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
 import type { Conversation } from "../core/model.ts";
-import { latest, useData } from "./workspace.ts";
+import { latest, refresh, useData } from "./workspace.ts";
 import { useFocusAfter } from "./focus.ts";
 import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
 import { batches, batchSize, chosen, dailySends, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
 import { day, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
-import { counted } from "./words.ts";
+import { counted, displaySite } from "./words.ts";
 import "./approvals.css";
 
 // A tick belongs to the version that was on screen. When an email changes, the tick is gone.
@@ -30,7 +30,7 @@ export function SignalReason({ id }: { id: string }) {
   const { run } = useActions();
   const signal = useData(data => data.prospects.find(row => row.id === id)?.signal);
   const at = signal && Date.parse(signal.at);
-  return signal && <p className="why"><strong>Why now</strong> <bdi>{signal.text}</bdi>
+  return signal && <p className="why"><strong>Why now</strong> <bdi>{displaySite(signal.text)}</bdi>
     {!!at && <span className="muted"> · {day(at)}</span>} <button className="link" onClick={() => void run({ type: "openProspect", id, target: "signal" })}>
       Open source<ArrowUpRight size={13} aria-hidden/></button></p>;
 }
@@ -90,7 +90,7 @@ export function ChatCard({ item: { id, at, skill, status, request } }: { item: C
 
 const addresses = unsaved<string>();
 
-function AddressForm() {
+export function AddressForm({ children }: { children?: ReactNode }) {
   const { run } = useActions();
   const busy = useData(data => data.busy);
   const value = addresses.useHeld("address") ?? "";
@@ -104,7 +104,7 @@ function AddressForm() {
   return <form className="stack" onSubmit={event => void save(event)}>
     <label>Your postal address<input name="address" autoComplete="street-address" required maxLength={200} value={value}
       placeholder="Street, city, country" onChange={event => addresses.hold("address", event.target.value || undefined)}/>
-      <small>Laws on sales email ask for it. It appears below your name in every email to a new client. Until then, Kite prepares messages that you send yourself, and companies it could email wait.</small></label>
+      {children}</label>
     <button className="button self" disabled={!!busy || !value.trim()}>Save address</button>
     {busy && <small>You can save when Kite finishes the current task. Your text stays here.</small>}
   </form>;
@@ -119,7 +119,7 @@ export function BeforeSending({ address, mailbox }: ReturnType<typeof missing>) 
     <h3>Before Kite can send</h3>
     {mailbox && <div className="inline wrap"><p className="grow">Connect the Gmail account your emails should come from. Do this before you edit the emails below. Kite writes them again for the account you connect.</p>
       <button className="button" onClick={() => go("You", "accounts")}>Connect Gmail</button></div>}
-    {(address || typing) && <AddressForm/>}
+    {(address || typing) && <AddressForm><small>Laws on sales email ask for it. It appears below your name in every email to a new client. Until then, Kite prepares messages that you send yourself, and companies it could email wait.</small></AddressForm>}
   </div>;
 }
 
@@ -129,12 +129,12 @@ function Consequence({ items, noun }: { items: OutboxItem[]; noun: Noun }) {
   const used = useData(data => data.sentToday);
   const deliveries = useData(data => data.deliveries);
   const account = useData(data => data.mail.account);
-  const queued = useData(data => data.outbox).filter(item => item.state === "approved").length;
+  const queued = useData(data => data.outbox).filter(item => item.state === "approved" && !item.pending).length;
   if (!items.length) return <p>Tick {noun === "answer" ? "an answer" : "an email"} to send it.</p>;
   const free = nextSend(deliveries, Date.now());
   const room = Math.max(0, dailySends - used - queued);
   const followUps = Math.max(0, ...items.map(item => item.messages.length - 1));
-  return <p>From {account ? <strong>{account}</strong> : "the Gmail account you connected"}. {noun === "answer" ? "Sent in the same conversation." : followUps
+  return <p>From {account ? <strong>{account}</strong> : "your connected Gmail account"}. {account === null && "Kite couldn’t read its address. "}{noun === "answer" ? "Sent in the same conversation." : followUps
     ? `Then up to ${counted(followUps, "follow-up")}${items.length === 1 ? "" : " each"}. Any answer ends them.` : "No follow-ups."}
     {paused ? " Kite is paused, so approved emails wait until you resume."
       : free !== undefined ? ` The limit of ${dailySends} sends is reached, so the next one can go ${moment(free)}.`
@@ -145,7 +145,7 @@ function Consequence({ items, noun }: { items: OutboxItem[]; noun: Noun }) {
 type Noun = "answer" | "email";
 
 export function Approvals({ items, noun, approved, children }: {
-  items: OutboxItem[]; noun: Noun; approved: (id: string) => void; children: ReactNode;
+  items: OutboxItem[]; noun: Noun; approved: (ids: string[]) => void; children: ReactNode;
 }) {
   const { run } = useActions();
   const held = choices.useAll();
@@ -167,7 +167,7 @@ export function Approvals({ items, noun, approved, children }: {
     if (await run({ type: "approve", items: sent }, `${counted(sent.length, noun)} approved`)) {
       // After Undo, an email waits for a new tick.
       for (const { id, fingerprint } of sent) choices.hold(id, { fingerprint, ticked: false });
-      approved(next.id);
+      approved(sent.map(({ id }) => id));
     }
     setSending(false);
   }
@@ -182,7 +182,8 @@ export function Approvals({ items, noun, approved, children }: {
   </div>;
 }
 
-// Follows the clock instead of counting down, so it is right after the computer slept. The outbox decides when undo ends.
+// Follows the clock instead of counting down, so it is right after the computer slept. An email that still waits then,
+// for example for the daily limit, can be stopped until Kite claims it.
 function Countdown({ until }: { until: number }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -190,30 +191,33 @@ function Countdown({ until }: { until: number }) {
     return () => window.clearInterval(timer);
   }, []);
   const left = Math.ceil((until - now) / 1000);
-  return <span className="countdown">{left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left to undo` : "Any moment now"}</span>;
+  return <span className="countdown">{left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left to undo` : "You can still undo"}</span>;
 }
 
 const names = (items: OutboxItem[]) => items.map(item => item.label).join(", ");
 
-function Batch({ open, leaving, sendAt }: ReturnType<typeof batches>[number]) {
+function Batch({ at, open, leaving, sendAt }: ReturnType<typeof batches>[number]) {
   const { toast } = useActions();
   const noun = [...open, ...leaving].every(item => item.kind === "reply") ? "answer" : "email";
-  const problems = [...Map.groupBy(open, reason)].flatMap(([text, items]) => text ? [items.length === open.length ? text : `${names(items)}: ${text}`] : []);
+  const groups = [...Map.groupBy(open.toReversed(), reason)]; // In the order in which they go out
+  const held = groups.some(([problem]) => problem);
   async function undo() {
-    const results = await Promise.all(open.map(({ id }) => window.kite.act({ type: "undo", id }).then(({ error }) => !error, () => false)));
-    const stopped = results.filter(Boolean).length;
-    toast(undone(stopped, open.length, noun), !stopped);
+    const results = await Promise.all(open.map(({ id }) => window.kite.act({ type: "undo", id })
+      .then(({ error }) => ({ id, error }), () => ({ id, error: "Kite couldn’t complete this action." }))));
+    // The screen can be older than the answer.
+    const { outbox } = await refresh() ?? latest();
+    toast(undone(results, outbox, noun), results.every(({ error }) => error));
   }
   return <>
     {leaving.length > 0 && <li className="batch"><div className="grow"><p><strong>Sending {counted(leaving.length, noun)} now.</strong></p>
       <p className="muted">{names(leaving)}</p></div></li>}
     {open.length > 0 && <li className="batch">
-      <div className="grow"><p><strong>{problems.length ? `${counted(open.length, noun)} approved.` : `Sending ${counted(open.length, noun)} ${moment(sendAt)}.`}</strong></p>
-        <p className="muted">{names(open)}</p>
-        {problems.map(text => <p className="problem" key={text}>{text}</p>)}</div>
+      <div className="grow"><p><strong>{held ? `${counted(open.length, noun)} approved.` : `Sending ${counted(open.length, noun)} ${moment(sendAt)}.`}</strong></p>
+        {groups.map(([problem, items]) => <Fragment key={problem ?? ""}><p className="muted">{names(items)}</p>
+          {held && <p className={problem ? "problem" : ""}>{problem ?? `Sending ${moment(sendAt)}.`}</p>}</Fragment>)}</div>
       {/* The time above is enough for a screen reader. A ticking text would never stop talking. */}
-      {!problems.length && <span aria-hidden><Countdown until={sendAt}/></span>}
-      <button className="button" aria-label={`Undo sending to ${names(open)}`} onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>
+      <span aria-hidden><Countdown until={sendAt}/></span>
+      <button className="button" data-batch={at} aria-label={`Undo sending to ${names(open)}`} onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>
     </li>}
   </>;
 }

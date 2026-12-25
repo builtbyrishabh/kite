@@ -2,7 +2,7 @@
 
 Digests go to one configured address. A requested draft stays unsent. A separate [outreach permission](outreach.md) enables sending new reviewed applications with GMAIL_SEND_EMAIL and checking their threads with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. Kite also uses GMAIL_FETCH_EMAILS to look for separate Google failure notifications for those recipients. These checks need Gmail read access in addition to compose access. Kite uses labels, timestamps, headers and message text locally. It saves status, recipient and thread ID without copying inbound messages to its database.
 
-Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes, and 15 minutes after a failed attempt. The address stays in memory.
+Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes, and 15 minutes after a failed attempt. Until then, the approval says that Kite couldn’t read the address, and you can still send. The address stays in memory.
 
 ## Client conversations
 
@@ -25,7 +25,7 @@ Run `node --test tests/composio.test.ts` after installing dependencies. Tests in
 ## Connect your own Gmail account
 
 1. In the [Composio dashboard](https://dashboard.composio.dev/~/project/auth-configs), connect Gmail in your project and confirm the account is active. Review the [Gmail toolkit setup](https://docs.composio.dev/toolkits/gmail) and the permissions you grant. Google lists [`gmail.compose`](https://developers.google.com/workspace/gmail/api/auth/scopes) for managing drafts and sending mail.
-2. In Kite, open **Connections** and enter the four values below. The desktop process stores the connection in an encrypted file using the operating system's credential store. The saved key is never returned with a workspace snapshot. Saving the settings does not test delivery.
+2. In Kite, open **You → Accounts and limits**, choose **Connect Gmail** and enter the four values below. The desktop process stores the connection in an encrypted file using the operating system's credential store. The saved key is never returned with a workspace snapshot. Saving the settings does not test delivery.
 3. Turn on **Email my shortlist** if you want automatic digests. Changing or removing the connection pauses these emails. Always verify the address first.
 
 For a managed launch, pass all four environment variables to the desktop process instead. If even one is present, the desktop ignores the saved connection. An incomplete configuration disables mail. Keep the project key out of prompts, source files and client bundles.
@@ -39,7 +39,7 @@ For a managed launch, pass all four environment variables to the desktop process
 
 Live mode forwards the recipient, subject and body to Composio and Gmail. The adapter checks the exact digest address. It cannot verify ownership of that address. Use an account and recipient you control.
 
-For applications and drafts, select a résumé under Connections. Kite generates a cover letter from the reviewed note. For each PDF the adapter requests a [Composio upload URL](https://docs.composio.dev/reference/v3/api-reference/files/postFilesUploadRequest), then uploads to S3 over HTTPS without forwarding the API key. A failed upload can leave a file in provider storage, but Kite submits the Gmail request only after both uploads succeed. Digests have no attachments.
+For applications and drafts, select a résumé under **You → Accounts and limits**. Kite generates a cover letter from the reviewed note. For each PDF the adapter requests a [Composio upload URL](https://docs.composio.dev/reference/v3/api-reference/files/postFilesUploadRequest), then uploads to S3 over HTTPS without forwarding the API key. A failed upload can leave a file in provider storage, but Kite submits the Gmail request only after both uploads succeed. Digests have no attachments.
 
 ## Delivery and recovery
 

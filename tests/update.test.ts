@@ -16,7 +16,7 @@ import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { createLeadSources } from "../src/integrations/leads/index.ts";
 import { demoSite } from "../src/integrations/web/demo.ts";
-import { follow, latest, reuse } from "../src/renderer/workspace.ts";
+import { follow, latest, refresh, reuse } from "../src/renderer/workspace.ts";
 import { Store } from "../src/storage/store.ts";
 
 const board: JobSource = {
@@ -142,7 +142,7 @@ test("follow coalesces changes, recovers with a full request and ignores replies
   await setImmediate();
   const job = latest().jobs[0];
   change!();
-  change!();
+  const saved = refresh();
   change!();
   assert.deepEqual(calls, [undefined, first.version]);
   const interim = updates.next({ ...app.snapshot(), jobs: [] }, first.version);
@@ -156,11 +156,12 @@ test("follow coalesces changes, recovers with a full request and ignores replies
   answer.resolve(structuredClone(updates.next(app.snapshot(), undefined)));
   await setImmediate();
   assert.equal(latest().jobs[0], job);
+  assert.equal(await saved, latest());
   assert.equal(failures.at(-1), false);
-  change!();
+  const cancelled = refresh();
   stop();
   answer.resolve(updates.next({ ...app.snapshot(), jobs: [] }, calls.at(-1)));
-  await setImmediate();
+  assert.equal(await cancelled, undefined);
   assert.equal(latest().jobs[0], job);
 });
 
@@ -186,7 +187,12 @@ test(`completed changes agree with a fresh database reader (seed ${seed})`, asyn
     window.held = window.held ? reuse(window.held, next) : next;
     window.version = update.version;
     const reader = new Store(file());
-    try { assert.deepEqual(window.held, engine(reader, () => now).snapshot()); }
+    try {
+      const expected = engine(reader, () => now).snapshot();
+      // A mailbox lookup belongs to the running app, not the database.
+      expected.mail.account = app.snapshot().mail.account;
+      assert.deepEqual(window.held, expected);
+    }
     finally { reader.close(); }
   }
   async function act(command: Command) {

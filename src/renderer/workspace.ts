@@ -40,12 +40,22 @@ export function reuse<T>(before: T, after: T): T {
 
 type Feed = Pick<API, "onChange"> & { snapshot(have?: number): Promise<Update> };
 
+let request: (() => Promise<Snapshot | undefined>) | undefined;
+
+// A form must see the saved values before it releases its local edits.
+export async function refresh() {
+  return request?.();
+}
+
 export function follow(kite: Feed, report: (failed: boolean) => void) {
   let version: number | undefined;
-  let active = true, pending = false, again = false;
-  async function refresh() {
-    if (pending) { again = true; return; }
-    pending = true;
+  let active = true, again = false;
+  let pending: Promise<Snapshot | undefined> | undefined;
+  function schedule() {
+    if (pending) again = true;
+    return pending ??= read();
+  }
+  async function read() {
     let held = current, retry = true;
     do {
       again = false;
@@ -68,11 +78,13 @@ export function follow(kite: Feed, report: (failed: boolean) => void) {
         retry = false;
       }
     } while (again && active);
-    pending = false;
+    pending = undefined;
+    return version === undefined ? undefined : current;
   }
-  const off = kite.onChange(refresh);
-  void refresh();
-  return () => { active = false; off(); };
+  request = schedule;
+  const off = kite.onChange(schedule);
+  void schedule();
+  return () => { active = false; request = undefined; off(); };
 }
 
 export function useSnapshot() {

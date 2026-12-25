@@ -13,3 +13,9 @@
   .list-filters { gap: 2px; }
   .list-filters button { padding-inline: 6px; font-size: 13px; }
 }
+/* The company and its role keep the width of the row. What comes after them moves below. */
+@media (max-width: 600px) {
+  .row-wrap .job-row { flex-wrap: wrap; row-gap: 8px; }
+  .row-wrap .job-row .grow { flex-basis: calc(100% - 50px); }
+  .row-wrap .job-row .grow + span, .row-wrap .job-row .row-pay + span { flex: 0 1 auto; margin-left: 50px; }
+}

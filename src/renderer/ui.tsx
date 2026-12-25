@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useRef, type ReactNode } from "react";
+import { createContext, use, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Clock3, X } from "lucide-react";
 import type { ActionResult, API, Command } from "../core/commands.ts";
 import type { Opportunity, Snapshot, Stage } from "../core/model.ts";
@@ -110,15 +110,21 @@ export function Section({ title, count, action, children }: {
 export function More({ label = "View all", onClick }: { label?: string; onClick: () => void }) {
   return <button className="link" onClick={onClick}>{label}<ArrowRight size={14} /></button>;
 }
+// For the technical part that only a few people need.
+export function Details({ children }: { children: ReactNode }) {
+  return <details><summary>Details</summary><small>{children}</small></details>;
+}
 export function Empty({ title, copy, children }: { title: string; copy: string; children?: ReactNode }) {
   return <div className="empty"><Logo size={37}/><h3>{title}</h3><p>{copy}</p>{children}</div>;
 }
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const error = use(Problem);
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Close before React detaches the dialog so the browser can focus its opener.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    dialog.querySelector<HTMLElement>("input:enabled:not([type=hidden]), textarea:enabled, select:enabled")?.focus();
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} aria-label={title} onCancel={close} onClick={event => { if (event.target === ref.current) close(); }}>
@@ -145,7 +151,7 @@ export function Time({ at }: { at: number }) {
   return <span className="time" title={date(at)}><Clock3 size={13}/>{since(at)}</span>;
 }
 
-export function useKeepFocus<T extends HTMLElement = HTMLElement>() {
+export function useKeepFocus<T extends HTMLElement = HTMLElement>(preventScroll = true) {
   const section = useRef<T>(null);
   const last = useRef<Element>(null);
   useEffect(() => {
@@ -155,7 +161,7 @@ export function useKeepFocus<T extends HTMLElement = HTMLElement>() {
     const heading = section.current?.querySelector<HTMLElement>("h1, h2");
     if (!heading) return;
     heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
+    heading.focus({ preventScroll });
   });
   return { ref: section, onFocus: (event: { target: Element }) => { last.current = event.target; } };
 }
