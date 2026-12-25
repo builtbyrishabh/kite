@@ -109,6 +109,8 @@ export class Kite {
   #account?: string | null;
   #lookup?: AbortController;
   #nextLookup = 0;
+  // Counts what the user decided about the WhatsApp group. The latest decision holds, also while WhatsApp is still being asked.
+  #groupChoice = 0;
   #active?: Role;
   #providers: Snapshot["providers"];
   #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
@@ -602,6 +604,7 @@ export class Kite {
       return;
     }
     if (cmd.type === "watchGroup") {
+      const choice = ++this.#groupChoice;
       if (!cmd.group) {
         this.#db.allow({ ...this.#db.outreach(), group: undefined });
         this.#activity("WhatsApp group off", "Kite no longer reads it.");
@@ -611,6 +614,7 @@ export class Kite {
       if (demo || !chat) throw new Error("WhatsApp unavailable.");
       const account = fingerprint(await chat.account(signal));
       signal.throwIfAborted();
+      if (choice !== this.#groupChoice) throw new Error("You stopped watching while Kite was asking WhatsApp, so it watches no group now.");
       const prior = this.#db.outreach();
       this.#db.allow({ ...prior, group: prior.group?.id === cmd.group && prior.group.account === account
         ? prior.group : { id: cmd.group, account, since: now() } });
