@@ -84,6 +84,7 @@ export class Kite {
   #db: Store;
   #controller?: AbortController;
   #busy = "";
+  #sending = "";
   #providers: Snapshot["providers"];
   #session: SourceSession;
 
@@ -172,7 +173,8 @@ export class Kite {
       chat: this.#db.list("chat", 40), providers: this.#providers,
       busy: this.#busy, nextScan: permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now()),
       deliveries: this.#db.deliveries(),
-      mailHolds: this.#db.list("mail_holds").map(hold => hold.id),
+      // An email still on its way has no outcome to check yet.
+      mailHolds: this.#db.list("mail_holds").map(hold => hold.id).filter(id => id !== this.#sending),
       applicationResume: this.#db.applicationResume(),
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
@@ -940,6 +942,7 @@ export class Kite {
       this.#activity("Held for review", job.company + " · Address already attempted or daily limit reached.");
       return;
     }
+    this.#sending = job.id;
     this.#progress("Sending application to " + job.company);
     try {
       const result = await mail.sendOutreach(message, signal);
@@ -960,6 +963,8 @@ export class Kite {
       }
       this.#db.recordDelivery("outreach-" + key, "unknown");
       throw new DeliveryUnknown("Delivery unconfirmed. Check Sent in Gmail, then mark this opening as applied or not sent.");
+    } finally {
+      this.#sending = "";
     }
   }
 

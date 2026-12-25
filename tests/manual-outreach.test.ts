@@ -195,8 +195,14 @@ for (const outcome of ["failed", "cancelled"]) {
 async function loseReceipt(f: Awaited<ReturnType<typeof setup>>) {
   const id = f.job().id;
   const send = f.mail.sendOutreach;
-  f.mail.sendOutreach = async message => { f.sent.push(message.to); throw new Error("Lost receipt"); };
+  let sending: string[] | undefined;
+  f.mail.sendOutreach = async message => {
+    f.sent.push(message.to);
+    sending = f.app.snapshot().mailHolds;
+    throw new Error("Lost receipt");
+  };
   await f.refresh();
+  assert.deepEqual(sending, [], "Kite warned before Gmail answered.");
   f.mail.sendOutreach = send;
   assert.equal(f.app.snapshot().deliveries[0]?.status, "unknown");
   assert.deepEqual(f.app.snapshot().mailHolds, [id]);
@@ -257,6 +263,29 @@ for (const title of ["Full-stack AI Engineer", "AI Product Engineer"]) {
   });
 }
 
+const earlierVersion = "DROP TABLE mail_holds; PRAGMA user_version = 0;";
+
+for (const invitation of [undefined, "careers@example.org"]) {
+  for (const [version, before] of [["the first release", earlierVersion], ["version 2", "DELETE FROM mail_holds; PRAGMA user_version = 2;"]] as const) {
+    test(`an unknown delivery from ${version} is held after its address ${invitation ? "changed" : "disappeared"}`, async t => {
+      const f = await setup(t);
+      const id = await loseReceipt(f);
+      f.listing.invitation = invitation;
+      assert.equal((await f.refresh()).invitation, invitation);
+      const other = { ...f.job(), title: "Platform Engineer", url: "https://jobs.example.org/post-3", applyUrl: undefined };
+      f.restart((store, db) => {
+        store.put("opportunities", { ...other, id: "tracked", stage: "applied" });
+        store.put("opportunities", { ...other, id: "elsewhere", company: "Pine Studio" });
+        db.exec(before);
+      });
+      assert.deepEqual(f.app.snapshot().mailHolds, [id]);
+      f.repost();
+      assert.equal((await f.refresh()).draft, undefined);
+      assert.deepEqual(f.sent, ["jobs@example.org"]);
+    });
+  }
+}
+
 test("an unknown delivery from an earlier version is held once", async t => {
   const f = await setup(t);
   const id = await loseReceipt(f);
@@ -266,7 +295,7 @@ test("an unknown delivery from an earlier version is held once", async t => {
     store.put("opportunities", sibling);
     store.put("opportunities", { ...sibling, id: "unwritten", draft: undefined });
     store.claimOutreach("group-example", "WhatsApp", 1, 5);
-    db.exec("DROP TABLE mail_holds; PRAGMA user_version = 0;");
+    db.exec(earlierVersion);
   });
   assert.deepEqual(f.app.snapshot().mailHolds.sort(), [id, "sibling"].sort());
   f.repost();
@@ -274,7 +303,7 @@ test("an unknown delivery from an earlier version is held once", async t => {
   assert.deepEqual(f.sent, ["jobs@example.org"]);
 
   assert.deepEqual(await f.app.act({ type: "mailNotSent", id }), {});
-  f.restart();
+  f.restart((_store, db) => db.exec("PRAGMA user_version = 1;"));
   assert.deepEqual(f.app.snapshot().mailHolds, ["sibling"]);
   assert.equal((await f.refresh()).stage, "applied");
 });
