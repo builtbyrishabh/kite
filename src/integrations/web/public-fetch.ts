@@ -67,6 +67,11 @@ function sameSite(a: URL, b: URL) {
   return a.hostname.replace(/^www\./, "") === b.hostname.replace(/^www\./, "");
 }
 
+// Where a link or redirect leads, if it stays on the site. Many sites still write http, which Kite never requests.
+export function siteUrl(site: URL, target: URL | null) {
+  if (target && sameSite(site, target)) return publicUrl(target.href.replace(/^http:/, "https:"));
+}
+
 function noRecords(error: NodeJS.ErrnoException): string[] {
   if (error.code === "ENODATA" || error.code === "ENOTFOUND") return [];
   throw error;
@@ -152,8 +157,8 @@ async function follow(network: Network, address: string, signal: AbortSignal): P
       if (![301, 302, 303, 307, 308].includes(response.statusCode ?? 0)) {
         return { url: url.href, ...await readPage(response) };
       }
-      const next = publicUrl(URL.parse(response.headers.location ?? "", url)?.href ?? "");
-      if (!next || !sameSite(start, next)) throw new SourceError("This website redirects to an address Kite will not follow.");
+      const next = siteUrl(start, URL.parse(response.headers.location ?? "", url));
+      if (!next) throw new SourceError("This website redirects to an address Kite will not follow.");
       url = next;
     } finally {
       response.destroy();
