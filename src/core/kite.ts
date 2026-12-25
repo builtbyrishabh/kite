@@ -1,5 +1,5 @@
 import { Outbox, outgoingFingerprint, recipientKeys, selectExample, type Outgoing, type OutboxEvent } from "./outbox.ts";
-import { qualifyGroup } from "./group.ts";
+import { conversations, requestLife, sendReply, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { AttachmentError } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
@@ -62,7 +62,7 @@ function hasManualWork(job: Opportunity) {
     job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact);
 }
 
-const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve"]);
+const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve", "endConversation"]);
 const blockedWhilePaused = new Set<Command["type"]>([
   "scan", "findClients", "pollGroup", "scanCommunities", "searchWeb", "write", "writeIntro",
   "prepareMaterials", "mailDraft", "digest",
@@ -195,7 +195,7 @@ export class Kite {
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
-        conversations: this.#db.list("conversations").filter(c => c.group === permission.group?.id) },
+        conversations: conversations(this.#db).filter(c => c.status !== "answered" && c.status !== "dismissed") },
       mail: {
         mode: mail?.mode ?? "unavailable", recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
@@ -232,7 +232,9 @@ export class Kite {
   async tick() {
     if (this.#outbox.busy) return;
     await this.#outbox.sendDue();
-    if (this.#session.expire(this.#deps.now())) this.#deps.changed();
+    const now = this.#deps.now();
+    const expired = [this.#session.expire(now), this.#db.expireRequests(now - requestLife)];
+    if (expired.includes(true)) this.#deps.changed();
     if (this.#controller) return;
     const settings = this.#db.settings();
     if (settings && this.#db.outreach().group) await this.act({ type: "pollGroup" });
@@ -393,9 +395,19 @@ export class Kite {
       return;
     }
     if (cmd.type === "endConversation") {
-      const thread = this.#db.get("conversations", cmd.id);
-      if (!thread || this.#db.outreach().group?.id !== thread.group) throw new Error("Conversation unavailable.");
-      this.#db.put("conversations", { ...thread, status: "finished" });
+      const thread = conversations(this.#db).find(c => c.id === cmd.id);
+      if (!thread) throw new Error("Conversation unavailable.");
+      this.#db.put("conversations", { ...thread, request: undefined, status: thread.status === "open" ? "dismissed" : "answered" });
+      return;
+    }
+    if (cmd.type === "sendReply") {
+      const { chat } = this.#deps;
+      if (!chat || demo) throw new Error("WhatsApp unavailable.");
+      this.#progress("Sending your WhatsApp reply");
+      if (!await sendReply(chat, cmd.id, this.#db, now, signal)) {
+        throw new DeliveryUnknown("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
+      }
+      this.#activity("WhatsApp reply sent", "You approved it. Kite tells you if someone answers it.");
       return;
     }
     if (cmd.type === "publicPosts") {
@@ -422,9 +434,7 @@ export class Kite {
       let account: string | undefined;
       if (cmd.group) {
         if (demo || !chat) throw new Error("WhatsApp unavailable.");
-        try {
-          account = fingerprint(await chat.account(signal));
-        } catch { throw new Error("Check wacli installation and authentication before enabling group replies."); }
+        account = fingerprint(await chat.account(signal));
       }
       signal.throwIfAborted();
       const prior = this.#db.outreach();
@@ -432,23 +442,22 @@ export class Kite {
         ? prior.group : { id: cmd.group, account, since: now() });
       this.#db.allow({ ...prior, email: cmd.email && binding && resume
         ? prior.email ?? { binding, since: now(), resumeId: resume.id } : undefined, group });
-      this.#activity("Outreach updated", "Email " + (cmd.email ? "on" : "off") + " · Group replies " + (group ? "on" : "off"));
+      this.#activity("Outreach updated", "Email " + (cmd.email ? "on" : "off") + " · WhatsApp group " + (group ? "on" : "off"));
       return;
     }
     if (cmd.type === "pollGroup") {
       const { chat } = this.#deps;
-      const group = this.#db.outreach().group;
-      if (!chat || !group || demo) return;
+      if (!chat || demo) return;
       try {
-        await qualifyGroup(chat, group, this.#db, settings.profile.skills, now(), signal, (title, detail) => {
+        await watchGroup(chat, this.#db, settings.profile, now(), signal, (title, detail) => {
           this.#activity(title, detail);
-          if (settings.notify && title.includes("needs you")) {
+          if (settings.notify) {
             try { this.#deps.notify(title, detail); } catch { /* Activity retains the handoff. */ }
           }
         });
       } catch {
         if (!signal.aborted) this.#db.allow({ ...this.#db.outreach(), group: undefined });
-        throw new Error("WhatsApp unavailable. Check the linked account and sync, then re-enable replies.");
+        throw new Error("WhatsApp unavailable. Check the linked account and sync, then turn the group on again.");
       }
       return;
     }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, CloudMoon, CloudSun, Sun } from "lucide-react";
 import type { Role } from "../core/model.ts";
-import { AnswerCard, Approvals, Batches, BeforeSending, EmailCard } from "./approvals.tsx";
+import { AnswerCard, Approvals, Batches, BeforeSending, ChatCard, EmailCard } from "./approvals.tsx";
 import { happened, progress, type Event } from "./history.ts";
 import { current } from "./home.tsx";
 import { needsYou, type Target, type Task } from "./queue.ts";
@@ -102,7 +102,7 @@ function useKeepFocus() {
   return { ref: section, onFocus: (event: { target: Element }) => { last.current = event.target; } };
 }
 
-function NeedsYou({ queue: { answers, replies, emails, tasks, setup, count } }: { queue: ReturnType<typeof needsYou> }) {
+function NeedsYou({ queue: { answers, replies, chats, emails, tasks, setup, count } }: { queue: ReturnType<typeof needsYou> }) {
   const { go } = useActions();
   const outbox = useData(data => data.outbox);
   const held = useData(data => data.prospects).filter(prospect => prospect.stage === "held").length;
@@ -115,6 +115,7 @@ function NeedsYou({ queue: { answers, replies, emails, tasks, setup, count } }: 
     {!!answers.length && <><h3>{answers.length === 1 ? "An answer to approve" : "Answers to approve"}</h3>
       <Approvals items={answers} noun="answer">{answers.map(item => <AnswerCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={replies}/>
+    {!!chats.length && <div className="approvals"><ul className="list">{chats.map(item => <ChatCard key={item.id} item={item}/>)}</ul></div>}
     {!!emails.length && <><h3>{emails.length === 1 ? "An email to approve" : "Emails to approve"}</h3>
       <Approvals items={emails} noun="email">{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={tasks}/>

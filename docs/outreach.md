@@ -6,7 +6,7 @@ Keep the desktop app running. Closing the window on macOS keeps the scheduler al
 
 1. Confirm your profile, evidence, locations and pay filters. Mark previous submissions on existing openings. Under **Opportunities → Pipeline → Track an application**, log any applications found elsewhere. Enter a public listing URL. Keep private invitation links out of this field. Kite holds automatic emails when the same company and title are already in the pipeline. Treat different titles and different employer names as separate leads when checking for duplicates.
 2. Under Specialists, enable automatic Scout, Writer and Reviewer. Give Writer and Reviewer listing and evidence access. Set a daily writing budget above zero. Public posts share that budget with applications. A failed attempt still uses a slot.
-3. Under Connections, enable the channels you want. Email and group outreach share a save button. LinkedIn has its own permission. Applications by email wait for your approval. Group replies and LinkedIn posts go out without a per-message prompt.
+3. Under Connections, enable the channels you want. Email and group outreach share a save button. LinkedIn has its own permission. Applications by email and WhatsApp replies wait for your approval. LinkedIn posts go out without a per-message prompt.
 4. Check Activity for source results and agent decisions. Connections shows deliveries. A provider receipt confirms acceptance only. Unknown attempts are never replayed. Check them at the provider. If Gmail doesn’t confirm an application, check Sent. If the email is there, mark the opening as applied. Kite can’t send another first email to that address, and it warns you before you approve one to the same company.
 
 ## Client work and follow-ups
@@ -44,14 +44,14 @@ Check every answer and handle declarations yourself. Set the stage after you see
 Kite uses the optional third-party [wacli](https://github.com/openclaw/wacli) linked-device client. Check its account and storage implications before linking. Its local sync can contain other chats. Kite requests the selected group only and does not forward conversations to a model.
 
 1. Install a compatible wacli on the desktop PATH. Run `wacli auth` and link the intended account. Keep `wacli sync --follow` running independently.
-2. Use `wacli groups list --json` to identify a group that allows automated replies. Paste its numeric ID ending in `@g.us` under Connections. Saving binds the permission to the linked account.
-3. Each minute when idle Kite checks the latest 100 messages. Only requests from the last hour after activation qualify. Paid requests need a matching profile skill. Kite skips its own messages, forwards, edits, deleted messages and common job-seeking posts. A matching request for private contact appears on Today for you to review. Kite sends no DM or group response to that request.
-4. Kite writes to each person in the group at most once. This first reply says that Kite is an automated assistant and asks about scope. Kite stays silent if the person wrote something like “stop”, “no bots”, “filled” or “not interested” in the hour before the request or after it.
-5. Everything that person writes later is yours to answer, including thanks, refusals and new requests. Kite sends nothing more. It alerts you with **WhatsApp reply needs you**, once for the new messages it finds in a check. Today and Connections show who is waiting. Open the group to read the messages.
-6. Choose **Mark done** under Connections when you have dealt with a conversation. It comes back if the person writes again.
-7. If Kite cannot confirm its reply, the person still counts as written to. Check the group. People who asked an earlier version of Kite for no replies get no first reply either. Kite knows people by their WhatsApp sender ID, so it can take someone with a new ID for a new person. Clear the group ID to turn replies off.
+2. Use `wacli groups list --json` to find the group. Paste its numeric ID ending in `@g.us` under Connections. This lets Kite watch the group and prepare replies. It doesn’t let Kite write there by itself.
+3. Each minute when idle Kite checks the latest 100 messages. It looks for paid requests from the last day that match a skill in your profile. It skips its own messages, forwards, edits, deleted messages and common job-seeking posts. The rules are simple, so some hits won’t be real requests.
+4. A request appears once under **Needs you** on Today, with its text and the exact reply. The reply says that Kite is an automated assistant and asks about scope. Everyone in the group can see it. Choose **Send reply** or **Not relevant**. Nothing is sent until you choose.
+5. Before sending, Kite checks again that it isn’t paused, that the group and the linked account are the same, that the daily limit has room and that the request is unanswered. It sends once. If WhatsApp doesn’t confirm the reply, check the group. Kite won’t send it again.
+6. If someone quotes Kite’s reply, Kite tells you once per message. Read and answer it in WhatsApp, then choose **Done**. Everything else in the group stays silent.
+7. Kite prepares one reply per person. It shows no new requests from people it already answered, or from people who asked an earlier version for no replies. It knows people by their WhatsApp sender ID.
 
-The app retains the group ID, hashed participant identifiers, timestamps, message references, matched skill and state. A read or account error pauses the group. Check sync before re-enabling it.
+Kite stores the text of a request only while it waits for you. The text is deleted when you send the reply or choose **Not relevant**, and when the message is a day old. If Kite is closed then, that happens after the next start. After that the app keeps the group ID, hashed participant and message identifiers, the time, the matched skill, the ID of Kite’s reply and the state. A read error turns the group off. Check sync before you turn it on again. Clear the group ID to stop.
 
 ## LinkedIn
 
@@ -61,4 +61,4 @@ Choose only public examples and save publishing permissions. Kite attempts one p
 
 ## Limits
 
-All three channels together allow at most five outbound attempts per rolling 24 hours. A full budget can leave an application or post as a manual task. No backlog is bulk-sent. WhatsApp uses one fixed question outside the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.
+All three channels together allow at most five outbound attempts per rolling 24 hours. A full budget can leave an application or post as a manual task. No backlog is bulk-sent. WhatsApp replies are a fixed text and don’t use the writing budget. The group, mail and publishing adapters have offline contract tests. A real account is required to verify live permissions and delivery.

@@ -51,6 +51,12 @@ test("answers come before emails, and a new email never moves the one being read
   assert.equal(queue.count, 3);
 });
 
+test("WhatsApp requests count as things that need the user, oldest first", () => {
+  const chat = (id: string) => ({ id, group: "g", author: id, at: now, skill: "React", status: "open" as const });
+  const queue = needsYou(work({ outreach: { publicExamples: [], email: false, available: true, conversations: [chat("new"), chat("old")] } }), now);
+  assert.deepEqual([queue.chats.map(item => item.id), queue.count], [["old", "new"], 2]);
+});
+
 test("a reply waits for the user until someone answers it", () => {
   const replied = (id: string, answer?: Item) => ({
     prospect: client(id, { stage: "replied", reply: { at: now, text: "Can we talk?" }, answer: answer?.id }), answer,

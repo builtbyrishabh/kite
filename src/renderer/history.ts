@@ -15,7 +15,7 @@ const deliveries: Record<string, { title: string; copy?: string; problem?: true 
   confirmed: { title: "Sent" },
   simulated: { title: "Simulated send" },
   failed: { title: "Not sent", problem: true },
-  unknown: { title: "Not confirmed", copy: "Check your Sent folder before you write again.", problem: true },
+  unknown: { title: "Not confirmed", copy: "Check whether it arrived before you write again.", problem: true },
 };
 
 function sends(rows: Records["deliveries"]) {

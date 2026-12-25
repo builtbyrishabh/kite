@@ -1,5 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
+import type { Conversation } from "../core/model.ts";
 import { latest, useData } from "./workspace.ts";
 import { edits, outdated, Sequence, type OutboxItem } from "./message.tsx";
 import { dailySends, missing } from "./queue.ts";
@@ -86,6 +87,26 @@ export const AnswerCard = memo(function AnswerCard({ item }: { item: OutboxItem 
     <Sequence item={item}/>
   </li>;
 });
+
+export function ChatCard({ item: { id, at, skill, status, request } }: { item: Conversation }) {
+  const { run } = useActions();
+  const busy = useData(data => !!data.busy);
+  const paused = useData(data => data.paused);
+  return <li className="approval">
+    <h3>{skill} request in {request?.chat ?? "your WhatsApp group"}</h3>
+    {request ? <>
+      <figure><figcaption className="muted">They wrote {moment(at)}</figcaption><blockquote>{request.text}</blockquote></figure>
+      <figure><figcaption className="muted">Kite would reply, for everyone in the group to see</figcaption><blockquote>{request.reply}</blockquote></figure>
+    </> : <p>{status === "handoff" ? "Someone answered Kite’s reply. Read it in the group and answer there."
+      : "WhatsApp didn’t confirm Kite’s reply. Check the group. Kite won’t send it again."}</p>}
+    <div className="inline wrap">
+      {request && <button className="primary" disabled={busy || paused} onClick={() => void run({ type: "sendReply", id }, "Reply sent")}>
+        <Send size={15} aria-hidden/>Send reply</button>}
+      <button className="button" onClick={() => void run({ type: "endConversation", id })}>{request ? "Not relevant" : "Done"}</button>
+      {request && paused && <small>Kite is paused. Resume to send.</small>}
+    </div>
+  </li>;
+}
 
 const addresses = unsaved<string>();
 

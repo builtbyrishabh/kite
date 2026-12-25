@@ -172,6 +172,7 @@ export interface GroupMessage {
   at: number;
   text: string;
   quoted?: string;
+  chat?: string; // Name of the group
 }
 
 export interface GroupChat {

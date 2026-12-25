@@ -15,7 +15,7 @@ async function cli(args: string[], signal: AbortSignal): Promise<unknown> {
 const message = z.object({
   ChatJID: z.string(), MsgID: z.string().regex(/^[\w-]+$/), SenderJID: z.string().min(1),
   Timestamp: z.iso.datetime({ offset: true }), FromMe: z.literal(false), Text: z.string().trim().min(1).max(3000),
-  quoted_msg_id: z.string().optional(), Revoked: z.literal(false), DeletedForMe: z.literal(false),
+  quoted_msg_id: z.string().optional(), ChatName: z.string().optional(), Revoked: z.literal(false), DeletedForMe: z.literal(false),
   IsForwarded: z.literal(false), Edited: z.literal(false), ReactionToID: z.literal(""),
 });
 
@@ -26,15 +26,17 @@ export function whatsapp(run = cli): GroupChat {
   }
   return {
     async account(signal) {
-      const status = await data(["--read-only", "auth", "status"], signal);
-      return z.object({ authenticated: z.literal(true), linked_jid: z.string().min(1) }).parse(status).linked_jid;
+      try {
+        const status = await data(["--read-only", "auth", "status"], signal);
+        return z.object({ authenticated: z.literal(true), linked_jid: z.string().min(1) }).parse(status).linked_jid;
+      } catch { throw new Error("Check that wacli is installed and linked to your account."); }
     },
     async read(group, signal) {
       const page = await data(["--read-only", "messages", "list", "--chat", group, "--limit", "100"], signal);
       return (z.object({ messages: z.array(z.unknown()).nullable() }).parse(page).messages ?? []).flatMap(row => {
         const m = message.safeParse(row).data;
         if (!m || m.ChatJID !== group) return [];
-        return [{ id: m.MsgID, author: m.SenderJID, at: Date.parse(m.Timestamp), text: m.Text, quoted: m.quoted_msg_id }];
+        return [{ id: m.MsgID, author: m.SenderJID, at: Date.parse(m.Timestamp), text: m.Text, quoted: m.quoted_msg_id, chat: m.ChatName || undefined }];
       });
     },
     async reply(group, id, text, signal) {

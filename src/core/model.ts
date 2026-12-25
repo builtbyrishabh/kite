@@ -244,7 +244,11 @@ export type Outreach = {
 };
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
-  status: "scope" | "handoff" | "finished" | "unknown";
+  status: "open" | "dismissed" | "unknown" | "answered" | "handoff";
+  // Kept only while the user decides. "chat" is the name of the group.
+  request?: { id: string; account: string; chat?: string; text: string; reply: string };
+  lastReply?: string; // The ID of Kite's message
+  heard?: string[]; // Messages that quoted it
 };
 
 export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sources" | "total" | "added"> {

@@ -153,6 +153,11 @@ export class Store {
     this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
   }
 
+  expireRequests(before: number) {
+    return this.#db.prepare(`DELETE FROM conversations
+      WHERE json_extract(data, '$.status') IN ('open', 'dismissed') AND json_extract(data, '$.at') <= ?`).run(before).changes > 0;
+  }
+
   // Only earlier versions added rows here.
   repliesStopped(id: string) {
     return Boolean(this.#db.prepare("SELECT 1 FROM group_stops WHERE id=?").get(id));
