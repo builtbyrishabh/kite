@@ -52,6 +52,18 @@ function workspace(t: TestContext) {
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
+test("reading a business description returns a preview without changing the sample profile", async t => {
+  await workspace(t)(async page => {
+    const before = await page.evaluate(() => window.kite.snapshot());
+    const result = await page.evaluate(() => window.kite.act({ type: "readBrief", text: "We provide SEO for publishers." }));
+    assert.deepEqual(result.proposal?.skills, ["SEO"]);
+    assert.deepEqual(result.proposal?.cv.experience, []);
+    const after = await page.evaluate(() => window.kite.snapshot());
+    assert.deepEqual(after.settings, before.settings);
+    assert.deepEqual(after.activity, before.activity);
+  });
+});
+
 test("a confirmed Jobicy keyword adds a contract to the usual scan and can be removed", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
