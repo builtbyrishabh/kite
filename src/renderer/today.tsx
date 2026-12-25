@@ -13,15 +13,17 @@ import "./today.css";
 
 export function useNeedsYou() {
   const busy = useData(data => data.busy);
+  const demo = useData(data => data.demo);
   const discovery = useData(data => data.discovery);
   const jobs = useData(data => data.jobs);
-  const mailHolds = useData(data => data.mailHolds);
+  const mail = useData(data => data.mail);
   const outbox = useData(data => data.outbox);
   const outreach = useData(data => data.outreach);
   const prospects = useData(data => data.prospects);
+  const settings = useData(data => data.settings);
   const team = useData(data => data.team);
-  return useMemo(() => needsYou({ busy, discovery, jobs, mailHolds, outbox, outreach, prospects, team }, Date.now()),
-    [busy, discovery, jobs, mailHolds, outbox, outreach, prospects, team]);
+  return useMemo(() => needsYou({ busy, demo, discovery, jobs, mail, outbox, outreach, prospects, settings, team }, Date.now()),
+    [busy, demo, discovery, jobs, mail, outbox, outreach, prospects, settings, team]);
 }
 
 function useOpen() {
@@ -100,7 +102,7 @@ function useKeepFocus() {
   return { ref: section, onFocus: (event: { target: Element }) => { last.current = event.target; } };
 }
 
-function NeedsYou({ queue: { answers, replies, emails, tasks, count } }: { queue: ReturnType<typeof needsYou> }) {
+function NeedsYou({ queue: { answers, replies, emails, tasks, setup, count } }: { queue: ReturnType<typeof needsYou> }) {
   const { go } = useActions();
   const outbox = useData(data => data.outbox);
   const held = useData(data => data.prospects).filter(prospect => prospect.stage === "held").length;
@@ -109,7 +111,7 @@ function NeedsYou({ queue: { answers, replies, emails, tasks, count } }: { queue
   return <section className="needs-you" {...useKeepFocus()}>
     <div className="section-title"><h2>Needs you</h2>{count > 0 && <span className="badge">{count}</span>}</div>
     <Batches items={approved}/>
-    <BeforeSending items={[...answers, ...emails]}/>
+    {(setup.address || setup.mailbox) && <BeforeSending {...setup}/>}
     {!!answers.length && <><h3>{answers.length === 1 ? "An answer to approve" : "Answers to approve"}</h3>
       <Approvals items={answers} noun="answer">{answers.map(item => <AnswerCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={replies}/>
@@ -132,12 +134,13 @@ function Step({ label, value, working, open }: { label: string; value: number; w
 function TeamStrip() {
   const { go } = useActions();
   const team = useData(data => data.team);
+  const activity = useData(data => data.activity);
   const jobs = useData(data => data.jobs);
   const outbox = useData(data => data.outbox);
   const prospects = useData(data => data.prospects);
   const sentToday = useData(data => data.sentToday);
   const { found, read, drafted, checked, waiting, sent, replied } = useMemo(() =>
-    progress({ jobs, outbox, prospects, sentToday }, Date.now()), [jobs, outbox, prospects, sentToday]);
+    progress({ activity, jobs, outbox, prospects, sentToday }, Date.now()), [activity, jobs, outbox, prospects, sentToday]);
   const role = (name: Role) => ({ working: team[name].now && "Working", open: () => go("Team", name) });
   const log = () => go("Team", "log");
   return <Section title="Your team in the last 24 hours" action={<More label="Open Team" onClick={() => go("Team")}/>}>

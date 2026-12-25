@@ -1,8 +1,8 @@
 import { memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
 import { latest, useData } from "./workspace.ts";
-import { edits, Sequence, type OutboxItem } from "./message.tsx";
-import { dailySends } from "./queue.ts";
+import { edits, outdated, Sequence, type OutboxItem } from "./message.tsx";
+import { dailySends, missing } from "./queue.ts";
 import { useNextSend } from "./status.tsx";
 import { moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
@@ -22,19 +22,26 @@ function Choice({ item, ticked }: { item: OutboxItem; ticked: boolean }) {
   }, [choice, id, fingerprint, ticked]);
   const changed = !!choice && choice.fingerprint !== fingerprint;
   const possible = canApprove && !editing;
-  const passed = item.review?.verdict === "pass" && item.review.fingerprint === fingerprint;
   return <>
     <h3><label className="check"><input type="checkbox" disabled={!possible} checked={possible && !changed && !!choice?.ticked}
       onChange={event => choices.hold(id, { fingerprint, ticked: event.target.checked })}/>{label}</label></h3>
     {possible && changed && <p className="warning" role="status">This email changed after you first saw it. Read it again, then tick it.</p>}
-    {passed && !canApprove && !editing && <CannotSend item={item}/>}
+    {item.review?.verdict === "pass" && !canApprove && !editing && !outdated(item) && <CannotSend/>}
   </>;
 }
 
-function CannotSend({ item }: { item: OutboxItem }) {
-  const missing = useMissing([item]);
-  if (missing.address || missing.mailbox) return null;
-  return <p className="warning">Kite can’t send this one. You may have written to this company before, or your settings changed. Skip it, or write to them yourself.</p>;
+function useSetup() {
+  const demo = useData(data => data.demo);
+  const mail = useData(data => data.mail);
+  const outbox = useData(data => data.outbox);
+  const settings = useData(data => data.settings);
+  return missing({ demo, mail, outbox, settings });
+}
+
+function CannotSend() {
+  const { address, mailbox } = useSetup();
+  if (address || mailbox) return null; // Said once for all of them, above the queue
+  return <p className="warning">Kite can’t send this one as it is. It may have written to this company before, or your settings changed. Skip it, or write to them yourself.</p>;
 }
 
 function SignalReason({ id }: { id: string }) {
@@ -80,14 +87,6 @@ export const AnswerCard = memo(function AnswerCard({ item }: { item: OutboxItem 
   </li>;
 });
 
-// What a real send still needs. The sample workspace only simulates sending.
-function useMissing(items: OutboxItem[]) {
-  const demo = useData(data => data.demo);
-  const mode = useData(data => data.mail.mode);
-  const address = useData(data => data.settings.clients.address);
-  return { mailbox: !demo && mode !== "live", address: !address && items.some(item => item.kind === "pitch") };
-}
-
 const addresses = unsaved<string>();
 
 function AddressForm() {
@@ -110,13 +109,11 @@ function AddressForm() {
   </form>;
 }
 
-export function BeforeSending({ items }: { items: OutboxItem[] }) {
+export function BeforeSending({ address, mailbox }: ReturnType<typeof missing>) {
   const { go } = useActions();
-  const { address, mailbox } = useMissing(items);
-  if (!items.length || !address && !mailbox) return null;
   return <div className="panel before-sending stack">
     <h3>Before Kite can send</h3>
-    {mailbox && <div className="inline wrap"><p className="grow">Connect the Gmail account your emails should come from. You can read and edit them until then.</p>
+    {mailbox && <div className="inline wrap"><p className="grow">Connect the Gmail account your emails should come from. Do this before you work on the emails below. They are written for one mailbox and stop when it changes.</p>
       <button className="button" onClick={() => go("You", "accounts")}>Connect Gmail</button></div>}
     {address && <AddressForm/>}
   </div>;
@@ -146,7 +143,7 @@ export function Approvals({ items, noun, children }: { items: OutboxItem[]; noun
   const { run } = useActions();
   const held = choices.useAll();
   const editing = edits.useAll();
-  const { mailbox } = useMissing(items);
+  const { mailbox } = useSetup();
   const [sending, setSending] = useState(false);
   const ticked = items.filter(({ id, fingerprint, canApprove }) => {
     const choice = held.get(id);
@@ -187,19 +184,22 @@ function Batch({ items, sendAt }: { items: OutboxItem[]; sendAt: number }) {
   const { run, toast } = useActions();
   const paused = useData(data => data.paused);
   const next = useNextSend();
+  const later = Math.max(0, next ?? 0, ...items.map(item => item.waitUntil ?? 0));
+  const limited = later > sendAt;
+  const open = items.filter(item => !item.pending);
   const noun = items.every(item => item.kind === "reply") ? "answer" : "email";
   const what = counted(items.length, noun);
   async function undo() {
-    const results = await Promise.all(items.map(({ id }) => run({ type: "undo", id })));
-    if (results.every(Boolean)) toast(`Not sent. ${items.length === 1 ? `The ${noun} waits` : `The ${items.length} ${noun}s wait`} for you again.`);
+    const results = await Promise.all(open.map(({ id }) => run({ type: "undo", id })));
+    if (results.every(Boolean)) toast(`Not sent. ${open.length === 1 ? `The ${noun} waits` : `The ${open.length} ${noun}s wait`} for you again.`);
   }
   return <li className="batch">
     <div className="grow"><p><strong>{paused ? `${what} approved. Waiting until you resume.`
-      : next !== undefined ? `${what} approved. The next send is possible ${moment(next)}.` : `Sending ${what} ${moment(sendAt)}.`}</strong></p>
+      : limited ? `${what} approved. The daily limit is reached, so sending goes on ${moment(later)}.` : `Sending ${what} ${moment(sendAt)}.`}</strong></p>
       <p className="muted">{items.map(item => item.label).join(", ")}</p></div>
     {/* The time above is enough for a screen reader. A ticking text would never stop talking. */}
-    {!paused && next === undefined && <span aria-hidden><Countdown until={sendAt}/></span>}
-    <button className="button" onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>
+    {!paused && !limited && <span aria-hidden><Countdown until={sendAt}/></span>}
+    {open.length > 0 && <button className="button" onClick={() => void undo()}><Undo2 size={15} aria-hidden/>Undo</button>}
   </li>;
 }
 

@@ -57,14 +57,14 @@ function Sources() {
 
 export function Log() {
   const activity = useData(data => data.activity);
-  const inbox = useData(data => data.inbox);
+  const shortlists = useData(data => data.inbox).filter(notice => notice.opportunityIds.length);
   const scans = useData(data => data.scans);
   return <>
     <Section title="Work log">{activity.length ? <div className="log log-list">{activity.map(row => <div key={`${row.at} ${row.title} ${row.detail}`} className="log-entry">
       <span className={row.error ? "dot amber" : "dot"} aria-hidden/>
       <div className="grow"><strong>{row.title}</strong><p className="muted">{row.detail}</p></div><Time at={row.at}/></div>)}</div>
       : <p className="muted">Nothing yet. Every scan, draft, check and send is recorded here.</p>}</Section>
-    {!!inbox.length && <Section title="Shortlists"><div className="list">{inbox.map(notice => <Shortlist key={notice.id} notice={notice}/>)}</div></Section>}
+    {!!shortlists.length && <Section title="Shortlists"><div className="list">{shortlists.map(notice => <Shortlist key={notice.id} notice={notice}/>)}</div></Section>}
     <Section title="Recent scans">{scans.length ? <div className="list">{scans.slice(0, 7).map((scan, i) => <ScanDetails key={scan.id} scan={scan} open={i === 0}/>)}</div>
       : <Empty title="No scans yet" copy="Run your first search to see which boards answered and why openings were left out."/>}</Section>
     <Sources/>

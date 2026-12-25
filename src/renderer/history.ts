@@ -1,4 +1,4 @@
-import type { Snapshot } from "../core/model.ts";
+import type { Role, Snapshot } from "../core/model.ts";
 import type { Target } from "./queue.ts";
 import { counted } from "./words.ts";
 
@@ -28,7 +28,7 @@ function sends(rows: Records["deliveries"]) {
 function answers({ jobs, prospects }: Records) {
   const events: Event[] = [];
   for (const { id, company, reply } of prospects) {
-    if (reply) events.push({ key: "reply-" + id, at: reply.at, title: `${company} replied`, copy: reply.text, target: { client: id } });
+    if (reply) events.push({ key: "reply-" + id, at: reply.at, title: `${company} replied`, copy: reply.text || undefined, target: { client: id } });
   }
   for (const job of jobs) {
     if (!job.sentThread) continue; // The user recorded this one, so it is no news.
@@ -58,24 +58,24 @@ function runs({ clientRun, scans, settings }: Records) {
       copy: "Kite used the others and tries again with the next scan.", target: log, problem: true,
     });
   }
-  if (clientRun?.finished) {
-    const { added, held, ready } = clientRun;
-    events.push({ key: "clients-" + clientRun.id, at: clientRun.finished, target: { page: "Clients" },
-      ...(clientRun.state === "failed" ? { title: "The last search for clients failed", problem: true } :
-        { title: `Looked for clients: ${counted(added, "new company", "new companies")}`, copy: `${counted(ready, "email")} drafted, ${held} held.` }) });
-  }
+  // A search that failed is among the problems, and one that wrote emails has its own notice.
+  if (clientRun?.finished && !clientRun.ready && (clientRun.state === "completed" || clientRun.state === "partial")) events.push({
+    key: "clients-" + clientRun.id, at: clientRun.finished, target: { page: "Clients" },
+    title: `Looked for clients: ${counted(clientRun.added, "new company", "new companies")}`, copy: "None of them was ready for an email.",
+  });
   return events;
 }
 
 // The newest first. What the user did themselves is left to the full log.
 export function happened(records: Records) {
   const events = [...answers(records), ...sends(records.deliveries), ...runs(records)];
-  for (const { id, at, title, body, read } of records.inbox) events.push({
-    key: "notice-" + id, at, title, copy: body.split("\n").join(", "), target: { page: "Jobs", view: "strong" }, notice: read ? undefined : id,
+  for (const { id, at, title, body, read, opportunityIds } of records.inbox) events.push({
+    key: "notice-" + id, at, title, copy: body.split("\n").join(", "), notice: read ? undefined : id,
+    target: opportunityIds.length ? { page: "Jobs", view: "strong" } : { page: "Clients", view: "ready" },
   });
-  records.activity.forEach(({ at, title, detail, error }) => {
+  records.activity.forEach(({ at, title, detail, error, role }) => {
     // A scan with silent boards is told above, with the reason.
-    if (error && title !== "Stopped" && !title.startsWith("Checked ")) {
+    if (error && title !== "Stopped" && role !== "scout") {
       events.push({ key: `problem-${at}-${detail}`, at, title, copy: detail, target: log, problem: true });
     }
   });
@@ -83,14 +83,12 @@ export function happened(records: Records) {
 }
 
 // How far the work of the last 24 hours got.
-export function progress({ jobs, outbox, prospects, sentToday }: Pick<Snapshot, "jobs" | "outbox" | "prospects" | "sentToday">, now: number) {
+export function progress({ activity, jobs, outbox, prospects, sentToday }: Pick<Snapshot, "activity" | "jobs" | "outbox" | "prospects" | "sentToday">, now: number) {
   const recent = (at?: number) => at !== undefined && at > now - day;
-  const written = outbox.filter(item => recent(item.createdAt));
+  const done = (role: Role) => activity.filter(row => row.role === role && !row.error && recent(row.at)).length;
   return {
     found: prospects.filter(row => recent(row.firstSeen)).length + jobs.filter(job => job.matches.length && recent(job.firstSeen)).length,
-    read: prospects.filter(row => recent(row.research?.at)).length,
-    drafted: written.length,
-    checked: written.filter(item => item.review).length,
+    read: done("researcher"), drafted: done("writer"), checked: done("reviewer"),
     waiting: outbox.filter(item => item.state === "waiting").length,
     sent: sentToday,
     replied: prospects.filter(row => recent(row.reply?.at)).length +
