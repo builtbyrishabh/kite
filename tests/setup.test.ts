@@ -264,8 +264,13 @@ test("where the layout shows whose work a line is, no other employer gets it", a
     [`Designer at\nBirch 2021–2023\n- ${errors}\n${ash}\n- ${people}`, { [birch]: [errors, people], [ash]: [people] }, { [birch]: [errors], [ash]: [people] }],
     // Each role got the work of the next one, and nothing of the first came back.
     [`${birch}\n- ${errors}\n${ash}\n- ${people}\n${oak}\n- ${tests}`, { [birch]: [people], [ash]: [tests], [oak]: [] }, { [birch]: [], [ash]: [], [oak]: [] }],
-    // Two employers can share a sentence, and an early job without details changes nothing for the others.
+    // Two employers can share a sentence. A job without details at the end gets nothing and changes nothing for the others.
     [`${birch}\n- ${errors}\n- ${tests}\n${ash}\n- ${people}\n- ${tests}\n${oak}`, { [birch]: [tests, people], [ash]: [tests], [oak]: [] }, { [birch]: [tests], [ash]: [tests], [oak]: [] }],
+    [`${birch}\n- ${errors}\n${ash}\n- ${people}\n${oak}`, { ...swapped, [oak]: [errors] }, { [birch]: [], [ash]: [], [oak]: [] }],
+    // In the middle it can look like a heading in a row of them, so it shares what stands under the next one.
+    [`${birch}\n- ${errors}\n${oak}\n${ash}\n- ${people}`, { [birch]: [errors, people], [oak]: [errors, people], [ash]: [people] }, { [birch]: [errors], [oak]: [people], [ash]: [people] }],
+    // A heading that stands there twice can own any line. The others still own only theirs.
+    [`${ash}\n- ${people}\n${birch}\n- ${tests}\n${oak}\n- ${errors}\n${ash}`, { [ash]: [people, errors], [birch]: [errors, tests], [oak]: [errors] }, { [ash]: [people, errors], [birch]: [tests], [oak]: [errors] }],
     // A sentence that is whole only under another employer is not a line of this one.
     [`${birch}\n- Never managed a team of 20.\n${ash}\n- managed a team of 20.`, { [birch]: ["managed a team of 20."], [ash]: [] }, { [birch]: [], [ash]: [] }],
     // Headings first. A contact in the answer is dropped and does not pass for a line under the first heading.
@@ -277,10 +282,19 @@ test("where the layout shows whose work a line is, no other employer gets it", a
   }
   const answer = { [birch]: [errors, tests], [ash]: [people] };
   for (const text of [
-    `${birch}\n${ash}\n- ${errors}\n- ${tests}\n- ${people}`, `${birch}\nLondon\n${ash}\nParis\n${errors}\n${tests}\n${people}`, // Headings first
+    `${birch}\n${ash}\n- ${errors}\n- ${tests}\n- ${people}`, // Headings first
+    `${birch}\nLondon\n${ash}\nParis\n${errors}\n${tests}\n${people}`, // A column of headings, then the column beside it
     `${birch}\n${ash}\n- ${errors}\n- ${people}\n- ${tests}`, // Two columns, row by row
-    `${ash}\n- ${people}\n- ${errors}\n${birch}\n- ${tests}\n${ash}`, // A heading twice
+    `- ${errors}\n- ${tests}\n- ${people}\n${birch}\n${ash}`, // Everything before the first heading
   ]) assert.deepEqual(await read(text, answer), { work: answer, dropped: 0 }, text);
+  // A title inside another line is no heading, so it does not cut that line or end the work above it.
+  for (const [text, answer] of [
+    [`Founder\n- ${tests}\n${birch}\n- Worked with the Founder on prices.\n- ${errors}`, { Founder: [tests], [birch]: ["Worked with the Founder on prices.", errors] }],
+    [`Consultant\n- ${tests}\n${birch}\n- Hired a Consultant and saved 20%.\n- Consultant fees fell by half.\n${ash}\n- ${people}`,
+      { Consultant: [tests], [birch]: ["Hired a Consultant and saved 20%.", "Consultant fees fell by half."], [ash]: [people] }],
+    [`Taylor Lake · Product Designer\nProduct Designer\n- ${tests}\n${ash}\n- ${people}\nTaylor Lake · Product Designer\n- ${errors}`,
+      { "Product Designer": [tests], [ash]: [people, errors] }], // The top of each page
+  ] satisfies [string, Answer][]) assert.deepEqual(await read(text, answer), { work: answer, dropped: 0 }, text);
 });
 
 test("over-limit answers keep useful fields and count each omitted line", async t => {
