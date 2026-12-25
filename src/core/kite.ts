@@ -897,8 +897,8 @@ export class Kite {
     const { leads, site, agents, now } = this.#deps;
     if (!settings || !leads || !site || !unattended(settings, agents)) return null;
     const [last] = this.#db.list("client_runs", 1);
-    // Companies that waited only for the postal address don't also wait for the interval.
-    return timeOfNextRun(settings, last?.collected && settings.clients.address ? undefined : last?.at, now());
+    // Companies that waited for the postal address don't also wait for the interval.
+    return timeOfNextRun(settings, last?.waitingForAddress && settings.clients.address ? undefined : last?.at, now());
   }
 
   #blocked = (to: string) => this.#outbox.blocked({ to, kind: "pitch", sent: [] });
@@ -918,6 +918,7 @@ export class Kite {
     if (!leads || !site) throw new Error("Client finding is unavailable.");
     return findClients({
       ...this.#clientWork(settings), sources: leads(), site, notify: (title, body) => this.#notify(title, body),
+      withdraw: (id, reason) => this.#outbox.invalidate(({ kind, owner }) => kind === "pitch" && owner.id === id, reason),
     }, signal);
   }
 

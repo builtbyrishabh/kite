@@ -21,20 +21,20 @@ Mark **Payment received** yourself when the money arrives. Kite counts paid reco
 
 ## Finding clients
 
-Turn on client finding, describe your offer and add keywords. Kite then looks for companies when you ask. Set Researcher, Writer and Reviewer to automatic, and it also looks on its own, as often as it scans for jobs. This works without a job search too. Every sales email has to show your postal address. Without one, Kite only collects companies. Once you fill it in, Kite reads their websites and writes the first emails.
+Turn on client finding, describe your offer and add keywords. Kite then looks for companies when you ask. Set Researcher, Writer and Reviewer to automatic, and it also looks on its own, as often as it scans for jobs. This works without a job search too. Every sales email has to show your postal address. Without one, Kite only prepares messages to send yourself, for companies it may not email. The other companies wait and cost no start. Once you fill in the address, Kite writes to them too.
 
 Under Specialists, Researcher needs access to public pages and your profile. Writer and Reviewer also need your confirmed examples. If access is missing, Kite names it and stops before the first request.
 
 1. Kite reads public launch and hiring posts. A company needs one of your keywords in a post from the last 45 days. Kite skips excluded companies and companies in your pipeline. One domain is one company, so the app, the documentation and the jobs page of a company never lead to a second email.
 2. It reads the home page and up to four more pages of the company’s own website. No model is used up to this point. Kite holds a company if one of these is true:
    - The website may not be theirs. Its domain has to be the company’s name, or the name has to stand alone in the title or the copyright line. The domain can’t be parked or for sale.
-   - A page asks senders to leave out sales messages.
+   - A page or a post of theirs asks senders to leave out sales messages. If a later post says so, Kite also stops the emails to them that haven’t left.
    - A page points to a country that Kite doesn’t write to, or to more than one country.
    - Somebody there already got a message or refused one.
 3. Kite may email a company that passes if both of these are true. If not, it prepares a message to send yourself.
-   - The website lists a general address such as hello@ on its own domain. An address doesn’t count if its page, its heading or its own line gives it to applicants, existing clients, press or support.
-   - A line says where the company itself is, such as its address, its register entry or “We are based in Austin, Texas”. Customers, investors, events and open roles don’t count.
-4. Researcher describes one likely need. The quote for the need must appear word for word on the website, and the quote for the country must be about the company’s own address or register. Writer drafts one email and up to two follow-ups from one confirmed example. Each follow-up proposes one thing you could deliver. Reviewer checks every text. One rewrite is allowed.
+   - The website lists a general address such as hello@ on its own domain. An address doesn’t count if its page, its heading or its own line gives it to somebody else, such as applicants, existing clients, press, support or billing.
+   - A line says where the company itself is, such as its address, its register entry or “We are based in Austin, Texas”. Customers, investors, owners, parent companies, events and open roles don’t count.
+4. Researcher describes one likely need. The quote for the need must appear word for word on the website, and the quote for the country must be about the company’s own address or register. Writer drafts one email and up to two follow-ups from one confirmed example. Each follow-up adds something new, such as an open question or a smaller first step. Reviewer checks every text. One rewrite is allowed.
 5. Each email waits for your approval. Kite adds your name, headline and postal address, and tells the company how to say no.
 
 A message to send yourself passes the same checks. It has at most 80 words, no follow-ups, and ends with your name and headline. Copy it, open their contact page and send it. Then choose **I sent it**, so that Kite never emails them as well. Kite never opens a page by itself or submits a form. A message that waits for more than 14 days is written again, or closed if the company’s post is more than 45 days old.

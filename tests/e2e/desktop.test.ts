@@ -1104,8 +1104,13 @@ test("a client answer begins with the reply and decisions, and closing Add keeps
 
 test("client search explains the unsent limit and opens the missing postal address field", async t => {
   await workspace(t, store => {
-    store.put("client_runs", { id: "last", at: Date.now(), state: "completed", total: 5, sources: [], added: 0,
+    const now = Date.now(), website = "https://harbor.example.test";
+    store.put("client_runs", { id: "last", at: now, state: "completed", total: 5, sources: [], added: 0,
       ready: 0, held: 0, full: true });
+    store.put("prospects", { id: "harbor.example.test", company: "Harbor Tools", website, firstSeen: now, lastSeen: now,
+      signal: { kind: "launch", text: "Released a studio planner.", url: website, at: new Date(now).toISOString() },
+      source: { id: "demo", name: "Sample launches" }, reasons: [], score: 70, stage: "found",
+      contact: { to: "hello@harbor.example.test", page: website } });
   })(async page => {
     await button(page, "Clients").press("Enter");
     await page.getByText(/Five messages are still unsent/).waitFor();
@@ -1116,6 +1121,7 @@ test("client search explains the unsent limit and opens the missing postal addre
     });
     assert.equal(result.error, undefined);
     await button(page, "Find clients now").press("Enter");
+    await page.getByText(/^1 company waits for your postal address/).waitFor();
     await page.getByText("Add your postal address", { exact: true }).press("Enter");
     const address = page.getByLabel("Your postal address");
     await address.fill("15 Sample Street, Example City");

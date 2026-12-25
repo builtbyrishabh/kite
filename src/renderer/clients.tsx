@@ -100,8 +100,8 @@ export function Clients({ view = "all" }: { view?: string }) {
         {byHand > 0 && " and " + counted(byHand, "message") + " to send yourself"} · {last.held} held</p>}
     {last?.full && <p className="warning">Five messages are still unsent. Review them on{" "}
       <button className="link" onClick={() => go("Today")}>Today</button> before Kite looks for more companies.</p>}
-    {last?.collected && !address && <div className="warning stack">
-      <p>Add your postal address so Kite can prepare emails. You can still send messages yourself.</p>
+    {!!last?.waitingForAddress && !address && <div className="warning stack">
+      <p>{counted(last.waitingForAddress, "company waits", "companies wait")} for your postal address. Kite can email them once you add it.</p>
       <details><summary className="link">Add your postal address</summary><BeforeSending address mailbox={false}/></details>
     </div>}
     {!automatic && <p>Client searches won’t start on their own. Set Researcher, Writer and Reviewer to automatic in{" "}

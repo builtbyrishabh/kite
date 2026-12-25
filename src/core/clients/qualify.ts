@@ -72,7 +72,8 @@ const refusals = [
   new RegExp(String.raw`(?<!\b(?:we|you)(?:['’]ll| will)? )\b(?:no|not|don['’]t|never|avoid|refrain)\b(?! hesitate)[^\n.!?]{0,60}?\b` + salesMessage + String.raw`\b`, "i"),
   new RegExp(String.raw`\b(?:not|don['’]t|never|cannot|can['’]t) (?:accept|answer|consider|read|reply to|respond to|want|welcome)\b[^\n.!?]{0,40}?\b(?:` + salesMessage + String.raw`|solicitations?)\b`, "i"),
   new RegExp(String.raw`\b(?:` + salesMessage + String.raw`|solicitations?)\b[^\n.!?]{0,40}\b(?:(?:not|never) (?:be )?(?:accepted|answered|considered|permitted|read|welcome)|deleted|ignored|prohibited|unwelcome)\b`, "i"),
-  /(?<!\bwe )\b(?:do not|don['’]t|never) (?:solicit|cold[- ](?:call|e-?mail)|(?:pitch|spam) us|(?:market|sell) to)\b|\bno (?:\w+ )?(?:soliciting|solicitors?|solicitations?)\b|\bnot for (?:advertising|marketing|sales|solicitations?)\b/i,
+  /(?<!\bwe )\b(?:do not|don['’]t|never) (?:solicit|cold[- ](?:call|e-?mail)|(?:pitch|spam) us|pitch(?: [\w'’]+){1,3} to us|(?:market|sell) to)\b|\bno (?:\w+ )?(?:soliciting|solicitors?|solicitations?)\b|\bnot for (?:advertising|marketing|sales|solicitations?)\b/i,
+  /\b(?:agencies|marketers|salespeople|suppliers|vendors)\b[^\n.!?]{0,30}\b(?:avoid|don['’]t|never|not|refrain)\b[^\n.!?]{0,20}\b(?:approach|call|contact|e-?mail|messag|pitch|writ)\w*(?: to)? us\b/i,
   // France, Germany and Norway
   /\b(?:pas de|aucune?) (?:d[ée]marchage|prospection|sollicitations?)\b|\bd[ée]marchage (?:commercial )?(?:interdit|refus[ée])/i,
   /\bkeine (?:unaufgeforderte |unerwünschte )?(?:werbe\w*|werbung|akquise\w*|kaltakquise)\b/i,
@@ -131,6 +132,8 @@ const departments = /^(?:abuse|accounts?|billing|careers?|help|hr|jobs|legal|med
 
 // These words give a mailbox to somebody else.
 const limits = /\b(?:only|careers?|jobs?|hiring|join[- ]us|vacanc(?:y|ies)|applicants?|(?:current|existing) (?:clients?|customers?)|press|support)\b/i;
+// These also stand in most menus. They count as a heading, or if the line says that the address is for them.
+const topicLimits = /^(?:billing|legal|media|privacy|security)$|\b(?:billing|legal|media|privacy|security)\b(?:\s*:|[^\n.·]{0,25}\b(?:enquiries|inquiries|issues|matters|questions|requests)\b)/im;
 
 // The title of a page, the heading above an address or its own line can limit it.
 function limitedAddresses({ url, title, text, links, emails }: SitePage, id: string) {
@@ -149,8 +152,9 @@ function limitedAddresses({ url, title, text, links, emails }: SitePage, id: str
     const heading = lines.slice(start, i).filter(above => above.length <= 160 && !menu.has(above)).join("\n");
     const parts = line.split(/\s*[·|•]\s*/);
     for (const email of mailboxes.map(box => box + own).filter(email => line.includes(email))) {
-      const words = parts.filter(part => !menu.has(part) && (part.includes(email) || !part.includes("@"))).join("\n");
-      if (limits.test(heading + "\n" + words.replaceAll(email, ""))) limited.add(email);
+      const words = parts.filter(part => !menu.has(part) && (part.includes(email) || !part.includes("@"))).join(" · ");
+      const around = heading + "\n" + words.replaceAll(email, "");
+      if (limits.test(around) || topicLimits.test(around)) limited.add(email);
     }
   }
   return [...limited];
@@ -262,7 +266,7 @@ function countriesIn(text: string) {
 }
 
 // From one of these words on, a sentence is about somebody else.
-const others = /\b(?:across|clients?|customers?|for|investors?|helps?|helping|partners?|serv(?:e|es|ing)|ships?|shipping|supporting|supports|teams|trusted|users?|work(?:s|ing)? with)\b/i;
+const others = /\b(?:(?:acquired|backed|funded|owned)(?: and \w+)? by|across|clients?|customers?|for|funders?|investors?|helps?|helping|owners?|parent (?:company|firm|group|organi[sz]ation)|partners?|serv(?:e|es|ing)|ships?|shipping|supporting|supports|teams|trusted|users?|work(?:s|ing)? with)\b/i;
 const seat = /\b(?:based|headquartered|located|incorporated|registered(?: (?:business|company|office))?) (?:as|at|in|under)\b|\b(?:address|headquarters|hq|offices?)(?: (?:is|are))?(?::| at\b| in\b)/i;
 const itself = /^(?!(?:their|your)\b)(?:we\b|(?:our |the )?(?:\w+ ){0,2}(?:address|agency|company|headquarters|hq|offices?|startup|studio|team)\b|founded|established|proudly|based|headquartered|incorporated|located|registered in\b)/i;
 // "A US company based in Austin" and "US headquarters in Tampa" name the country first.

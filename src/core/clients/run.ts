@@ -10,7 +10,7 @@ import { automatic, literal } from "../specialists.ts";
 import type { Prospect } from "./model.ts";
 import { checkCountry, chooseContact, companyDomain, companyName, day, isNamed, isParked, isRunBy, pagesToRead, pause, rankSignal, readPlaces,
   refusesSales, signalDays, unknownCountry, type Places } from "./qualify.ts";
-import { answerContext, checkAccess, checkSpecialists, pitchContext, research, writeAnswer, writePitch } from "./tasks.ts";
+import { checkAccess, checkSpecialists, conversation, pitchContext, research, writeAnswer, writePitch } from "./tasks.ts";
 
 // The outbox knows who already got a first email, refused or could not be reached.
 type Blocked = (to: string) => boolean;
@@ -30,6 +30,7 @@ interface Search extends Work {
   sources: LeadSource[];
   site: SiteReader;
   notify: (title: string, body: string) => void;
+  withdraw: (id: string, reason: string) => void; // Stops every open sales email to this company
 }
 
 const parallel = 3;
@@ -95,7 +96,8 @@ function saveLeads({ store, settings, now }: Work, leads: Found[], run: ClientRu
     const fit = rankSignal(signal, settings.clients, at);
     const previous = known.get(id);
     if (!previous && (!fit || skip(company, id) || names.has(companyName(company)))) continue;
-    const newer = !previous || previous.stage === "found" && fit && Date.parse(signal.at) > Date.parse(previous.signal.at);
+    // A post that refuses sales messages stays with the company.
+    const newer = !previous || refusesSales(signal.text) || previous.stage === "found" && fit && Date.parse(signal.at) > Date.parse(previous.signal.at);
     const next: Prospect = {
       ...(previous ?? { id, company, website: home, firstSeen: at, stage: "found", signal, source, score: 0, reasons: [] }),
       lastSeen: at, ...(newer ? { signal, source, ...fit } : {}),
@@ -104,6 +106,21 @@ function saveLeads({ store, settings, now }: Work, leads: Found[], run: ClientRu
     known.set(id, next);
     names.add(companyName(company));
     store.put("prospects", next);
+  }
+}
+
+const refusal = "This company asks not to receive sales messages.";
+
+// Any post can say so, also after Kite wrote. An application to this company or an answer to a person there may still go out.
+function respectRefusals({ store, withdraw }: Search, run: ClientRun) {
+  for (const prospect of store.list("prospects")) {
+    const { id, stage, signal } = prospect;
+    if (!refusesSales(signal.text)) continue;
+    if (stage === "found" || stage === "drafting" || stage === "ready") {
+      store.put("prospects", { ...rewritten(prospect), stage: "held", held: refusal });
+      run.held++;
+    }
+    withdraw(id, refusal);
   }
 }
 
@@ -139,9 +156,15 @@ function byRank(a: Prospect, b: Prospect) {
   return Number(b.stage === "drafting") - Number(a.stage === "drafting") || Number(!!a.attempts) - Number(!!b.attempts) || b.score - a.score;
 }
 
+// A checked company that Kite may email. Every sales email has to show the postal address, so without one it isn't read again.
+function waitsForAddress({ clients }: Settings, { stage, contact }: Prospect) {
+  return !clients.address && stage === "found" && !!contact && "to" in contact;
+}
+
 function candidates({ store, settings, now }: Work) {
   return store.list("prospects").flatMap(prospect => {
     if (prospect.stage === "drafting") return [prospect];
+    if (waitsForAddress(settings, prospect)) return [];
     const fit = rankSignal(prospect.signal, settings.clients, now());
     return prospect.stage === "found" && fit && !((prospect.retryAt ?? 0) > now()) ? [{ ...prospect, ...fit }] : [];
   }).sort((a, b) => byRank(a, b) || a.id.localeCompare(b.id)).slice(0, passLimit);
@@ -159,8 +182,8 @@ interface Site {
 
 // Every rule that needs no model. A held company keeps the page where the user can write to it.
 async function check({ store, blocked }: Work, prospect: Prospect, pages: SitePage[]): Promise<Site | Pick<Prospect, "contact" | "held">> {
-  const { id, company, signal } = prospect;
-  let theirs = isNamed(prospect, pages[0]!.title), refused = refusesSales(signal.text);
+  const { id, company } = prospect;
+  let theirs = isNamed(prospect, pages[0]!.title), refused = false;
   for (const { title, text } of pages) {
     await pause();
     if (isParked(title + "\n" + text)) return { held: "This website’s domain is parked or for sale." };
@@ -168,7 +191,7 @@ async function check({ store, blocked }: Work, prospect: Prospect, pages: SitePa
     refused ||= refusesSales(title + "\n" + text);
   }
   if (!theirs) return { held: `Kite couldn’t confirm that this website belongs to ${company}.` };
-  if (refused) return { held: "This company asks not to receive sales messages." };
+  if (refused) return { held: refusal };
   const { address, form, manual } = await chooseContact(id, pages);
   const contact = address ?? form;
   if (contacted(store, id) || (address && blocked(address.to))) return { contact, held: alreadyWritten };
@@ -176,6 +199,11 @@ async function check({ store, blocked }: Work, prospect: Prospect, pages: SitePa
   const country = checkCountry(id, places);
   if (country.held) return { contact, held: country.held };
   return { pages, places, contact, form, manual: manual ?? country.manual };
+}
+
+// With a reason to leave the message to the user, it goes to the page that helps most instead of an address.
+function route({ contact, form }: Site, manual?: string) {
+  return { manual, contact: manual ? form : contact };
 }
 
 // Reads the website and checks it. Only begin() takes one of today's starts.
@@ -196,9 +224,9 @@ async function inspect(work: Search, prospect: Prospect, signal: AbortSignal) {
   advance(store, id, stage, { stage: "held", manual: undefined, ...result });
 }
 
-function begin({ store, now }: Work, { id, stage, attempts = [] }: Prospect, { contact, form, manual }: Site) {
+function begin({ store, now }: Work, { id, stage, attempts = [] }: Prospect, site: Site) {
   const started = stage === "drafting" ? {} : { research: undefined, country: undefined, attempts: [...attempts, now()] };
-  return advance(store, id, stage, { ...started, stage: "drafting", manual, contact: manual ? form : contact });
+  return advance(store, id, stage, { ...started, stage: "drafting", ...route(site, site.manual) });
 }
 
 async function understand({ store, settings, agents, progress, activity, now }: Work, prospect: Prospect, site: Site, signal: AbortSignal) {
@@ -211,10 +239,10 @@ async function understand({ store, settings, agents, progress, activity, now }: 
   }
   const { need, quote, page, claim } = result;
   const country = claim ? checkCountry(id, site.places, claim) : { manual: unknownCountry };
-  const { held } = country, manual = site.manual ?? country.manual;
+  const { held } = country;
   activity("Researcher", company + " · " + (held ?? need), false, "researcher");
   const next = advance(store, id, "drafting", { research: { need, quote, page, at: now() }, country: claim,
-    ...held ? { stage: "held", held, manual: undefined } : { manual, contact: manual ? site.form : site.contact } });
+    ...held ? { stage: "held", held, manual: undefined } : route(site, site.manual ?? country.manual) });
   if (!held) return next;
 }
 
@@ -283,6 +311,10 @@ async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
         checking += fresh;
         try {
           const site = next.site ?? await inspect(work, prospect, signal);
+          if (site && !site.manual && !settings.clients.address) {
+            advance(store, id, prospect.stage, { stage: "found", ...route(site) });
+            continue;
+          }
           // At equal rank, a company that Kite can email comes first.
           const others = waiting.findIndex(other => byRank(prospect, other.prospect));
           const position = others < 0 ? waiting.length : others;
@@ -320,10 +352,10 @@ async function pursue(work: Search, run: ClientRun, signal: AbortSignal) {
 }
 
 function checkSetup(settings: Settings, agents: AgentProvider[]) {
-  const { enabled, offer, keywords, address } = settings.clients;
+  const { enabled, offer, keywords } = settings.clients;
   if (!enabled) throw new Error("Turn on client finding first.");
   if (!offer || !keywords.length) throw new Error("Describe your offer and add keywords before looking for clients.");
-  if (address) checkSpecialists(settings, agents);
+  checkSpecialists(settings, agents);
 }
 
 // Whether a pass may start without the user asking for it. An unfinished setup waits quietly.
@@ -341,7 +373,8 @@ export async function findClients(work: Search, signal: AbortSignal) {
   const { store, settings, agents, sources, now, progress, activity, notify } = work;
   checkSetup(settings, agents);
   const [previous] = store.list("client_runs", 1);
-  const run: ClientRun = { id: crypto.randomUUID(), at: now(), state: "running", sources: [], total: 0, added: 0, ready: 0, held: 0 };
+  const countWaiting = () => store.list("prospects").filter(prospect => waitsForAddress(settings, prospect)).length || undefined;
+  const run: ClientRun = { id: crypto.randomUUID(), at: now(), state: "running", sources: [], total: 0, added: 0, ready: 0, held: 0, waitingForAddress: countWaiting() };
   store.put("client_runs", run);
   try {
     progress("Scout is looking for companies", "scout");
@@ -351,19 +384,13 @@ export async function findClients(work: Search, signal: AbortSignal) {
     store.atomic(() => {
       recover(work);
       saveLeads(work, leads, run);
+      respectRefusals(work, run);
       store.put("client_runs", run);
     });
-    if (settings.clients.address) {
-      await pursue(work, run, signal);
-      run.full = unsent(work) >= unsentLimit;
-      if (run.full && !previous?.full) {
-        activity("Enough messages are waiting", "Kite looks further once fewer than five are unsent.", false, "scout");
-      }
-    } else {
-      run.collected = true;
-      if (!store.list("client_runs").some(({ id, collected }) => collected && id !== run.id)) {
-        activity("Your postal address is missing", "Kite writes the first emails once you fill it in. Every sales email has to show it.", false, "scout");
-      }
+    await pursue(work, run, signal);
+    run.full = unsent(work) >= unsentLimit;
+    if (run.full && !previous?.full) {
+      activity("Enough messages are waiting", "Kite looks further once fewer than five are unsent.", false, "scout");
     }
     run.state = failed ? "partial" : "completed";
   } catch (error) {
@@ -372,12 +399,16 @@ export async function findClients(work: Search, signal: AbortSignal) {
   } finally {
     // Messages that passed before a stop still wait for the user.
     run.finished = now();
+    run.waitingForAddress = countWaiting();
     const { byHand = 0 } = run;
     const count = (messages: number, noun: string, rest: string) => messages ? [`${messages} ${noun}${messages === 1 ? " is" : "s are"} ready ${rest}.`] : [];
     const title = [...count(run.ready - byHand, "email", "for your approval"), ...count(byHand, "message", "to send yourself")].join(" ");
     const body = "Check the recipients and texts in Kite. Nothing is sent before you approve it.";
     store.atomic(() => {
       store.put("client_runs", run);
+      if (run.waitingForAddress && !previous?.waitingForAddress) {
+        activity("Your postal address is missing", "Kite emails some companies only once you fill it in. Every sales email has to show it.", false, "scout");
+      }
       if (run.ready) store.put("notices", { id: crypto.randomUUID(), at: now(), title, body, opportunityIds: [], read: false });
       activity(`Checked ${run.total} companies`, `${run.added} new · ${run.ready} ready · ${run.held} held`, run.state !== "completed", "scout");
     });
@@ -475,7 +506,7 @@ export function clientContext(store: Store, { kind, owner }: Outgoing) {
   const pitch = prospect?.outgoing && store.get("outbox", prospect.outgoing);
   if (!settings || !prospect || !pitch) throw new Error("This company is no longer available.");
   checkAccess(settings, "reviewer");
-  return kind === "pitch" ? pitchContext(prospect, settings) : answerContext(prospect.reply?.text ?? "", pitch, settings);
+  return kind === "pitch" ? pitchContext(prospect, settings) : conversation(prospect.reply?.text ?? "", pitch, settings).context;
 }
 
 function tryAgain(store: Store, prospect: Prospect, blocked: Blocked) {
