@@ -21,18 +21,31 @@ Mark **Payment received** yourself when the money arrives. Kite counts paid reco
 
 ## Finding clients
 
-Turn on client finding, describe your offer, add keywords and enter your postal address. Kite then looks for companies after each scan, or when you ask. For runs after a scan, set Researcher, Writer and Reviewer to automatic.
+Turn on client finding, describe your offer and add keywords. Kite then looks for companies when you ask. Set Researcher, Writer and Reviewer to automatic, and it also looks on its own, as often as it scans for jobs. This works without a job search too. Every sales email has to show your postal address. Without one, Kite only prepares messages to send yourself, for companies it may not email. The other companies wait and cost no start. Once you fill in the address, Kite writes to them too.
 
-1. Kite reads public launch and hiring posts. A company needs one of your keywords in a post from the last 45 days. Kite skips excluded companies and companies in your pipeline.
-2. It reads the home page and up to four more pages of the company’s own website. A company is held if it already got an email or refused one, or if its pages can’t be read, don’t show its name, ask for no sales messages, list no general address such as hello@ or name a country that Kite doesn’t email. No model is used up to this point.
-3. Researcher describes one likely need. The quotes for the need and the country must appear word for word on the website. Writer drafts one email and up to two follow-ups from one confirmed example. Reviewer checks the complete text. One rewrite is allowed.
-4. Each email waits for your approval. Kite adds your name, headline and postal address, and tells the company how to say no.
+Under Specialists, Researcher needs access to public pages and your profile. Writer and Reviewer also need your confirmed examples. If access is missing, Kite names it and stops before the first request.
 
-Kite starts up to five companies in 24 hours, three by default. A failed attempt counts. A company held before the research does not. A held company shows the reason and a page to open, so you can write to them yourself.
+1. Kite reads public launch and hiring posts. A company needs one of your keywords in a post from the last 45 days. Kite skips excluded companies and companies in your pipeline. One domain is one company, so the app, the documentation and the jobs page of a company never lead to a second email.
+2. It reads the home page and up to four more pages of the company’s own website. No model is used up to this point. Kite holds a company if one of these is true:
+   - The website may not be theirs. Its domain has to be the company’s name, or the name has to stand alone in the title or the copyright line. The domain can’t be parked or for sale.
+   - A page or a post of theirs asks senders to leave out sales messages. If a later post says so, Kite also stops the emails to them that haven’t left.
+   - A page points to a country that Kite doesn’t write to, or to more than one country.
+   - Somebody there already got a message or refused one.
+3. Kite may email a company that passes if both of these are true. If not, it prepares a message to send yourself.
+   - The website lists a general address such as hello@ on its own domain. An address doesn’t count if its page, its heading or its own line gives it to somebody else, such as applicants, existing clients, press, support or billing.
+   - A line says where the company itself is, such as its address, its register entry or “We are based in Austin, Texas”. Customers, investors, owners, parent companies, events and open roles don’t count.
+4. Researcher describes one likely need. The quote for the need must appear word for word on the website, and the quote for the country must be about the company’s own address or register. Writer drafts one email and up to two follow-ups from one confirmed example. Each follow-up adds something new, such as an open question or a smaller first step. Reviewer checks every text. One rewrite is allowed.
+5. Each email waits for your approval. Kite adds your name, headline and postal address, and tells the company how to say no.
 
-Kite emails companies in the United States, Canada, New Zealand, Ireland, France, Finland and Norway. In the United Kingdom, the website must show that the company is Ltd, PLC or LLP. The [rules and their sources](../src/core/clients/qualify.ts) are not legal advice. Check the law that applies to you.
+A message to send yourself passes the same checks. It has at most 80 words, no follow-ups, and ends with your name and headline. Copy it, open their contact page and send it. Then choose **I sent it**, so that Kite never emails them as well. Kite never opens a page by itself or submits a form. A message that waits for more than 14 days is written again, or closed if the company’s post is more than 45 days old.
 
-Any reply, including an automatic acknowledgment, ends the follow-ups. Kite keeps checking the thread for 30 days after the last email it sent. When a person replies, Writer drafts an answer and lists prices, dates and other decisions for you. The answer goes to the person who replied and waits for your approval. If the sender uses another company’s domain or a different public mailbox, check both addresses in the warning. A newer message from a person stops the queued answer. An automatic acknowledgment leaves it in place. If Kite can’t draft one, answer in Gmail. Mark a company as won or closed to stop every email that hasn’t left.
+Kite starts up to five companies in 24 hours, three by default. At equal score, companies that Kite can email come first. A failed attempt counts. A company held before the research does not. Kite starts no further company while five or more messages are unsent. This counts emails and answers that wait for your approval, approved emails, follow-ups that are due and messages to send yourself. A held company shows the reason and a page to open, so you can write to them yourself.
+
+If the home, contact or legal page can’t be read or a specialist fails, Kite tries again a day later. After a second failure it holds the company. **Try again** starts over at any time, unless Kite is working on the company or its email waits for you. Kite closes a company it hasn’t started when its post is more than 45 days old.
+
+Kite emails companies in the United States, Canada, New Zealand, Ireland, France and Norway. In the United Kingdom, the website must show that the company is Ltd, PLC or LLP. The [rules and their sources](../src/core/clients/qualify.ts) are not legal advice. Check the law that applies to you.
+
+Any reply, including an automatic acknowledgment, ends the follow-ups. Kite keeps checking the thread for 30 days after the last email it sent. When a person replies, Writer drafts an answer and lists prices, dates and other decisions for you. The answer goes to the person who replied and waits for your approval. If the sender uses another company’s domain or a different public mailbox, check both addresses in the warning. A newer message from a person stops the queued answer. An automatic acknowledgment leaves it in place. Spam or an unclear delivery report also ends the follow-ups. It doesn’t count as a reply. Activity asks you to check it in Gmail. If they ask when you are available, the answer says that you will confirm it. If Kite can’t draft one, it tries again an hour later and then leaves the answer to you in Gmail. Mark a company as won or closed to stop every email that hasn’t left.
 
 ## Gmail
 

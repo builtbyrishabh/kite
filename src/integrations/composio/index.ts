@@ -136,7 +136,7 @@ function deliveryStatus(message: Metadata) {
       /^(?:action: *(?:delayed|delivered|relayed|expanded)\b|status: *[24]\.|delivery incomplete\b)/im.test(body)) return "acknowledged";
   if (failedSubject.test(subject) ||
       /^(?:status: *|5\d\d +)5\.\d+\.\d+\b/im.test(body)) return "bounced";
-  return "reply";
+  return "unclear";
 }
 
 const noReply = /^(?:no-?|donot)reply@/i;
@@ -151,7 +151,7 @@ function inbound(message: Metadata, text: string, subject: string, automated: bo
   return "reply";
 }
 
-const priority: ThreadStatus[] = ["bounced", "optout", "declined", "reply", "screening", "acknowledged", "none"];
+const priority: ThreadStatus[] = ["bounced", "optout", "declined", "reply", "screening", "unclear", "acknowledged", "none"];
 
 type ThreadScan = { state: ThreadState; complete: boolean; remaining: number };
 
@@ -168,7 +168,7 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     scan.remaining -= Math.min(messageLimit, message.messageText?.length ?? 0);
     if (scan.remaining < 0) return;
     const spam = message.labelIds.includes("SPAM");
-    const delivery = spam ? "reply" : system ? deliveryStatus(message) : undefined;
+    const delivery = spam ? "unclear" : system ? deliveryStatus(message) : undefined;
     if (!delivery && message.messageText == null) throw new Error("Thread unavailable.");
     const text = delivery ? "" : replyText(message.messageText!);
     const subject = subjectOf(message);

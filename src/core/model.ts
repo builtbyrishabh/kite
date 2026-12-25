@@ -119,7 +119,7 @@ export function initialSettings(provider: string, sample: boolean): Settings {
   return {
     clients: sample ? {
       ...defaultClients(), enabled: true, offer: "I build AI search tools and dashboards for software teams.",
-      keywords: ["TypeScript", "AI", "Next.js"], address: "42 Kite Lane, Example City, IN 000000",
+      keywords: ["TypeScript", "AI", "Next.js"], address: "42 Kite Lane, Example City, IN 000000", perDay: 4,
     } : defaultClients(),
     boards: [], communities: sample ? ["forhire", "remotejobs"] : [],
     profile: {
@@ -191,7 +191,7 @@ export interface Opportunity extends Listing {
   matches: Fit[];
   stage: Stage;
   stageAt: number;
-  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean; checkWarned?: boolean };
+  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean; unclear?: boolean; checkWarned?: boolean };
   saved: boolean;
   notes: string;
   contact?: { name: string; role: string; url: string; confirmedAt: number };
@@ -251,7 +251,10 @@ export type Conversation = {
 export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sources" | "total" | "added"> {
   id: string;
   ready: number;
+  byHand?: number; // Of the ready ones, messages that the user sends
   held: number;
+  full?: boolean; // So many emails were unsent that no further company was started
+  waitingForAddress?: number; // Companies that Kite emails once the user fills in the postal address
 }
 
 export type Snapshot = {

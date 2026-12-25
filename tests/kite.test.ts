@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
 import { Kite, type Dependencies } from "../src/core/kite.ts";
 import { initialSettings, readSettings } from "../src/core/model.ts";
-import type { AgentProvider, JobSource, Listing, MailAdapter } from "../src/core/ports.ts";
+import type { AgentProvider, JobSource, Listing, MailAdapter, ThreadState } from "../src/core/ports.ts";
 import { Store } from "../src/storage/store.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
@@ -632,6 +632,35 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
   f.advance(1);
   await f.app.tick();
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
+});
+
+test("spam in an application's thread is reported once and a person's answer still counts later", async t => {
+  const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
+  let state: ThreadState = { status: "acknowledged" };
+  const f = setup(t, { mailboxId: "account", recipient: "me@example.test",
+    sources: () => [{ id: "hn-hiring", name: "Hiring", website: role.url, async fetch() { return [listing]; }, async verify() { return listing; } }],
+    mail: { ...createComposio(), mode: "live",
+      async sendOutreach() { return { id: "abc", threadId: "def" }; }, async readThread() { return state; }, async deliveryFailures() { return new Set(); },
+    },
+    async renderLetter() { return samplePDF(); },
+  });
+  await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
+  await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
+  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "scan" });
+  await f.approveAndSend();
+  const read = async () => { f.advance(1); await f.app.tick(); };
+  await read();
+  state = { status: "unclear" };
+  await read();
+  await read();
+  const lines = () => f.state.activity.filter(({ title }) => title === "Check a conversation").map(({ detail }) => detail);
+  assert.deepEqual(lines(), [`Something arrived in the conversation with ${listing.company} that doesn't look like a person's answer. ` +
+    "Kite stopped the follow-ups. Check it in Gmail, including Spam."]);
+  assert.deepEqual([f.state.jobs[0]?.stage, f.state.outbox[0]?.state], ["applied", "done"]);
+  state = { status: "screening", latest: { id: "person", from: "jobs@example.test", at: Date.now(), text: "Please schedule an interview." } };
+  await read();
+  assert.deepEqual([f.state.jobs[0]?.stage, lines().length], ["screening", 1]);
 });
 
 test("a repost cannot trigger email for a role the candidate dismissed", async t => {
