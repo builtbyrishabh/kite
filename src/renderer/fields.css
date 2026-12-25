@@ -20,5 +20,8 @@ fieldset.choices .choice { flex: 1 1 150px; margin: 0; }
 .proof small { grid-column: 2 / -1; padding-left: 12px; }
 .proof .icon { margin-top: 6px; }
 .proof:has(input:not(:checked)) textarea { color: var(--muted); }
+.found { display: grid; justify-items: start; gap: 7px; padding: 12px 14px; border: 1px dashed #aec4d4; border-radius: 9px; }
+.found ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.found .terms { display: flex; flex-wrap: wrap; column-gap: 30px; }
 .source-text { max-height: 40vh; overflow: auto; margin: 7px 0 0; padding: 12px 14px 12px 46px; border: 1px solid var(--rule); border-radius: 9px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .source-text li::marker { color: var(--muted); }

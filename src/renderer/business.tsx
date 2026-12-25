@@ -1,7 +1,7 @@
 import { createContext, use, useId, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowUp, Plus, Trash2 } from "lucide-react";
-import { changeExample, lines, type Business, type Example, type Job } from "./business-draft.ts";
+import { addFound, addWaiting, changeExample, lines, waitingAt, waitingIn, type Business, type Example, type Job, type Listed } from "./business-draft.ts";
 import { CountrySelect, Field, Input, ListProblem, TextArea, type Problems } from "./fields.tsx";
 
 type Form = {
@@ -39,6 +39,29 @@ function useText(field: TextField) {
   };
 }
 
+// What an update found stays below its field until the person adds it.
+function Found({ items, thing, add }: { items: string[]; thing: string; add: () => void }) {
+  return items.length > 0 && <div className="found">
+    <small>In your text, not added yet:</small>
+    <ul className={thing === "line" ? undefined : "terms"}>{items.map(item => <li key={item}>{item}</li>)}</ul>
+    <button type="button" className="button" onClick={event => {
+      event.currentTarget.parentElement?.previousElementSibling?.querySelector("textarea")?.focus(); // This button goes with the list
+      add();
+    }}><Plus size={15}/>Add {items.length === 1 ? `this ${thing}` : `these ${items.length} ${thing}s`}</button>
+  </div>;
+}
+
+function FoundIn({ field, thing }: { field: Listed; thing: string }) {
+  const { business, edit } = useForm();
+  return <Found items={waitingIn(business, field)} thing={thing} add={() => edit(addFound(business, field))}/>;
+}
+
+export function ResumeName() {
+  const { business: { resumeName }, edit } = useForm();
+  return resumeName && <small>Last résumé read: {resumeName}. Kite keeps only the name of the file. <button type="button" className="link"
+    onClick={() => edit({ resumeName: "" })}>Remove filename</button></small>;
+}
+
 export function About() {
   const name = useText("name"), country = useText("country"), years = useText("years"), headline = useText("headline");
   return <>
@@ -62,17 +85,23 @@ export function Offer() {
 
 export function Skills() {
   const { problem, control } = useText("skills");
-  return <Field label="Skills" problem={problem} hint="Separate them with commas.">
-    <TextArea rows={2} placeholder="e.g. Figma, UX research, Webflow" {...control}/>
-  </Field>;
+  return <>
+    <Field label="Skills" problem={problem} hint="Separate them with commas.">
+      <TextArea rows={2} placeholder="e.g. Figma, UX research, Webflow" {...control}/>
+    </Field>
+    <FoundIn field="skills" thing="skill"/>
+  </>;
 }
 
 export function Keywords() {
   const { problem, control } = useText("keywords");
-  return <Field label="Words that show a company may need you" problem={problem}
-    hint="Kite picks a company only when its public news or posts share at least one of them. Separate them with commas.">
-    <TextArea rows={2} placeholder="e.g. Shopify, checkout, redesign" {...control}/>
-  </Field>;
+  return <>
+    <Field label="Words that show a company may need you" problem={problem}
+      hint="Kite picks a company only when its public news or posts share at least one of them. Separate them with commas.">
+      <TextArea rows={2} placeholder="e.g. Shopify, checkout, redesign" {...control}/>
+    </Field>
+    <FoundIn field="keywords" thing="word"/>
+  </>;
 }
 
 export function PerDay() {
@@ -150,7 +179,8 @@ export function Examples() {
 }
 
 function JobRow({ job, index }: { job: Job; index: number }) {
-  const { business: { jobs, examples }, problems, edit } = useForm();
+  const { business, problems, edit } = useForm();
+  const { jobs, examples } = business;
   const waiting = examples.filter(row => !row.use && row.out?.some(place => place.job === job.id)).length;
   const change = (next: Partial<Job>) => edit({ jobs: jobs.map(other => other === job ? { ...job, ...next } : other) });
   return <fieldset className="stack" id={"job " + job.id}><legend>Role {index + 1}</legend>
@@ -163,6 +193,7 @@ function JobRow({ job, index }: { job: Job; index: number }) {
     ].filter(Boolean).join(" ")}>
       <TextArea rows={2} value={job.bullets} onChange={e => change({ bullets: e.target.value, emptied: undefined })}/>
     </Field>
+    <Found items={waitingAt(business, job)} thing="line" add={() => change(addWaiting(business, job))}/>
     <div className="inline">
       {index > 0 && <button type="button" className="link" aria-label={`Move role ${index + 1} up`}
         onClick={() => edit({ jobs: jobs.toSpliced(index - 1, 2, job, jobs[index - 1]!) })}><ArrowUp size={14}/>Move up</button>}
@@ -177,10 +208,11 @@ function JobRow({ job, index }: { job: Job; index: number }) {
 }
 
 export function WorkHistory() {
-  const { business: { jobs, examples }, problems, edit, suggested } = useForm();
-  // On a first card, a line that stands nowhere else must not hide in a closed part.
-  const [open] = useState(() => !!suggested && jobs.some(job => lines(job.bullets).some(line => !examples.some(row => row.text === line))));
+  const { business: { jobs, sources, waiting }, problems, edit } = useForm();
   const contact = useText("contact"), education = useText("education");
+  // Whatever a reading put here must not hide in a closed part. It then stays open, also when the person empties it.
+  const [open, setOpen] = useState(false);
+  if (!open && sources.length && (jobs.length || education.control.value || waiting.education.length)) setOpen(true);
   const out = jobs.filter(job => job.emptied).length;
   function add() {
     const id = crypto.randomUUID();
@@ -197,6 +229,7 @@ export function WorkHistory() {
       <Field label="Education" hint="Up to four lines." problem={education.problem}>
         <TextArea rows={2} placeholder="Degree · Institution · Year" {...education.control}/>
       </Field>
+      <FoundIn field="education" thing="line"/>
       <Field label="Contact line on the CV" problem={contact.problem} hint="Kite adds this to the PDF on your device. No specialist sees it.">
         <Input autoComplete="off" placeholder="Email · Location · Portfolio" {...contact.control}/>
       </Field>

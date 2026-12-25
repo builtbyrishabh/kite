@@ -11,8 +11,10 @@ export interface Example {
 }
 export interface Job {
   id: string; heading: string; bullets: string;
+  waiting?: string[]; // What an update found for this role. It enters when the person adds it.
   emptied?: true; // Its last line went out with an example
 }
+export type Listed = "skills" | "keywords" | "education";
 export interface Source { name: string; text: string; file?: true }
 
 // A business as its form holds it. Lists are the text someone types. What stands in the last line helps to check
@@ -21,13 +23,16 @@ export interface Business {
   name: string; country: string; years: string; headline: string; skills: string;
   offer: string; keywords: string; clients: boolean; perDay: string; address: string;
   examples: Example[]; jobs: Job[]; education: string; contact: string; excludedCompanies: string; resumeName: string;
-  sources: Source[]; note: string; seen: string[]; // Seen: each line that stood here. The person took out what is missing now.
+  sources: Source[]; note: string; waiting: Record<Listed, string[]>;
+  seen: string[]; // Seen: each line that stood here. The person took out what is missing now.
 }
 
 const flat = (text: string) => text.trim().replace(/\s+/g, " ");
 const unique = (rows: string[]) => [...new Set(rows.map(flat).filter(Boolean))];
 export const values = (text: string) => unique(text.split(/[\n,]/));
 export const lines = (text: string) => unique(text.split("\n"));
+const split: Record<Listed, (text: string) => string[]> = { skills: values, keywords: values, education: lines };
+const nothing: Business["waiting"] = { skills: [], keywords: [], education: [] };
 
 function jobRows(jobs: Proposal["cv"]["experience"]): Job[] {
   return jobs.map(({ heading, bullets }, i) => ({
@@ -44,14 +49,14 @@ export function fromSettings({ profile, clients }: Pick<Settings, "profile" | "c
     examples: unique(profile.evidence).map(text => ({ id: text, text, use: true })),
     jobs: jobRows(cv?.experience ?? []),
     education: cv?.education.join("\n") ?? "", contact: cv?.contact ?? "", excludedCompanies: profile.excludedCompanies.join("\n"),
-    sources: [], note: "", seen: [...profile.evidence, ...cv?.experience.flatMap(job => job.bullets) ?? []].map(flat),
+    sources: [], note: "", waiting: nothing, seen: [...profile.evidence, ...cv?.experience.flatMap(job => job.bullets) ?? []].map(flat),
   };
 }
 
 export const blank: Business = {
   name: "", country: "", years: "", headline: "", skills: "", offer: "", keywords: "", examples: [], jobs: [],
   education: "", contact: "", excludedCompanies: "", resumeName: "", clients: true, perDay: String(defaultClients().perDay), address: "",
-  sources: [], note: "", seen: [],
+  sources: [], note: "", waiting: nothing, seen: [],
 };
 
 // Where an excerpt begins. A reading joins wrapped lines, so the search ignores line ends.
@@ -108,7 +113,13 @@ export function changeExample(business: Business, row: Example, change?: Partial
 }
 
 const allLines = ({ examples, jobs }: Pick<Business, "examples" | "jobs">) =>
-  unique([...examples.flatMap(row => [row.id, row.text]), ...jobs.flatMap(job => lines(job.bullets))]);
+  unique([...examples.flatMap(row => [row.id, row.text]), ...jobs.flatMap(job => [...lines(job.bullets), ...job.waiting ?? []])]);
+
+// The lines of examples that are not ticked. They return with their tick and never on their own.
+function withheld(examples: Example[]) {
+  const shown = new Set(examples.filter(row => row.use).map(row => flat(row.text)));
+  return new Set(examples.map(row => flat(row.text)).filter(line => !shown.has(line)));
+}
 
 // Three versions of one list: what stands there, what the last reading put there, and what the new one found.
 // Whatever the person added or changed stays, and what they took out does not return.
@@ -143,8 +154,7 @@ function mergeJobs(current: Business, previous: Job[], next: Job[], removed: Set
   });
 }
 
-// Use a new reading without losing what the person typed or confirmed since the previous one.
-export function merge(current: Business, previous: Business, next: Business): Business {
+function combine(current: Business, previous: Business, next: Business): Business {
   const newer = (field: "name" | "years" | "headline" | "offer") =>
     current[field] === previous[field] ? next[field] : current[field];
   const items = (field: "skills" | "keywords") => mergeItems(values, current[field], previous[field], next[field]).join(", ");
@@ -160,20 +170,39 @@ export function merge(current: Business, previous: Business, next: Business): Bu
     resumeName: next.resumeName || (current.resumeName === previous.resumeName ? "" : current.resumeName),
   };
   merged.seen = [...removed, ...allLines(merged)];
-  // The reading can bring back a line that an unticked example keeps out.
+  return merged;
+}
+
+// A reading can bring back a line that an unticked example keeps out.
+function takeOut(merged: Business): Business {
   return merged.examples.filter(row => !row.use).reduce((business, row) => {
     const back = new Set(business.jobs.filter(job => lines(job.bullets).includes(flat(row.text))).map(job => job.id));
     return { ...business, ...changeExample(business, { ...row, out: row.out?.filter(place => !back.has(place.job)) }, {}) };
   }, merged);
 }
 
-const added = (split: (text: string) => string[], before: string, after: string) => {
-  const known = split(before);
-  return split(after).filter(item => !known.includes(item));
-};
+// Use a new reading without losing what the person typed or confirmed since the previous one.
+export function merge(current: Business, previous: Business, next: Business): Business {
+  return takeOut(combine(current, previous, next));
+}
+
+const without = (items: string[], known: string[]) => items.filter(item => !known.includes(item));
 const several = (count: number, thing: string) => `${count} ${thing}${count === 1 ? "" : "s"}`;
 
-// What saving the form would add to the saved business, down to each line of work.
+// What an update found and the person has not added yet.
+export const waitingAt = ({ examples }: Business, job: Job) =>
+  without(job.waiting ?? [], [...lines(job.bullets), ...withheld(examples)]);
+export const waitingIn = (business: Business, field: Listed) => without(business.waiting[field], split[field](business[field]));
+
+export function addWaiting(business: Business, job: Job): Job {
+  return { ...job, bullets: [...lines(job.bullets), ...waitingAt(business, job)].join("\n"), waiting: undefined, emptied: undefined };
+}
+export function addFound(business: Business, field: Listed): Partial<Business> {
+  const items = [...split[field](business[field]), ...waitingIn(business, field)];
+  return { [field]: items.join(field === "education" ? "\n" : ", ") };
+}
+
+// What saving the form would add to the saved business, down to each line of work, and what waits for the person.
 export function whatIsNew(saved: Business, form: Business): { text: string; lines?: string[] }[] {
   const examples = form.examples.filter(row => !saved.examples.some(known => known.id === row.id));
   const news = (label: string, items: string[]) => items.length ? [{ text: `${label}: ${items.join(", ")}` }] : [];
@@ -185,22 +214,37 @@ export function whatIsNew(saved: Business, form: Business): { text: string; line
       const known = saved.jobs.find(row => row.id === job.id);
       const text = `${known ? "New under" : "New role:"} ${job.heading}`;
       const waiting = examples.filter(row => !row.use && row.out?.some(place => place.job === job.id)).map(row => flat(row.text));
-      return [{ text, lines: added(lines, known?.bullets ?? "", job.bullets) }, { text: text + " (only if you tick the examples)", lines: waiting }]
-        .filter(row => row.lines.length);
+      return [
+        { text, lines: without(lines(job.bullets), lines(known?.bullets ?? "")) },
+        { text: text + " (only if you tick the examples)", lines: waiting },
+        { text: text + " (only if you add the lines there)", lines: waitingAt(form, job) },
+      ].filter(row => row.lines.length);
     }),
-    ...news("New skills", added(values, saved.skills, form.skills)),
-    ...news("New words that show a company may need you", added(values, saved.keywords, form.keywords)),
-    ...news("New under Education", added(lines, saved.education, form.education)),
+    ...([["skills", "New skills"], ["keywords", "New words that show a company may need you"], ["education", "New under Education"]] as const)
+      .flatMap(([field, label]) => [
+        ...news(label, without(split[field](form[field]), split[field](saved[field]))),
+        ...news(label + " (only if you add them)", waitingIn(form, field)),
+      ]),
     ...news("Filled in", filled),
   ];
 }
 
-// Adds a reading to a business that is already confirmed. Kite does not remember which examples the person once took
-// out and saved, so each one it finds waits unticked. A line that is confirmed as work history is not news.
+// Adds a reading to a business that is already confirmed. Kite does not remember what the person once took out and
+// saved, so nothing enters a list by itself: examples wait unticked, and everything else waits at its place.
+// A line that is confirmed as work history is not news.
 export function addReading(current: Business, reading: Business): Business {
   const confirmed = new Set(current.jobs.flatMap(job => lines(job.bullets)));
   const examples = reading.examples.filter(row => !confirmed.has(row.text)).map(row => ({ ...row, use: false }));
-  return merge(current, blank, { ...reading, examples });
+  const next = combine(current, blank, { ...reading, examples, skills: "", keywords: "", education: "" });
+  const ofExamples = withheld(next.examples);
+  const jobs = next.jobs.map(job => {
+    const rows = lines(job.bullets), known = lines(current.jobs.find(row => row.id === job.id)?.bullets ?? "");
+    const found = rows.filter(line => !known.includes(line) && !ofExamples.has(line)), bullets = without(rows, found);
+    return !found.length ? job : { ...job, bullets: bullets.join("\n"), emptied: bullets.length ? undefined : true as const,
+      waiting: unique([...job.waiting ?? [], ...found]) };
+  });
+  const wait = (field: Listed) => unique([...current.waiting[field], ...without(split[field](reading[field]), split[field](current[field]))]);
+  return takeOut({ ...next, jobs, waiting: { skills: wait("skills"), keywords: wait("keywords"), education: wait("education") } });
 }
 
 // Someone who looks only for jobs does not see the client fields. What they typed there stays in the form.
@@ -236,8 +280,7 @@ export function check(business: Business) {
   const { name, country, headline, resumeName, clients: enabled } = business;
   const examples = business.examples.filter(row => row.use && row.text.trim());
   // Whatever happened in the form, the CV never carries the sentence of an unticked example.
-  const shown = new Set(examples.map(row => flat(row.text)));
-  const hidden = new Set(business.examples.map(row => flat(row.text)).filter(line => !shown.has(line)));
+  const hidden = withheld(business.examples);
   const jobs = business.jobs.map(row => ({ ...row, rows: lines(row.bullets).filter(line => !hidden.has(line)) }))
     .filter(row => row.rows.length || !row.emptied && !row.bullets.trim() && row.heading.trim());
   const contact = business.contact.trim(), education = lines(business.education);

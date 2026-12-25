@@ -54,6 +54,15 @@ function workspace(t: TestContext) {
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
+// Paragraphs, and tables as rows of cells.
+function docx(...blocks: (string | string[][])[]) {
+  const paragraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const body = blocks.map(block => typeof block === "string" ? paragraph(block) :
+    `<w:tbl>${block.map(row => `<w:tr>${row.map(cell => `<w:tc><w:tcPr/>${paragraph(cell)}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>`);
+  const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.join("")}</w:body></w:document>`;
+  return { mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: Buffer.from(zipSync({ "word/document.xml": strToU8(xml) })) };
+}
+
 async function openSources(page: Page, place: string) {
   await button(page, "Alex").click();
   await button(page, "Searches and sources").click();
@@ -477,11 +486,9 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
     await button(page, "Continue").click();
     assert.match(await sheet.getByLabel("Text from sample.pdf").inputValue(), /Kite PDF fixture TypeScript/);
     await button(page, "Back").click();
-    const paragraphs = ["Kite local-only fixture", "Experience", "Engineer · Elm Works · 2019–2021", "Moved 40 shops to a faster React checkout."];
-    const xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
-      paragraphs.map(text => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`).join("") + "</w:body></w:document>";
-    const doc = Buffer.from(zipSync({ "word/document.xml": strToU8(xml) }));
-    await upload.setInputFiles({ name: "sample.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: doc });
+    const sample = { name: "sample.docx", ...docx("Kite local-only fixture", "Experience", "Engineer · Elm Works · 2019–2021",
+      "Moved 40 shops to a faster React checkout.", "Education", "Design diploma, Oak College, 2017") };
+    await upload.setInputFiles(sample);
     await sheet.getByText("sample.docx", { exact: true }).waitFor();
     await button(page, "Continue").click();
     assert.match(await sheet.getByLabel("Text from sample.docx").inputValue(), /local-only fixture/);
@@ -490,6 +497,11 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
     // Each line of a new role is listed before the person saves it.
     await page.getByRole("listitem").filter({ hasText: "New role: Engineer · Elm Works · 2019–2021 (only if you tick the examples)" })
       .getByText("Moved 40 shops to a faster React checkout.", { exact: true }).waitFor();
+    // Education waits in the open work history until the person adds it.
+    const education = page.getByLabel("Education", { exact: true });
+    const waiting = page.locator(".found", { hasText: "Design diploma, Oak College, 2017" });
+    await waiting.waitFor();
+    const confirmed = await education.inputValue();
     // What is new waits for the person, also after a look at another page.
     await page.getByRole("button", { name: /^Today/ }).click();
     await button(page, "Alex").click();
@@ -516,7 +528,18 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
     assert.equal(profile.evidence.at(-1), "Moved 40 shops to a faster React checkout.");
     assert.equal(profile.cv?.experience.at(-1)?.heading, "Engineer · Elm Works · 2019–2021");
     assert.equal(profile.resumeName, "sample.docx");
-    assert.doesNotMatch(JSON.stringify(snapshot), /local-only fixture|PDF fixture/);
+    assert.doesNotMatch(JSON.stringify(snapshot), /local-only fixture|PDF fixture|Oak College/);
+    await button(page, "Update from a résumé").click();
+    await upload.setInputFiles(sample);
+    await button(page, "Continue").click();
+    await button(page, "Read on this device").click();
+    await page.getByText(/^New under Education \(only if you add them\): Design diploma/).waitFor();
+    assert.equal(await education.inputValue(), confirmed);
+    await waiting.getByRole("button", { name: "Add this line" }).click();
+    assert.equal(await education.inputValue(), [confirmed, "Design diploma, Oak College, 2017"].filter(Boolean).join("\n"));
+    assert.equal(await education.evaluate(node => node === document.activeElement), true);
+    await button(page, "Save").click();
+    await page.waitForFunction(async () => (await window.kite.snapshot()).settings.profile.cv?.education.at(-1)?.includes("Oak College"));
   });
 });
 
@@ -633,7 +656,8 @@ if (process.argv.includes("auth")) {
   writeFileSync(__dirname + "/sent.txt", readFileSync(0));
   console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, structured_output: {
     headline: "Checkout designer", skills: ["Figma"], offer: "I redesign checkouts.", keywords: ["checkout"],
-    evidence: ["Cut checkout errors by 45% for a bike shop."], cv: { experience: [], education: [] } } }));
+    evidence: ["Cut checkout errors by 45% for a bike shop."], cv: {
+      experience: [{ heading: "Designer · Birch Works", bullets: ["Cut checkout errors by 45% for a bike shop."] }], education: ["Design diploma, Oak College"] } } }));
 }
 `);
   const app = await launch();
@@ -649,16 +673,17 @@ if (process.argv.includes("auth")) {
     assert.equal((await about.inputValue()).length, 31_000); // Nothing is cut off
     assert.equal(await about.evaluate(node => node === document.activeElement), true);
     await about.fill("I redesign checkouts. Write to shop@example.test.");
-    await page.getByLabel("Résumé", { exact: true }).setInputFiles({ name: "taylor.md", mimeType: "text/markdown", buffer: Buffer.from([
-      "Taylor Lake", "Product Designer", "taylor@example.test | +1 202 555 0123 | https://example.test/taylor", "", "Projects",
-      "- Cut checkout errors by 30% for a bike shop.", "", "Skills", "Figma, UX research",
-    ].join("\n")) });
-    await page.getByText("taylor.md", { exact: true }).waitFor();
+    await page.getByLabel("Résumé", { exact: true }).setInputFiles({ name: "taylor.docx", ...docx(
+      "Taylor Lake", "Product Designer", "taylor@example.test | +1 202 555 0123 | https://example.test/taylor",
+      [["Mobile:", "5125550198"], ["GitHub", "willow_fern"], ["Portfolio:", "willow.test"], ["Address:", "44 Fiction Way"]],
+      "Projects", "Designer · Birch Works", "- Cut checkout errors by 30% for a bike shop.", "Education", "Design diploma, Oak College", "Skills", "Figma, UX research",
+    ) });
+    await page.getByText("taylor.docx", { exact: true }).waitFor();
     await button(page, "Continue").click();
     const read = button(page, "Read with Claude Code");
     await read.waitFor();
-    const box = page.getByLabel("Text from taylor.md");
-    const contacts = /example\.test|555/;
+    const box = page.getByLabel("Text from taylor.docx");
+    const contacts = /example\.test|555|willow|Fiction/;
     assert.doesNotMatch(await box.inputValue() + await page.getByLabel("Your description").inputValue(), contacts);
     await box.fill((await box.inputValue()).replace("30%", "45%") + "\nAsk for me at the desk: 202 555 0199");
     // Leaving the step keeps the correction, and Kite does not filter what the person typed.
@@ -671,10 +696,17 @@ if (process.argv.includes("auth")) {
     await page.getByRole("heading", { name: "Is this right?" }).waitFor();
     const sent = readFileSync(join(directory, "sent.txt"), "utf8");
     assert.ok(sent.includes(JSON.stringify(shown).slice(1, -1)));
-    assert.doesNotMatch(sent, /example\.test|555 0123/);
+    assert.doesNotMatch(sent, /example\.test|555 0123|5125550198|willow|Fiction/);
     assert.equal(await page.getByLabel("What you do").inputValue(), "Checkout designer");
+    // Everything Start would save stands in the open, also when each line of the work history is an example.
+    for (const [label, text] of [["Education", "Design diploma, Oak College"], ["Role, employer and dates", "Designer · Birch Works"]] as const) {
+      const field = page.getByLabel(label, { exact: true });
+      assert.equal(await field.isVisible(), true);
+      assert.equal(await field.inputValue(), text);
+    }
+    await page.getByText("Last résumé read: taylor.docx.").waitFor();
     await page.getByText("Compare with your text").click();
-    await page.getByRole("list", { name: "taylor.md" }).getByText("- Cut checkout errors by 30% for a bike shop.").waitFor();
+    await page.getByRole("list", { name: "taylor.docx" }).getByText("- Cut checkout errors by 30% for a bike shop.").waitFor();
 
     await button(page, "Back").click();
     await button(page, "Read on this device").click();

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowRight } from "lucide-react";
 import type { Goal } from "../core/search-plan.ts";
-import { About, BusinessForm, Examples, Keywords, Offer, PostalAddress, Skills, SourceText, WorkHistory } from "./business.tsx";
+import { About, BusinessForm, Examples, Keywords, Offer, PostalAddress, ResumeName, Skills, SourceText, WorkHistory } from "./business.tsx";
 import { blank, check, jobsOnly, merge, startSettings, type Business } from "./business-draft.ts";
 import { FirstProblem, focusHere, focusProblem, GoalChoice } from "./fields.tsx";
 import { Continue, Describe, Read, useIntake, type Reading } from "./intake.tsx";
@@ -87,6 +87,7 @@ export function FirstRun() {
         <Skills/>
         {goal !== "jobs" && <><Offer/><Keywords/><PostalAddress/></>}
         <SourceText/>
+        <ResumeName/>
         <Examples/>
         <WorkHistory/>
       </BusinessForm>

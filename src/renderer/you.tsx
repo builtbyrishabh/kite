@@ -4,7 +4,7 @@ import { Check, FileUp } from "lucide-react";
 import { Accounts } from "./accounts.tsx";
 import { AgentLeads } from "./agent-leads.tsx";
 import {
-  About, BusinessForm, Examples, Keywords, Offer, PerDay, PostalAddress, SkippedCompanies, Skills, SourceText, WorkHistory,
+  About, BusinessForm, Examples, Keywords, Offer, PerDay, PostalAddress, ResumeName, SkippedCompanies, Skills, SourceText, WorkHistory,
 } from "./business.tsx";
 import { addReading, check, fromSettings, whatIsNew, type Business } from "./business-draft.ts";
 import { edits } from "./edits.ts";
@@ -26,7 +26,7 @@ function UpdateSheet({ intake, close, done }: { intake: Intake; close: () => voi
   return <Sheet title="Update from a résumé" close={close}><div className="sheet-body stack">
     {step === "describe" ? <Fragment key="describe">
       <h3 ref={focusHere} tabIndex={-1}>What is new?</h3>
-      <p>Kite fills what is empty and adds new skills, examples and lines of work. What you confirmed before stays as it is, and you see what is new before you save.</p>
+      <p>Kite lists what it finds. New skills, examples and lines of work wait until you add them, and what you confirmed before stays as it is.</p>
       <Describe intake={intake}/>
       <Continue intake={intake} next={() => setStep("read")}/>
     </Fragment> : <Fragment key="read">
@@ -85,8 +85,7 @@ function BusinessDetails() {
           {suggest && <p className="hint" role="status"><span className="grow">Your work or skills changed. Your searches still use the old terms.</span>
             <button type="button" className="link" onClick={() => go("You", "suggest")}>Review suggested searches</button></p>}
           <About/><Skills/>
-          {value.resumeName && <small>Last résumé read: {value.resumeName}. Kite kept only the name of the file. <button type="button" className="link"
-            onClick={() => edit({ resumeName: "" })}>Remove filename</button></small>}
+          <ResumeName/>
         </div>
       </Section>
       <Section title="Finding clients">

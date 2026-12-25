@@ -214,6 +214,21 @@ test("a label says that the rest of its entry is a contact, and work after the s
   for (const fact of facts) assert.equal(withoutContacts(fact), fact);
 });
 
+test("a label at the end of a column belongs to the next column, and work in columns stays", () => {
+  const aligned = "Mobile:   5125550198\nGitHub:\twillow_fern\nPortfolio:   willow.test\nAddress:\t44 Fiction Way\nIncreased revenue by 24% in one year.";
+  assert.equal(withoutContacts(aligned), aligned.replace(/5125550198|willow_fern|willow\.test|44 Fiction Way/g, "[contact omitted]"));
+  // A Word table arrives cell by cell, and a header row stands above its values.
+  for (const text of ["Mobile\n5125550198\nGitHub:\nwillow-fern\nAddress\n44 Fiction Way\nLed 4 teams.", "Mobile:   GitHub:   Address:\n5125550198   willow_fern   44 Fiction Way\nLed 4 teams.",
+    "| Mobile | 5125550198 |\n| LinkedIn: | Willow Fern |\n| Address: | 44 Fiction Way,\n| Leeds |\n| Led 4 teams."]) {
+    assert.doesNotMatch(withoutContacts(text), /555|[Ww]illow|Fiction|Leeds/, text);
+    assert.match(withoutContacts(text), /Led 4 teams\.$/, text);
+  }
+  const facts = ["GitHub\tGitLab\tDocker", "Email   Marketing   Analytics", "Mobile\tReact Native\tFlutter", "Mobile   2018 - 2022", "Web\tNext.js\tNode.js",
+    "Website   ASP.NET   C#", "GitHub:\nExperience\nDesigner", "LinkedIn:\tdoubled our readership", "GitHub: • Docker • Go", "Medium:\n- Wrote guides",
+    "Rebuilt the company website\nBooking.com integration for 40 hotels", "Portfolio\t12 client sites", "Address   Validation   Search"];
+  for (const fact of facts) assert.equal(withoutContacts(fact), fact);
+});
+
 test("a mobile number without a label goes from the first lines, and amounts stay", () => {
   assert.equal(withoutContacts("Ada Lake\nDesigner, Pune 9876543210"), "Ada Lake\nDesigner, Pune [contact omitted]");
   for (const fact of ["Budget ₹9876543210", "Raised 8000000000 rupees", "\n".repeat(12) + "Handled order 9876543210"]) assert.equal(withoutContacts(fact), fact);
@@ -229,7 +244,7 @@ test("a full description and a full résumé fit into one reading", async t => {
 
 test("maximum hostile inputs finish in under three seconds each", () => {
   for (const chunk of ["a", " ", "-", "a-", "1 ", "1 000 ", "1 a a a a a a ", "a.", "2019-", "a@", "(1) ",
-    "Email: ", "Phone ", "Mobile: 1 ", "GitHub: a ", "Portfolio: a.", "Address: ,\n", "9876 "]) {
+    "Email: ", "Phone ", "Mobile: 1 ", "GitHub: a ", "Portfolio: a.", "Address: ,\n", "9876 ", "Phone:\t", "Phone:\tx\t", "Address:\t1,\t"]) {
     const text = chunk.repeat(Math.ceil(60_000 / chunk.length)).slice(0, 60_000);
     const start = performance.now();
     withoutContacts(text);

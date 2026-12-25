@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { initialSettings, profileSchema } from "../src/core/model.ts";
 import { clientsSchema, defaultClients } from "../src/core/clients/model.ts";
 import {
-  addReading, blank, changeExample, check, fromReading, fromSettings, jobsOnly, merge, startSettings, whatIsNew, type Business, type Example,
+  addFound, addReading, addWaiting, blank, changeExample, check, fromReading, fromSettings, jobsOnly, merge, startSettings, waitingAt, whatIsNew, type Business, type Example,
 } from "../src/renderer/business-draft.ts";
 import { countries } from "../src/renderer/countries.ts";
 import { summarize } from "../src/renderer/resume.ts";
@@ -151,7 +151,7 @@ test("a reading added to a saved profile only fills gaps and adds what is new", 
   assert.deepEqual(merge(merged, blank, read()), merged);
 });
 
-test("an update offers new examples unticked, adds new lines to a known role and says what is new", () => {
+test("an update offers new examples unticked, lets new lines wait at a known role and says what is new", () => {
   const { profile, clients } = check({ ...read(), country: "GB", offer: "I redesign checkouts." }).confirmed!;
   const all = fromSettings({ profile, clients });
   // The person took one example out earlier and saved. Kite keeps no list of what left.
@@ -162,16 +162,21 @@ test("an update offers new examples unticked, adds new lines to a known role and
   const next = addReading(saved, { ...reading, jobs: [role] });
   assert.deepEqual(next.examples.map(row => [row.text, row.use]),
     [[tests, true], [errors, false], ["Moved 40 shops to a faster checkout page.", false]]);
-  assert.deepEqual(history(next), [[tests, long]]);
+  assert.deepEqual(check(next).confirmed, check(saved).confirmed);
   assert.deepEqual(whatIsNew(saved, next), [
     { text: "2 new examples, 0 ticked. Kite shows only the ones you tick." },
-    { text: "New under " + role.heading, lines: [long] },
     { text: `New under ${role.heading} (only if you tick the examples)`, lines: [errors, "Moved 40 shops to a faster checkout page."] },
-    { text: "New skills: Sketching" },
-    { text: "New words that show a company may need you: Sketching" },
+    { text: `New under ${role.heading} (only if you add the lines there)`, lines: [long] },
+    { text: "New skills (only if you add them): Sketching" },
+    { text: "New words that show a company may need you (only if you add them): Sketching" },
   ]);
-  assert.deepEqual(history(edited(edited(next, "Moved 40 shops to a faster checkout page.", { use: true }), errors, { use: true })),
-    [[tests, errors, "Moved 40 shops to a faster checkout page.", long]]);
+  const ticked = edited(edited(next, "Moved 40 shops to a faster checkout page.", { use: true }), errors, { use: true });
+  assert.deepEqual(history(ticked), [[tests, errors, "Moved 40 shops to a faster checkout page."]]);
+  const full = { ...ticked, jobs: [addWaiting(ticked, ticked.jobs[0]!)], ...addFound(ticked, "skills") };
+  assert.deepEqual(history(full), [[tests, errors, "Moved 40 shops to a faster checkout page.", long]]);
+  assert.equal(full.skills, saved.skills + ", Sketching");
+  assert.deepEqual(whatIsNew(saved, full).slice(1, 3), [
+    { text: "New under " + role.heading, lines: [errors, "Moved 40 shops to a faster checkout page.", long] }, { text: "New skills: Sketching" }]);
   assert.deepEqual(whatIsNew(saved, addReading(saved, fromReading(summarize(""), []))), []);
   // The same text once more, before the person saves: the list stays the same.
   assert.deepEqual(whatIsNew(saved, addReading(next, { ...reading, jobs: [role] })), whatIsNew(saved, next));
@@ -186,13 +191,51 @@ test("each line of a new role is listed before an update saves it", () => {
     examples: facts.map(text => ({ id: text, text, use: true })) };
   const form = addReading(saved, reading);
   assert.deepEqual(whatIsNew(saved, form).filter(row => row.lines), [
-    { text: "New role: " + heading, lines: [deals] }, { text: `New role: ${heading} (only if you tick the examples)`, lines: facts },
+    { text: `New role: ${heading} (only if you tick the examples)`, lines: facts }, { text: `New role: ${heading} (only if you add the lines there)`, lines: [deals] },
   ]);
+  assert.deepEqual(history(form), [[errors, tests]]);
   // Whatever the CV would use is confirmed already or stands in the list, also when a tick brings a line back.
-  for (const card of [form, edited(form, facts[2]!, { use: true })]) {
+  const added = { ...form, jobs: form.jobs.map(job => addWaiting(form, job)) };
+  assert.deepEqual(history(added), [[errors, tests], [deals]]);
+  for (const card of [added, edited(added, facts[2]!, { use: true })]) {
     const shown = whatIsNew(saved, card).flatMap(row => row.lines ?? []);
     for (const line of history(card)!.flat()) assert.ok([errors, tests, ...shown].includes(line), line);
   }
+});
+
+test("what the person removed and saved never returns by itself when they read the same résumé later", () => {
+  const facts = Array.from({ length: 12 }, (_, i) => `Moved shop number ${i + 1} to a faster checkout page.`);
+  const text = ["Taylor Lake", "Product Designer", "", "Experience", "Designer · Elm Shop · 2021–2024", ...facts.slice(0, 6).map(fact => "- " + fact),
+    "", "Designer · Birch Works · 2018–2021", ...facts.slice(6).map(fact => "- " + fact), "", "Education", "Design diploma, Oak College, 2017", "", "Skills", "Webflow, Sketching"].join("\n");
+  const save = (form: Business) => fromSettings(check({ ...form, country: "GB" }).confirmed!);
+  const all = save(read(text));
+  assert.equal(all.examples.length, 10); // The other two stand only in the work history
+  const removed = facts[11]!;
+  const saved = save({ ...all, skills: "Webflow", keywords: "Webflow", education: "",
+    jobs: all.jobs.map(job => ({ ...job, bullets: job.bullets.replace("\n" + removed, "") })) });
+  const again = addReading(saved, read(text));
+  assert.deepEqual(save(again), saved);
+  assert.deepEqual(whatIsNew(saved, again), [
+    { text: "New under Designer · Birch Works · 2018–2021 (only if you add the lines there)", lines: [removed] },
+    { text: "New skills (only if you add them): Sketching" },
+    { text: "New words that show a company may need you (only if you add them): Sketching" },
+    { text: "New under Education (only if you add them): Design diploma, Oak College, 2017" },
+  ]);
+  const added = { ...again, jobs: again.jobs.map(job => addWaiting(again, job)), ...addFound(again, "education") };
+  assert.deepEqual(save(added).jobs, all.jobs);
+  assert.equal(save(added).education, all.education);
+});
+
+test("a line waits for its own tick or button, whichever way it is known", () => {
+  // Confirmed as an example, never as work history: its line waits, and unticking the example takes the offer away.
+  const { profile, clients } = check({ ...read(), country: "GB", offer: "I redesign checkouts." }).confirmed!;
+  const saved = fromSettings({ profile: { ...profile, cv: undefined }, clients });
+  const next = addReading(saved, read());
+  assert.equal(history(next), undefined);
+  assert.deepEqual(waitingAt(next, next.jobs[0]!), [errors, tests]);
+  const without = edited(next, errors, { use: false });
+  assert.deepEqual(waitingAt(without, without.jobs[0]!), [tests]);
+  assert.deepEqual(history({ ...without, jobs: [addWaiting(without, without.jobs[0]!)] }), [[tests]]);
 });
 
 test("a line that stands twice leaves the CV as a whole and returns once", () => {
