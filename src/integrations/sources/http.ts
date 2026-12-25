@@ -2,12 +2,14 @@ import type { JobSource, Listing } from "../../core/ports.ts";
 
 export type Transport = (url: string, options: RequestInit) => Promise<Response>;
 export type GetJson = (url: string) => Promise<unknown>;
-export interface Feed extends Omit<JobSource, "fetch" | "verify"> {
+export interface PublicFeed<Row> extends Pick<JobSource, "id" | "name" | "website"> {
   cacheHours?: number;
   pollTimeoutMs?: number;
-  read(get: GetJson): Promise<Listing[]>;
-  lookup?(externalId: string, get: GetJson): Promise<Listing | null>;
+  read(get: GetJson): Promise<Row[]>;
+  lookup?(externalId: string, get: GetJson): Promise<Row | null>;
 }
+
+export interface Feed extends PublicFeed<Listing>, Pick<JobSource, "complete"> {}
 
 const hour = 60 * 60_000;
 const byteLimit = 8 * 1024 * 1024;
@@ -52,8 +54,16 @@ export async function readJson(response: Response): Promise<unknown> {
 
 // One instance per feed. A manual refresh reuses the most recent successful poll.
 export function jobSource(feed: Feed, transport: Transport, now = Date.now): JobSource {
-  let cached: { until: number; rows: Listing[] } | undefined;
-  let pending: Promise<Listing[]> | undefined;
+  return {
+    ...publicSource(feed, transport, now, row => !row.expiresAt || Date.parse(row.expiresAt) > now()),
+    complete: feed.complete,
+  };
+}
+
+export function publicSource<Row>(feed: PublicFeed<Row>, transport: Transport, now = Date.now,
+  current?: (row: Row) => boolean) {
+  let cached: { until: number; rows: Row[] } | undefined;
+  let pending: Promise<Row[]> | undefined;
   let retryAt = 0;
 
   function client(timeout: AbortSignal, single = false): GetJson {
@@ -87,9 +97,9 @@ export function jobSource(feed: Feed, transport: Transport, now = Date.now): Job
   }
 
   const lookup = feed.lookup;
-  const checks = new Map<string, { until: number; value: Listing | null }>();
+  const checks = new Map<string, { until: number; value: Row | null }>();
   return {
-    verify: lookup && (async (id, signal) => {
+    verify: lookup && (async (id: string, signal: AbortSignal) => {
       signal.throwIfAborted();
       const checked = checks.get(id);
       if (checked && checked.until > now()) return structuredClone(checked.value);
@@ -99,11 +109,11 @@ export function jobSource(feed: Feed, transport: Transport, now = Date.now): Job
       checks.set(id, { value, until: now() + 15 * 60_000 });
       return structuredClone(value);
     }),
-    id: feed.id, name: feed.name, website: feed.website, complete: feed.complete,
-    async fetch(signal) {
+    id: feed.id, name: feed.name, website: feed.website,
+    async fetch(signal: AbortSignal) {
       signal.throwIfAborted();
       if (retryAt > now()) throw new Error(`${feed.name} requested a pause before the next poll.`);
-      let rows: Listing[];
+      let rows: Row[];
       if (cached && cached.until > now()) {
         rows = cached.rows;
       } else {
@@ -111,7 +121,7 @@ export function jobSource(feed: Feed, transport: Transport, now = Date.now): Job
         rows = await pending;
       }
       signal.throwIfAborted();
-      return structuredClone(rows.filter(row => !row.expiresAt || Date.parse(row.expiresAt) > now()));
+      return structuredClone(current ? rows.filter(current) : rows);
     },
   };
 }
