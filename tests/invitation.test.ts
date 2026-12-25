@@ -1,3 +1,4 @@
+import { createComposio } from "../src/integrations/composio/index.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Kite } from "../src/core/kite.ts";
@@ -54,7 +55,7 @@ test("an enabled mail account sends only to an invited application address after
     store, demo: false, now: () => now, sources: () => [source], agents: [demoAgent()],
     mailboxId: "fixture", recipient: "owner@example.test",
     mail: {
-      mode: "live", async sendOutreach(message) { sent.push(message.to); return { id: "fixture" }; },
+      ...createComposio(), mode: "live", async sendOutreach(message) { sent.push(message.to); return { id: "fixture" }; },
       async createDraft() { assert.fail(); }, async sendDigest() { assert.fail(); },
     },
     async renderLetter() { return samplePDF(); }, notify() {}, changed() {}, async open() { assert.fail(); },

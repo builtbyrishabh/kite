@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
 import { fingerprint } from "../src/core/review.ts";
 import { initialSettings } from "../src/core/model.ts";
-import { AttachmentError, type JobSource, type Listing, type MailAdapter } from "../src/core/ports.ts";
+import { MailNotSent, type JobSource, type Listing, type MailAdapter } from "../src/core/ports.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { Store } from "../src/storage/store.ts";
 import { samplePDF } from "./pdf.ts";
@@ -32,14 +32,15 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
   const agent = demoAgent();
   store.configure({ ...initialSettings("demo", true), dailyDrafts: 1 });
   const mail: MailAdapter = {
-    mode: "live",
+    ...createComposio(), mode: "live",
     async sendOutreach(message) { sent.push(message.to); return { id: "receipt" }; },
     async createDraft() { assert.fail(); }, async sendDigest() { assert.fail(); },
   };
+  let render = () => {};
   const start = () => new Kite({
     store, now: () => now, demo: false, agents: [agent], sources: () => [source],
     mailboxId: "fixture", recipient: "owner@example.org", mail,
-    async renderLetter() { return samplePDF(); }, notify() {}, changed() {}, async open() { assert.fail(); },
+    async renderLetter() { render(); return samplePDF(); }, notify() {}, changed() {}, async open() { assert.fail(); },
   });
   let app = start();
   assert.deepEqual(await app.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } }), {});
@@ -97,6 +98,7 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
     app = start();
   }
   return { get app() { return app; }, get store() { return store; }, agent, source, mail, listing, job, sent, refresh, approve, sendDue, expectNoOutreach, repost, restart,
+    duringRender(fn: () => void) { render = fn; },
     advance(hours: number) { now += hours * 3_600_000; } };
 }
 
@@ -275,9 +277,10 @@ test("a confirmed delivery applies the job and a failed upload allows another ad
 
   const f = await setup(t);
   const send = f.mail.sendOutreach;
-  f.mail.sendOutreach = async () => { throw new AttachmentError("Upload failed. No email was sent."); };
+  f.mail.sendOutreach = async () => { throw new MailNotSent("Upload failed. No email was sent."); };
   await f.sendDue();
-  assert.equal(f.app.snapshot().deliveries[0]?.status, "failed");
+  assert.equal(f.app.snapshot().deliveries.length, 0);
+  assert.equal(f.app.snapshot().outbox[0]?.state, "waiting");
   f.mail.sendOutreach = send;
   f.repost();
   assert.equal((await f.sendDue()).stage, "applied");
@@ -351,7 +354,8 @@ test("pause or revocation during a real adapter upload prevents Gmail dispatch",
     await f.sendDue();
     mock.mock.restore();
     assert.deepEqual(requests, ["POST", "PUT"]);
-    assert.equal(f.app.snapshot().deliveries[0]?.status, "failed");
+    assert.equal(f.app.snapshot().deliveries.length, 0);
+    assert.equal(f.app.snapshot().outbox[0]?.state, command.type === "pause" ? "waiting" : "stopped");
     assert.equal(f.job().stage, "new");
   }
 });
@@ -417,8 +421,8 @@ test("a changed warning invalidates both a stale approval request and an approve
   await f.app.tick();
   assert.deepEqual(f.sent, []);
   const latest = f.app.snapshot().outbox[0]!;
-  assert.match(latest.warning ?? "", /this address/);
-  assert.notEqual(latest.fingerprint, original);
+  assert.match(latest.stopped ?? "", /already contacted/);
+  assert.equal(latest.state, "stopped");
   assert.equal(latest.canApprove, false);
 });
 
@@ -494,4 +498,84 @@ test("the first review and every edited review ask about both PDFs and supply th
     assert.ok(Array.isArray(review.evidence));
     assert.ok(review.evidence.some(value => value.includes(f.listing.title) && value.includes(f.listing.description)));
   }
+});
+
+test("opening, matching role, persisted pause and cancellation are checked at claim after rendering", async t => {
+  for (const change of ["opening", "matching role", "paused", "cancel"]) {
+    const f = await setup(t);
+    await f.refresh();
+    await f.approve();
+    f.duringRender(() => {
+      if (change === "paused") f.store.allow({ ...f.store.outreach(), paused: true });
+      if (change === "cancel") f.app.cancel();
+      if (change === "opening") f.store.update("opportunities", f.job().id, job => ({ ...job, stage: "closed" }));
+      if (change === "matching role") f.store.put("opportunities", { ...f.job(), id: "other", stage: "applied" });
+    });
+    await f.app.tick();
+    assert.deepEqual(f.sent, [], change);
+    assert.equal(f.app.snapshot().outbox[0]?.state, ["paused", "cancel"].includes(change) ? "approved" : "stopped", change);
+  }
+});
+
+test("a rechecked opening must match the approved listing even with the same invitation", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  f.advance(1);
+  f.source.verify = async () => ({ ...f.listing, description: f.listing.description + " The role has changed." });
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  assert.match(f.app.snapshot().outbox[0]?.problem ?? "", /opening changed/);
+});
+
+test("board offline retains approval for an hour and consumes no delivery", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  f.advance(1);
+  f.source.verify = async () => { throw new Error("offline"); };
+  await f.app.tick();
+  assert.equal(f.app.snapshot().outbox[0]?.state, "approved");
+  assert.equal(f.app.snapshot().sentToday, 0);
+  f.source.verify = async () => f.listing;
+  f.advance(0.99);
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  f.advance(0.01);
+  await f.app.tick();
+  assert.deepEqual(f.sent, ["jobs@example.org"]);
+});
+
+test("an application opt-out is stored for the original and responding addresses and companies", async t => {
+  const f = await setup(t);
+  f.mail.sendOutreach = async () => ({ id: "msg", threadId: "abc" });
+  f.mail.readThread = async () => ({ status: "optout", latest: { from: "other@example.net", id: "stop", text: "no", at: 1 } });
+  await f.sendDue();
+  await f.app.tick();
+  for (const key of ["jobs@example.org", "example.org", "other@example.net", "example.net"]) assert.ok(f.store.suppressed([key]), key);
+  assert.equal(f.job().stage, "reply");
+});
+
+test("a reviewer model or unrelated exclusion does not revoke an approved application", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  const settings = f.app.snapshot().settings;
+  settings.profile.excludedCompanies.push("Elsewhere");
+  settings.agents.reviewer.model = "model-two";
+  assert.deepEqual(await f.app.act({ type: "configure", settings }), {});
+  await f.app.tick();
+  assert.deepEqual(f.sent, ["jobs@example.org"]);
+});
+
+test("an invalidated unsent application can be prepared again within the next draft budget", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  const settings = f.app.snapshot().settings;
+  settings.profile.headline = "New headline";
+  assert.deepEqual(await f.app.act({ type: "configure", settings }), {});
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+  await f.refresh();
+  assert.deepEqual(f.app.snapshot().outbox.map(item => item.state), ["waiting", "stopped"]);
+  assert.ok(f.app.snapshot().outbox[0]?.canApprove);
 });

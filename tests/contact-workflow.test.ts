@@ -1,3 +1,4 @@
+import { createComposio } from "../src/integrations/composio/index.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { Kite } from "../src/core/kite.ts";
@@ -32,7 +33,7 @@ async function workspace(t: TestContext, automatic = false) {
     store, now: () => now, demo: false, agents: [writer], sources: () => [source],
     mailboxId: "fixture", recipient: "owner@example.test",
     mail: {
-      mode: "live",
+      ...createComposio(), mode: "live",
       async sendOutreach(message) { sent.push(message.to); return { id: "simulated" }; },
       async createDraft() { assert.fail(); }, async sendDigest() { assert.fail(); },
     },

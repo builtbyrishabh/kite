@@ -80,7 +80,7 @@ export interface WebSearch {
 export interface SitePage {
   url: string;
   title: string;
-  text: string;
+  text: string; // Complete, so a request not to be contacted is never cut off. Can be long.
   emails: string[]; // Addresses published on this page, lower case
   links: { text: string; url: string }[]; // Same site only
 }
@@ -115,7 +115,13 @@ export interface MailPdf {
 }
 
 // A failure before the provider receives a mail request is distinct from a lost receipt.
-export class AttachmentError extends Error {}
+export class MailNotSent extends Error {
+  retryAfter?: number;
+  constructor(message: string, retryAfter?: number) {
+    super(message);
+    this.retryAfter = retryAfter;
+  }
+}
 
 export interface Letter {
   name: string;
@@ -153,15 +159,15 @@ export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "opt
 
 export interface ThreadState {
   status: ThreadStatus;
-  latest?: { id: string; at: number; text: string };
+  latest?: { id: string; at: number; from: string; text: string };
 }
 
 export interface MailAdapter {
   mode: "emulator" | "live";
-  readThread?(thread: string, signal: AbortSignal): Promise<ThreadState>;
-  reply?(thread: string, message: Mail, signal: AbortSignal): Promise<MailReceipt>;
-  deliveryFailures?(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
-  sendOutreach?(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
+  readThread(thread: string, signal: AbortSignal): Promise<ThreadState>;
+  reply(thread: string, message: Mail, signal: AbortSignal): Promise<MailReceipt>;
+  deliveryFailures(targets: { to: string; since: number }[], signal: AbortSignal): Promise<Set<string>>;
+  sendOutreach(message: Mail, uploadSignal: AbortSignal): Promise<MailReceipt>;
   sendDigest(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
   createDraft(message: Mail, signal: AbortSignal): Promise<MailReceipt>;
 }
