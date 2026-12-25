@@ -39,6 +39,7 @@ let engine: Kite;
 let database: Store;
 let demo = demoOnly;
 let switching = false;
+let timer: NodeJS.Timeout | undefined;
 
 function show() {
   if (hiddenTest) return;
@@ -81,6 +82,8 @@ async function workspace(sample: boolean) {
   database = db;
   engine = next;
   demo = sample;
+  clearInterval(timer);
+  timer = setInterval(tick, sample ? 1_000 : 60_000).unref();
   await engine.checkProviders();
   if (sample) await engine.tick();
 }
@@ -180,7 +183,6 @@ async function start() {
   app.on("before-quit", () => engine.cancel());
   app.on("will-quit", () => database.close());
   powerMonitor.on("resume", tick);
-  setInterval(tick, 60_000).unref();
   tick();
 }
 
