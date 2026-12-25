@@ -27,7 +27,7 @@ interface Reply {
   stderr?: string;
   code?: number;
   hang?: boolean;
-  escape?: boolean; // Leave a descendant in its own session that holds the output pipes
+  escape?: string; // Code for a descendant in its own session that holds the output pipes. argv[1] is the CLI's pid.
 }
 interface Call {
   args: string[];
@@ -54,7 +54,13 @@ function emulate(t: TestContext) {
     process.env = previous;
     const pids = descendants();
     rmSync(dir, { recursive: true, force: true });
-    for (const pid of pids) process.kill(pid, "SIGKILL");
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // Some descendants end by themselves.
+      }
+    }
   });
 
   function install(id: string, auth: Reply, run: Reply = {}) {
@@ -69,13 +75,14 @@ if (reply.stdout) console.log(typeof reply.stdout === "string" ? reply.stdout : 
 if (reply.stderr) console.error(reply.stderr);
 // "detached" calls setsid, so killing the CLI's process group misses this process.
 if (reply.escape) fs.appendFileSync(${JSON.stringify(escaped)}, require("node:child_process")
-  .spawn("node", ["-e", "setTimeout(() => {}, 20000)"], { detached: true, stdio: "inherit" }).pid+"\\n");
+  .spawn("node", ["-e", reply.escape, String(process.pid)], { detached: true, stdio: "inherit" }).pid+"\\n");
 if (reply.hang) setInterval(() => {}, 1000);
 process.exitCode = reply.code || 0;
 if (reply.escape && !reply.hang) process.exit();`;
     writeFileSync(join(dir, id), script, { mode: 0o700 });
   }
   return {
+    dir,
     install,
     descendants,
     calls(): Call[] {
@@ -87,6 +94,8 @@ if (reply.escape && !reply.hang) process.exit();`;
 const chatgpt = { stderr: "Logged in using ChatGPT" };
 const loggedIn = { stdout: subscription };
 const signal = new AbortController().signal;
+const silent = "setTimeout(() => {}, 20000)";
+const resources = () => process.getActiveResourcesInfo().filter((name) => /Timeout|Pipe|Process/.test(name)).sort();
 
 test("both subscription CLIs receive the same task and yield the same structured result", async (t) => {
   const fake = emulate(t);
@@ -118,6 +127,7 @@ test("both subscription CLIs receive the same task and yield the same structured
   assert.ok(codex.args.includes("--ephemeral") && codex.args.includes("--ignore-user-config"));
   assert.equal(codex.args[codex.args.indexOf("--sandbox") + 1], "read-only");
   assert.ok(codex.args.includes("--no-subagents") && codex.args.includes('web_search="disabled"'));
+  assert.equal(codex.args[codex.args.indexOf("skills.include_instructions=false") - 1], "-c");
   const disabled = codex.args.filter((_, i) => codex.args[i - 1] === "--disable");
   for (const feature of ["shell_tool", "code_mode_host", "multi_agent_v2", "hooks"]) assert.ok(disabled.includes(feature));
   assert.deepEqual(JSON.parse(claude.args[claude.args.indexOf("--json-schema") + 1]!), request.schema);
@@ -138,8 +148,24 @@ test("missing CLIs and API-key logins cannot launch an agent or leak diagnostics
   for (const provider of providers) {
     await assert.rejects(provider.run(request, signal), { code: "authentication" });
   }
-  assert.equal(fake.calls().length, 4);
-  assert.ok(fake.calls().every((call) => !call.input && call.args.includes("status")));
+  assert.equal(fake.calls().length, 5);
+  assert.ok(fake.calls().every((call) => !call.input && (call.args.includes("status") || call.args.includes("--help"))));
+});
+
+test("an outdated Codex asks for an update in the login check and in a task", async (t) => {
+  const fake = emulate(t);
+  const rejected = "error: unexpected argument '--no-subagents' found";
+  const outdated = "Codex · This version is too old. Update Codex to 0.179.0 or later.";
+  const codex = createAgents()[0]!;
+  fake.install("codex", chatgpt, { stderr: `${rejected}\n\n  tip: a similar argument exists: '--no-fake-private'`, code: 2 });
+  assert.deepEqual(await codex.status(), { ready: false, message: outdated });
+  await assert.rejects(codex.run(request, signal), { code: "outdated", message: outdated });
+  // Without a login, the update still comes first.
+  fake.install("codex", { stderr: "Not logged in", code: 1 }, { stderr: rejected, code: 2 });
+  assert.deepEqual(await codex.status(), { ready: false, message: outdated });
+  // Codex echoes the prompt, so a job post can quote the same words.
+  fake.install("codex", chatgpt, { stderr: `user\n${JSON.stringify({ job: `\n${rejected}` })}\nstream disconnected`, code: 1 });
+  await assert.rejects(codex.run(request, signal), { code: "failed" });
 });
 
 test("a quota failure does not retry, silently switch providers or disclose the raw response", async (t) => {
@@ -177,10 +203,9 @@ test("cancel a running CLI, time out a stalled one and clean up both workspaces"
 test("settle a stopped or timed-out CLI whose descendant left the process group and holds its output", async (t) => {
   const fake = emulate(t);
   const controller = new AbortController();
-  const resources = () => process.getActiveResourcesInfo().filter((name) => /Timeout|Pipe|Process/.test(name)).sort();
   const before = resources();
 
-  fake.install("codex", chatgpt, { hang: true, escape: true });
+  fake.install("codex", chatgpt, { hang: true, escape: silent });
   await assert.rejects(createAgents()[0]!.run(request, controller.signal, (event) => {
     if (event !== "working") return;
     void t.waitFor(() => assert.equal(fake.descendants().length, 1), { timeout: 10_000 }).then(() => controller.abort());
@@ -188,7 +213,7 @@ test("settle a stopped or timed-out CLI whose descendant left the process group 
   assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
 
   // The CLI itself has already exited here, so nothing is left to kill.
-  fake.install("codex", chatgpt, { stdout: answer, escape: true });
+  fake.install("codex", chatgpt, { stdout: answer, escape: silent });
   await assert.rejects(createAgents({ timeoutMs: 2_000 })[0]!.run(request, signal), { code: "timeout" });
 
   assert.equal(fake.descendants().length, 2);
@@ -197,13 +222,39 @@ test("settle a stopped or timed-out CLI whose descendant left the process group 
   assert.ok(fake.calls().every((call) => !existsSync(call.cwd)));
 });
 
+test("ignore an answer that arrives after cancellation and leave nothing running", async (t) => {
+  const fake = emulate(t);
+  const controller = new AbortController();
+  const events: string[] = [];
+  const written = join(fake.dir, "written");
+  const before = resources();
+  // Once the CLI is dead, its descendant writes a valid answer and more than the output limit, then closes the pipes.
+  fake.install("codex", chatgpt, { hang: true, escape: `const poll = setInterval(() => {
+    if (process.ppid === Number(process.argv[1])) return;
+    clearInterval(poll);
+    console.log(${JSON.stringify(JSON.stringify(answer))});
+    console.error("x".repeat(2 ** 21));
+    require("node:fs").writeFileSync(${JSON.stringify(written)}, "");
+  }, 5)` });
+  await assert.rejects(createAgents()[0]!.run(request, controller.signal, (event) => {
+    events.push(event);
+    if (event !== "working") return;
+    void t.waitFor(() => assert.equal(fake.descendants().length, 1), { timeout: 10_000 }).then(() => controller.abort());
+  }), { code: "cancelled" });
+  assert.ok(existsSync(written)); // Kite read all of it before the run ended
+  assert.deepEqual(events, ["started", "working"]);
+  assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
+  assert.deepEqual(resources(), before); // No timer is left that could settle the run again
+});
+
 test("the WhatsApp CLI gets the same environment as the agents and none of Kite's credentials", async (t) => {
   const fake = emulate(t);
   fake.install("codex", chatgpt);
   fake.install("wacli", { stdout: { success: true, data: { authenticated: true, linked_jid: "sample@s.whatsapp.net" } } });
   await createAgents()[0]!.status();
   assert.equal(await whatsapp().account(signal), "sample@s.whatsapp.net");
-  const [agent, wacli] = fake.calls();
+  const calls = fake.calls();
+  const agent = calls[0], wacli = calls.at(-1);
   assert.ok(agent && wacli);
   assert.deepEqual(wacli.env.sort(), agent.env.sort());
   assert.ok(!wacli.env.some((key) => key.endsWith("_KEY") || key.endsWith("_TOKEN")));

@@ -11,6 +11,7 @@ interface Cli {
   id: string;
   name: string;
   authArgs: string[];
+  versionArgs?: string[]; // Fails on a version that lacks a flag every task needs
   signedIn(output: Output): boolean;
   args(cwd: string, schema: string): Promise<string[]>;
   result(output: Output): unknown;
@@ -26,6 +27,8 @@ function parse(text: string): unknown {
 
 // Only classify failed calls. Never send the CLI's logs, tokens or prompt to the UI.
 function failure(name: string, { stdout, stderr }: Output) {
+  // The prompt is echoed to stderr with untrusted text on one JSON line, so only a line of its own counts.
+  if (/^error: unexpected argument '--no-subagents'/m.test(stderr)) return new AgentError(name, "outdated");
   const diagnostic = stdout + "\n" + stderr;
   if (/rate[_ -]?limit|usage[_ -]?limit|hit your limit|quota exceeded|too many requests|\b429\b/i.test(diagnostic)) {
     return new AgentError(name, "limited");
@@ -48,6 +51,7 @@ const codex: Cli = {
   id: "codex",
   name: "Codex",
   authArgs: ["login", "status", ...codexStore],
+  versionArgs: ["exec", "--no-subagents", "--help"],
   signedIn: ({ stdout, stderr }) => (stdout + stderr).trim() === "Logged in using ChatGPT",
   async args(cwd, schema) {
     const path = join(cwd, "schema.json");
@@ -55,7 +59,7 @@ const codex: Cli = {
     return [
       "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
       "--sandbox", "read-only", ...codexStore,
-      "-c", 'web_search="disabled"', "-c", 'approval_policy="never"',
+      "-c", 'web_search="disabled"', "-c", 'approval_policy="never"', "-c", "skills.include_instructions=false",
       "--no-subagents", ...codexTools, "--output-schema", path, "-",
     ];
   },
@@ -124,9 +128,10 @@ function prepare(name: string, request: AgentRequest) {
 
 function createProvider(cli: Cli, timeout: number): AgentProvider {
   const { id, name } = cli;
-  async function authenticate(cwd: string, signal?: AbortSignal) {
-    const result = await execute({ id, name, cwd, args: cli.authArgs, timeout: 10_000, signal });
-    if (result.status !== 0 || !cli.signedIn(result)) throw new AgentError(name, "authentication");
+  const check = (args: string[], cwd: string, signal?: AbortSignal) =>
+    execute({ id, name, args, cwd, signal, timeout: 10_000 });
+  function requireLogin(output: Output) {
+    if (output.status !== 0 || !cli.signedIn(output)) throw new AgentError(name, "authentication");
   }
 
   return {
@@ -134,7 +139,14 @@ function createProvider(cli: Cli, timeout: number): AgentProvider {
     name,
     async status() {
       try {
-        await inWorkspace(name, authenticate);
+        await inWorkspace(name, async (cwd) => {
+          // Kite waits for this at launch, so both checks run at once.
+          const [login, version] = await Promise.all([
+            check(cli.authArgs, cwd), cli.versionArgs && check(cli.versionArgs, cwd),
+          ]);
+          if (version && version.status !== 0) throw failure(name, version);
+          requireLogin(login);
+        });
         return { ready: true, message: `${name} · Subscription connected` };
       } catch (error) {
         return { ready: false, message: error instanceof AgentError ? error.message : `${name} unavailable` };
@@ -145,7 +157,7 @@ function createProvider(cli: Cli, timeout: number): AgentProvider {
       return inWorkspace(name, async (cwd) => {
         const { model, schema, input } = prepare(name, request);
         onEvent?.("started");
-        await authenticate(cwd, signal);
+        requireLogin(await check(cli.authArgs, cwd, signal));
         const args = await cli.args(cwd, schema);
         if (model) args.unshift("--model", model);
         onEvent?.("working");
