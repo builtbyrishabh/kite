@@ -62,6 +62,19 @@ export interface WebSearch {
   search(query: string, signal: AbortSignal): Promise<WebHit[]>;
 }
 
+// One public page of a company's own website, reduced to what a reader sees.
+export interface SitePage {
+  url: string;
+  title: string;
+  text: string;
+  emails: string[]; // Addresses published on this page, lower case
+  links: { text: string; url: string }[]; // Same site only
+}
+
+export interface SiteReader {
+  read(url: string, signal: AbortSignal): Promise<SitePage>;
+}
+
 export interface ProviderStatus {
   ready: boolean;
   message: string;
