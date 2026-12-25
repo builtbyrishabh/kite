@@ -9,6 +9,7 @@ import type { AgentReview } from "./agent-leads.ts";
 import type { Introduction } from "./introduction.ts";
 import { boardsSchema, channelsSchema, discoveryTerm, type CommunityReview, type WebReview } from "./sourcing.ts";
 
+export const dailySends = 5; // Across all channels in a rolling 24 hours.
 const line = tags.element;
 const id = z.string().regex(/^[\w-]{1,80}$/);
 const cvLine = (length: number) => z.string().trim().min(1).max(length).regex(/^[^\p{Cc}]+$/u);

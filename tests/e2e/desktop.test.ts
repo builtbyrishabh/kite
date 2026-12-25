@@ -949,6 +949,12 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     await button(page, "Continue").click();
     // Neither subscription is signed in, so Kite says how to sign in and still reads on the device.
     await page.getByText("claude auth login").waitFor();
+    const copyCommand = page.getByRole("button", { name: /Copy the Claude.* command/ });
+    await copyCommand.click();
+    await page.getByText("Command copied").waitFor();
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("Denied"); }; });
+    await copyCommand.click();
+    await page.getByText("Couldn’t copy. Select the text manually.").waitFor();
     assert.equal(await page.getByRole("button", { name: /^Read with/ }).count(), 0);
     await button(page, "Read on this device").click();
     assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Taylor Lake");

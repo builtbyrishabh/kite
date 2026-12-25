@@ -5,13 +5,13 @@ import type { AgentProvider } from "./ports.ts";
 import type { MaterialRequest } from "./brief.ts";
 import { approach } from "./approach.ts";
 import { escaped, mentionsCompany, publicListingText } from "./opening-key.ts";
-import { fingerprint, reviewWork, type Review, type ReviewPacket } from "./review.ts";
+import { fingerprint, localReview, reviewWork, type Review, type ReviewPacket } from "./review.ts";
 
 export function required(settings: Settings, role: Role, providers: AgentProvider[]) {
   const agent = settings.agents[role];
-  if (agent.autonomy === "off") throw new Error(`${roles[role].name} is off. Enable it in Specialists.`);
+  if (agent.autonomy === "off") throw new Error(`${roles[role].name} is off. Enable it in Team.`);
   const provider = providers.find(p => p.id === agent.provider);
-  if (!provider) throw new Error("Choose an installed provider in Specialists.");
+  if (!provider) throw new Error("Choose an installed provider in Team.");
   const instructions = [agent.instructions, ...agent.skills.map(id => skills[id].text)].filter(Boolean).join("\n");
   return { agent: { ...agent, instructions }, provider };
 }
@@ -22,14 +22,14 @@ export function automatic({ agents: { writer, reviewer } }: Settings, ...access:
 }
 
 export function reader(agent: Agent, profile: Profile) {
-  if (!agent.access.includes("listing")) throw new Error("Allow access to listings in Specialists.");
+  if (!agent.access.includes("listing")) throw new Error("Allow access to listings in Team.");
   return agent.access.includes("profile") ? {
     headline: profile.headline, country: profile.country, years: profile.years, skills: profile.skills,
   } : undefined;
 }
 
 export function evidence(agent: Agent, profile: Profile) {
-  if (!agent.access.includes("evidence")) throw new Error("Allow confirmed evidence in Specialists.");
+  if (!agent.access.includes("evidence")) throw new Error("Allow confirmed evidence in Team.");
   if (!profile.evidence.length) throw new Error("Confirm an example of your work under Business before drafting.");
   return profile.evidence;
 }
@@ -191,11 +191,7 @@ export async function checkDraft(job: Opportunity, settings: Settings, providers
   if (!job.draft) throw new Error("Prepare a draft first.");
   const packet = applicationPacket(job, job.draft, settings);
   const issues = localIssues(job.draft, settings.profile.years);
-  if (issues.length) return {
-    reviewer: "Local checks", verdict: "revise", summary: "Fix these issues before a model review.",
-    findings: issues.map(issue => ({ issue, evidence: "Current draft", fix: issue })),
-    fingerprint: fingerprint(packet),
-  };
+  if (issues.length) return localReview(issues, "Current draft", fingerprint(packet));
   return reviewWork(packet, provider, signal, agent);
 }
 

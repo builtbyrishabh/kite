@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { CirclePause, CirclePlay, LoaderCircle, RefreshCw, TriangleAlert } from "lucide-react";
-import { roles } from "../core/model.ts";
-import { condition, dailySends, nextSend, notReady } from "./queue.ts";
+import { dailySends, roles } from "../core/model.ts";
+import { condition, nextSend, notReady } from "./queue.ts";
 import { moment, soon, useActions } from "./ui.tsx";
 import { useData } from "./workspace.ts";
 import "./status.css";

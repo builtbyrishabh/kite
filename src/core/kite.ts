@@ -15,7 +15,7 @@ import { manualOpening } from "./manual.ts";
 import { existingOpening, mentionsCompany, namesPrivateOpening, publicOpeningUrl } from "./opening-key.ts";
 import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requireReviewedMaterials, reviewMaterials } from "./materials.ts";
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
-import { initialSettings, roles, type Conversation, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
+import { dailySends, initialSettings, roles, type Conversation, type Opportunity, type Profile, type Role, type Settings, type Snapshot } from "./model.ts";
 import type { AgentProvider, CvDocument, JobSource, LeadSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher, SiteReader } from "./ports.ts";
 import { applicationFilesRule, automatic, listing, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
@@ -46,6 +46,10 @@ export type Dependencies = {
   changed: () => void;
   now: () => number;
 };
+
+function fileName(name: string, kind: string) {
+  return (name.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "Applicant") + "-" + kind + ".pdf";
+}
 
 function timeOfNextRun({ intervalHours }: Settings, last: number | undefined, now: number) {
   return last === undefined ? now : last + intervalHours * 3_600_000;
@@ -474,7 +478,7 @@ export class Kite {
     if (cmd.type === "readBrief") {
       this.#progress("Recruiter is reading your brief", "recruiter");
       const settings = this.#db.settings() ?? initialSettings(cmd.provider, false);
-      if (settings.agents.recruiter.provider !== cmd.provider) throw new Error("Recruiter provider changed. Check Specialists before sending.");
+      if (settings.agents.recruiter.provider !== cmd.provider) throw new Error("Recruiter provider changed. Check Team before sending.");
       return { proposal: await readBrief(cmd.text, settings, agents, signal) };
     }
     if (cmd.type === "configure") return this.#configure(cmd.settings);
@@ -725,10 +729,8 @@ export class Kite {
       const prepareIntro = cmd.type === "prepareMaterials" && cmd.includeIntro && !job.introduction && approach(job).directAllowed;
       if (cmd.type === "prepareMaterials") {
         const writing = cmd.request.letter || cmd.request.questions.length > 0;
-        // Combined requests report progress as text without identifying the active writer.
-        const role = !cmd.request.cv ? "writer" : writing ? undefined : "cv";
         try {
-          job.materials = await prepareMaterials(job, cmd.request, settings, agents, signal, text => this.#progress(text, role), cmd.keep);
+          job.materials = await prepareMaterials(job, cmd.request, settings, agents, signal, (text, role) => this.#progress(text, role), cmd.keep);
           delete job.hold;
           if (prepareIntro) job.introPending = true;
         } catch (error) {
@@ -1063,7 +1065,7 @@ export class Kite {
       this.#activity("LinkedIn post held", "Writing or review did not pass. No post published.", true);
       return;
     }
-    if (!this.#db.claimOutreach(key, "Public LinkedIn post", now(), 5)) return;
+    if (!this.#db.claimOutreach(key, "Public LinkedIn post", now(), dailySends)) return;
     try {
       const id = await publisher.publish(text, signal);
       this.#db.recordDelivery("outreach-" + key, "confirmed", id);
@@ -1127,33 +1129,35 @@ export class Kite {
     }
   }
 
+  async #letter(job: Opportunity, { name, headline }: Profile, body: string, signal: AbortSignal) {
+    const { renderLetter, now } = this.#deps;
+    const letter = pdfBytes.safeParse(await renderLetter?.({
+      name, headline, company: job.company, role: job.title, body,
+      date: new Date(now()).toLocaleDateString("en-GB", { dateStyle: "long" }),
+    }, signal));
+    signal.throwIfAborted();
+    if (!letter.success) throw new Error("Cover letter PDF could not be prepared.");
+    return { name: fileName(name, "Cover-Letter"), bytes: letter.data };
+  }
+
   async #downloadMaterials(job: Opportunity, settings: Settings, cmd: Extract<Command, { type: "downloadMaterials" }>,
     signal: AbortSignal): Promise<ActionResult> {
-    const { renderLetter, renderCv, now } = this.#deps;
-    const { name, headline, cv } = settings.profile;
+    const { name, cv } = settings.profile;
     const m = requireReviewedMaterials(job, settings, cmd.fingerprint);
-    const prefix = name.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "Applicant";
-    const date = new Date(now()).toLocaleDateString("en-GB", { dateStyle: "long" });
     this.#progress("Preparing PDFs on this device");
-    const resume = cmd.part !== "letter" && m.cv && renderCv && {
-      name: prefix + "-CV.pdf", bytes: await renderCv({
+    let resume;
+    if (cmd.part !== "letter") {
+      const pdf = pdfBytes.safeParse(m.cv && await this.#deps.renderCv?.({
         ...m.cv, name, contact: cv?.contact ?? "", summary: m.copy.summary,
-      }, signal),
-    };
-    const letter = cmd.part !== "cv" && m.copy.letter && renderLetter && {
-      name: prefix + "-Cover-Letter.pdf", bytes: await renderLetter({
-        name, headline, company: job.company, role: job.title, body: m.copy.letter, date,
-      }, signal),
-    };
-    signal.throwIfAborted();
-    if (cmd.part !== "letter" && (!resume || !pdfBytes.safeParse(resume.bytes).success) ||
-      cmd.part !== "cv" && (!letter || !pdfBytes.safeParse(letter.bytes).success)) {
-      throw new Error("Could not prepare the requested documents.");
+      }, signal));
+      signal.throwIfAborted();
+      if (!pdf.success) throw new Error("Could not prepare the requested CV.");
+      resume = { name: fileName(name, "CV"), bytes: pdf.data };
+      if (cmd.part === "cv") return { documents: [resume] };
     }
-    if (resume && letter) return { documents: [resume, letter] };
-    if (resume) return { documents: [resume] };
-    if (letter) return { documents: [letter] };
-    throw new Error("Choose an available document.");
+    if (!m.copy.letter) throw new Error("Choose an available document.");
+    const letter = await this.#letter(job, settings.profile, m.copy.letter, signal);
+    return { documents: resume ? [resume, letter] : [letter] };
   }
 
   async #application(job: Opportunity, settings: Settings, to: string, resumeId: string | undefined, signal: AbortSignal): Promise<Mail> {
@@ -1186,23 +1190,13 @@ export class Kite {
 
   async #attachments(job: Opportunity, settings: Settings, body: string, resumeId: string | undefined,
     signal: AbortSignal): Promise<NonNullable<Mail["attachments"]>> {
-    const { name, headline } = settings.profile;
-    const { renderLetter, now } = this.#deps;
+    const { name } = settings.profile;
     const resume = pdfBytes.safeParse(resumeId && this.#db.resumeBytes(resumeId));
-    if (!resume.success || !renderLetter) throw new Error("Check the application résumé under Accounts and limits.");
-    const date = new Date(now()).toLocaleDateString("en-GB", { dateStyle: "long" });
+    if (!resume.success) throw new Error("Check the application résumé under Accounts and limits.");
     const signature = "\n\n" + name;
-    const letter = pdfBytes.safeParse(await renderLetter({
-      name, headline, company: job.company, role: job.title, date,
-      body: body.endsWith(signature) ? body.slice(0, -signature.length) : body,
-    }, signal));
-    signal.throwIfAborted();
-    if (!letter.success) throw new Error("Cover letter PDF could not be prepared.");
-    const prefix = name.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "Applicant";
-    return [
-      { name: prefix + "-Resume.pdf", bytes: resume.data },
-      { name: prefix + "-Cover-Letter.pdf", bytes: letter.data },
-    ];
+    const text = body.endsWith(signature) ? body.slice(0, -signature.length) : body;
+    const letter = await this.#letter(job, settings.profile, text, signal);
+    return [{ name: fileName(name, "Resume"), bytes: resume.data }, letter];
   }
 
   #holdReason(job: Opportunity, holds = this.#db.list("opportunities").filter(j => j.stage !== "new" || hasManualWork(j))) {

@@ -1,10 +1,10 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Send, Undo2 } from "lucide-react";
-import type { Conversation } from "../core/model.ts";
+import { dailySends, type Conversation } from "../core/model.ts";
 import { latest, useData } from "./workspace.ts";
 import { useFocusAfter } from "./focus.ts";
 import { edits, reason, Sequence, type OutboxItem } from "./message.tsx";
-import { batches, batchSize, chosen, dailySends, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
+import { batches, batchSize, chosen, missing, newChoices, nextSend, undone, type Choice } from "./queue.ts";
 import { day, moment, useActions } from "./ui.tsx";
 import { unsaved } from "./unsaved.ts";
 import { counted, displaySite } from "./words.ts";

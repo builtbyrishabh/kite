@@ -1,6 +1,6 @@
 import type { Prospect } from "../core/clients/model.ts";
 import { canPrepare, followUpDue } from "../core/freshness.ts";
-import { roles, type Opportunity, type Role, type Snapshot, type Stage } from "../core/model.ts";
+import { dailySends, roles, type Opportunity, type Role, type Snapshot, type Stage } from "../core/model.ts";
 import type { JobTab, Page } from "./ui.tsx";
 import { counted } from "./words.ts";
 
@@ -11,8 +11,6 @@ export type Target = { job: Opportunity; tab?: JobTab } | { client: string } | {
 export type Task = { key: string; name: string; title: string; copy: string; at?: number; label: string; target: Target };
 export type Work = Pick<Snapshot, "busy" | "demo" | "discovery" | "jobs" | "mail" | "outbox" | "outreach" | "prospects" | "settings" | "team">;
 
-// Kite makes this many sends in 24 hours at most, on all channels together.
-export const dailySends = 5;
 const day = 86_400_000;
 
 // When the limit is reached: the moment the next send is possible.
