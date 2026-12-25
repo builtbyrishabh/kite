@@ -402,8 +402,10 @@ export async function findClients(work: Search, signal: AbortSignal) {
     run.waitingForAddress = countWaiting();
     const { byHand = 0 } = run;
     const count = (messages: number, noun: string, rest: string) => messages ? [`${messages} ${noun}${messages === 1 ? " is" : "s are"} ready ${rest}.`] : [];
-    const title = [...count(run.ready - byHand, "email", "for your approval"), ...count(byHand, "message", "to send yourself")].join(" ");
-    const body = "Check the recipients and texts in Kite. Nothing is sent before you approve it.";
+    const emails = run.ready - byHand;
+    const title = [...count(emails, "email", "for your approval"), ...count(byHand, "message", "to send yourself")].join(" ");
+    const body = "Check the recipients and texts in Kite." + (emails ? " Nothing is sent before you approve it." : "") +
+      (byHand ? ` You send the ${emails ? "other " : ""}message${byHand === 1 ? "" : "s"} yourself.` : "");
     store.atomic(() => {
       store.put("client_runs", run);
       if (run.waitingForAddress && !previous?.waitingForAddress) {

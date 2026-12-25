@@ -2,7 +2,7 @@
 
 Digests go to one configured address. A requested draft stays unsent. Kite sends the emails you approve, to companies and to employers, with GMAIL_SEND_EMAIL and checks their threads with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. [Applications by email](outreach.md#gmail) have to be turned on first. Kite also uses GMAIL_FETCH_EMAILS to look for separate Google failure notifications for those recipients. These checks need Gmail read access in addition to compose access. Kite uses labels, timestamps, headers and message text locally. It saves status, recipient and thread ID. For a client it also saves the sender and text of their latest reply, because you and the Writer need it for the answer. It copies no other inbound message to its database.
 
-Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes, and while email is due, at most every 15 minutes. Until Gmail names the address, you can’t approve an email and approved ones wait. Kite saves the address with each email you approve, because [the approval covers no other sender](outreach.md#one-time-setup).
+Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes and right before each send. Until Gmail names the address, you can’t approve an email and approved ones wait. Kite then asks again every 15 minutes, also while a conversation belongs to another account. Kite saves the address with each email you approve, because [the approval covers no other sender](outreach.md#one-time-setup).
 
 ## Client conversations
 

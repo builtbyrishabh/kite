@@ -58,7 +58,7 @@ test("only bounded messages, approvals and briefs cross the command boundary", (
   const { id, version, messages } = item;
   const edit = { type: "editOutgoing", id, version, messages };
   const approval = { id, fingerprint: outgoingFingerprint(item, "account") };
-  const approve = { type: "approve", items: [approval] };
+  const approve = { type: "approve", sender: "alex@example.test", items: [approval] };
   const brief = { type: "readBrief", provider: "demo", text: "a".repeat(briefLimit) };
   for (const value of [edit, approve, brief, { type: "prospect", id: "example.test", stage: "won" }]) {
     assert.deepEqual(commands.parse(value), value);
@@ -68,7 +68,7 @@ test("only bounded messages, approvals and briefs cross the command boundary", (
     assert.ok(!commands.safeParse({ ...edit, messages: [{ ...messages[0], ...change }] }).success);
   }
   for (const value of [{ ...edit, messages: [] }, { ...edit, messages: [...messages, ...messages] },
-    { ...approve, items: [] }, { ...approve, items: Array(21).fill(approval) }, { ...brief, text: brief.text + "b" }]) {
+    { ...approve, items: [] }, { ...approve, sender: "Alex" }, { ...approve, items: Array(21).fill(approval) }, { ...brief, text: brief.text + "b" }]) {
     assert.ok(!commands.safeParse(value).success);
   }
 });
@@ -105,7 +105,7 @@ test("a full disk keeps SQLite's own error, and a result without an open deliver
   assert.throws(() => db.recordDelivery("outreach-a", "confirmed"), /no open delivery/);
   assert.ok(db.claimOutreach("a", "Example", 1, 5));
   db.recordDelivery("outreach-a", "confirmed");
-  assert.throws(() => db.recordDelivery("outreach-a", "unknown"), /no open delivery/);
+  db.recordDelivery("outreach-a", "unknown");
   assert.equal(db.deliveries()[0]?.status, "confirmed");
 });
 

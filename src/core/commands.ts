@@ -26,7 +26,7 @@ export const pdfBytes = z.instanceof(Uint8Array).refine(data =>
 export const commands = z.discriminatedUnion("type", [
   manualOpeningSchema,
   z.strictObject({ type: z.literal("findClients") }),
-  z.strictObject({ type: z.literal("approve"), items: z.array(z.strictObject({
+  z.strictObject({ type: z.literal("approve"), sender: z.email().optional(), items: z.array(z.strictObject({
     id: z.uuid(), fingerprint,
   })).min(1).max(20) }),
   z.strictObject({ type: z.literal("undo"), id: z.uuid() }),

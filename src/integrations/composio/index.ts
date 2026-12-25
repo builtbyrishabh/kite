@@ -40,7 +40,8 @@ const mailSchema = z.strictObject({
 });
 
 // Validate the serialized request at the same boundary where live mode calls fetch.
-const demoThread = z.string().regex(/^demo-thread-\d{13}-[\w-]+$/);
+// A simulated thread carries its time and recipient, so that the answer can come from there.
+const demoThread = z.string().regex(/^demo-thread-\d{13}-[a-f0-9]+-[\w-]+$/);
 const simulatedRequest = z.strictObject({
   version: z.literal(version),
   user_id: z.literal(account.userId),
@@ -74,22 +75,25 @@ async function emulate(request: Request): Promise<Response> {
   if (request.url === endpoint + read) {
     const query = simulatedRead.safeParse(args);
     if (!query.success) return invalid();
+    const [, , at, to = ""] = query.data.thread_id.split("-");
     return Response.json({ successful: true, error: null, data: { messages: [{
-      messageId: query.data.thread_id + "-inbound", labelIds: ["INBOX"], sender: "team@example.test",
+      messageId: query.data.thread_id + "-inbound", labelIds: ["INBOX"], sender: Buffer.from(to, "hex").toString(),
       subject: "Re: Project", payload: {}, preview: {},
-      messageTimestamp: new Date(Number(query.data.thread_id.split("-")[2]) + 1000).toISOString(),
+      messageTimestamp: new Date(Number(at) + 1000).toISOString(),
       messageText: "Can you share a similar project and your availability?",
     }] } });
   }
 
   const id = crypto.randomUUID();
-  let threadId = "demo-thread-" + Date.now() + "-" + id;
+  let threadId: string;
   if (request.url === endpoint + reply) {
     const response = simulatedReply.safeParse(args);
     if (!response.success) return invalid();
     threadId = response.data.thread_id;
-  } else if (![endpoint + send, endpoint + draft].includes(request.url) || !simulatedMail.safeParse(args).success) {
-    return invalid();
+  } else {
+    const mail = simulatedMail.safeParse(args);
+    if (![endpoint + send, endpoint + draft].includes(request.url) || !mail.success) return invalid();
+    threadId = `demo-thread-${Date.now()}-${Buffer.from(mail.data.recipient_email).toString("hex")}-${id}`;
   }
   const message = { id: "demo-message-" + id, threadId };
   const data = request.url === endpoint + draft ? { id: "demo-draft-" + id, message } : message;

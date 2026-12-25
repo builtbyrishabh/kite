@@ -41,7 +41,7 @@ function setup(t: TestContext, changes: Partial<Dependencies> = {}) {
       const latest = kite.snapshot().outbox[0]!;
       assert.ok(latest.canApprove);
       const { id, fingerprint } = latest;
-      assert.deepEqual(await kite.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+      assert.deepEqual(await kite.act({ type: "approve", sender: kite.snapshot().mail.account, items: [{ id, fingerprint }] }), {});
       clock += 600_000;
       await kite.tick();
     },

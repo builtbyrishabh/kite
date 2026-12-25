@@ -1,4 +1,4 @@
-import { due, Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
+import { Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
 import { selectExample } from "./outgoing-text.ts";
 import { requestLife, sendReply, waiting, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
@@ -127,9 +127,6 @@ export class Kite {
   #busy = "";
   #outbox: Outbox;
   #closing = false;
-  #account?: string | null;
-  #lookup?: AbortController;
-  #nextLookup = 0;
   #sentToday = 0;
   // Counts what the user decided about the WhatsApp group. The latest decision holds, also while WhatsApp is still being asked.
   #groupChoice = 0;
@@ -147,7 +144,7 @@ export class Kite {
     this.#db = deps.store;
     this.#outbox = new Outbox({
       store: deps.store, now: deps.now, agents: deps.agents, hold: deps.demo ? 0 : 600_000, changed: deps.changed,
-      mailbox: () => ({ mail: deps.mail, binding: this.#sender(), account: this.#account }),
+      mailbox: () => ({ mail: deps.mail, binding: this.#sender() }),
       valid: item => item.owner.type === "opening" ? this.#validApplication(item) : mayWrite(deps.store, item),
       attachments: (item, signal) => this.#applicationFiles(item, signal),
       reviewContext: item => item.owner.type === "opening"
@@ -296,7 +293,7 @@ export class Kite {
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
         conversations: waiting(this.#db).map(c => this.#sending.get(c.id) ?? c) },
       mail: {
-        mode: mail?.mode ?? "unavailable", account: this.#account, recipient, managed: Boolean(this.#deps.managedMail),
+        mode: mail?.mode ?? "unavailable", account: this.#outbox.account, recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
           : mail.mode === "live" ? "Gmail through Composio" : "Offline simulator. No email leaves this device.",
       },
@@ -320,33 +317,15 @@ export class Kite {
     this.#deps.mailboxId = mailboxId;
     this.#deps.mail = mail;
     this.#deps.recipient = recipient;
-    this.#lookup?.abort();
-    this.#account = undefined;
-    this.#nextLookup = 0;
+    this.#outbox.account = undefined;
     this.#deps.changed();
-    void this.#findAccount();
-  }
-
-  // Only the mailbox knows whose it is. The user sees the address before approving an email, and Kite asks again before it sends.
-  async #findAccount() {
-    const { mail, now, changed } = this.#deps;
-    if (!mail || !this.#sender() || now() < this.#nextLookup) return;
-    if (this.#account && !this.#db.list("outbox").some(item => due(item, now()))) return;
-    this.#nextLookup = now() + 900_000;
-    this.#account = undefined;
-    await this.#task(async stop => {
-      this.#lookup = stop;
-      const account = await mail.account(stop.signal).catch(() => undefined);
-      if (stop.signal.aborted) return;
-      this.#account = account ?? null;
-      changed();
-    });
+    void this.#task(() => this.#outbox.findAccount());
   }
 
   checkProviders() { return this.#task(check => this.#checkProviders(check)); }
 
   async #checkProviders(check: AbortController) {
-    const account = this.#findAccount();
+    const account = this.#outbox.findAccount();
     for (const running of this.#checks.keys()) running.abort();
     const results = Promise.all(this.#deps.agents.map(async provider =>
       ({ id: provider.id, name: provider.name, checking: false, ...await provider.status(check.signal) })));
@@ -393,7 +372,6 @@ export class Kite {
 
   async #tick(stop: AbortController) {
     if (this.#closing || this.#outbox.busy) return;
-    await this.#findAccount();
     await this.#outbox.sendDue();
     if (this.#closing) return;
     const now = this.#deps.now();
@@ -503,7 +481,7 @@ export class Kite {
       return;
     }
     switch (cmd.type) {
-      case "approve": return this.#outbox.approve(cmd.items);
+      case "approve": return this.#outbox.approve(cmd.items, cmd.sender);
       case "undo": return this.#outbox.undo(cmd.id);
       case "editOutgoing": return this.#outbox.edit(cmd.id, cmd.version, cmd.messages);
       case "reviewOutgoing": return this.#outbox.review(cmd.id, cmd.version, signal);
