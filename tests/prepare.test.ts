@@ -84,7 +84,7 @@ else {
   const input = JSON.parse(fs.readFileSync(0, "utf8").trim().split("\\n").at(-1));
   const model = process.argv[process.argv.indexOf("--model") + 1];
   const quote = input.listing?.description.slice(0, 40);
-  const say = (value) => console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(value) } }));
+  const say = (value) => console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: JSON.stringify(value) } }) + '\\n{"type":"turn.completed"}');
   if (input.role === "letter" && model === "small")
     say({ result: { quote, letter: input.evidence[0], answers: [], proofIndexes: [0] } });
   else if (input.role === "cv" && model === "medium")

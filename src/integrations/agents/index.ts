@@ -67,12 +67,22 @@ const codexFlags = [
   "--no-subagents", ...codexTools,
 ];
 // With --json, Codex prints one event per line and does not echo the prompt.
-const agentMessage = z.object({
-  type: z.literal("item.completed"), item: z.object({ type: z.literal("agent_message"), text: z.string() }),
-});
-const turnFailed = z.object({ type: z.literal("turn.failed"), error: z.object({ message: z.string() }) });
-function lastEvent<T extends z.ZodType>({ stdout }: Output, event: T) {
-  return stdout.split("\n").map((line) => event.safeParse(parse(line)).data).findLast((data) => data !== undefined);
+const codexEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("item.completed"), item: z.object({ type: z.literal("agent_message"), text: z.string().catch("") }) }),
+  z.object({ type: z.literal("turn.completed") }),
+  z.object({ type: z.literal("turn.failed"), error: z.object({ message: z.string() }).catch({ message: "" }) }),
+]);
+// A model can post progress notes first, so a message is the answer only if it is the last one of a completed turn.
+function codexTurn({ stdout }: Output) {
+  let message = "";
+  let completed = false;
+  for (const [line] of stdout.matchAll(/[^\n]+/g)) {
+    const event = codexEvent.safeParse(parse(line)).data;
+    if (event?.type === "turn.failed") return { completed: false, message, error: event.error.message };
+    if (event?.type === "item.completed") message = event.item.text;
+    if (event) completed = event.type === "turn.completed";
+  }
+  return { completed, message, error: "" };
 }
 const codex: Cli = {
   id: "codex",
@@ -86,9 +96,12 @@ const codex: Cli = {
     await writeFile(path, schema, { mode: 0o600 });
     return [...codexFlags, "--output-schema", path, "-"];
   },
-  // A model can post progress notes first. Its last message is the answer.
-  result: (output) => parse(lastEvent(output, agentMessage)?.item.text ?? ""),
-  error: (output) => lastEvent(output, turnFailed)?.error.message ?? "",
+  result(output) {
+    const { completed, message } = codexTurn(output);
+    if (!completed) throw failure(this, output);
+    return parse(message);
+  },
+  error: (output) => codexTurn(output).error,
 };
 
 const subscription = z.object({

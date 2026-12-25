@@ -309,6 +309,32 @@ test("refuse malformed or unstructured answers even on exit zero", async (t) => 
   }
 });
 
+test("only the last message of a completed Codex turn is an answer, whatever the exit code", async (t) => {
+  const fake = emulate(t);
+  const codex = createAgents()[0]!;
+  const stale = says(JSON.stringify({ fit: false }));
+  const completed = { type: "turn.completed" };
+  const cases: [stdout: string, code?: string][] = [
+    [jsonl(stale) + '\n{"type":"item.comp', "failed"],
+    [jsonl(stale), "failed"],
+    [jsonl(completed, stale), "failed"],
+    [jsonl(stale, { type: "turn.failed", error: { message: "You’ve hit your usage limit." } }), "limited"],
+    [jsonl(stale, { type: "turn.failed" }, completed), "failed"],
+    [jsonl(stale, says('{"fit":tr'), completed), "invalid_output"],
+    [jsonl(stale, { type: "item.completed", item: { type: "agent_message", text: null } }, completed), "invalid_output"],
+    [jsonl(completed), "invalid_output"],
+    // A raw U+2028 is valid in JSON, but JavaScript can take it for the end of a line.
+    [jsonl(stale, says("Not sure.\u2028Sorry."), completed), "invalid_output"],
+    [jsonl(says("Reading."), stale, { type: "item.completed", item: { type: "reasoning", text: "{}" } },
+      says(JSON.stringify(answer)), { type: "unknown" }) + "\nnot JSON\n" + jsonl(completed)],
+  ];
+  for (const [stdout, code] of cases) {
+    fake.install("codex", chatgpt, { stdout });
+    if (code) await assert.rejects(codex.run(request, signal), { code }, stdout);
+    else assert.deepEqual(await codex.run(request, signal), answer);
+  }
+});
+
 test("cancel a running CLI, time out a stalled one and clean up both workspaces", async (t) => {
   const fake = emulate(t);
   fake.install("codex", chatgpt, { hang: true });
