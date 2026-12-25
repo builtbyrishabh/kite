@@ -95,7 +95,7 @@ function ChatCard({ item: { id, at, skill, status, request } }: { item: Conversa
 
 export function Chats({ items }: { items: Conversation[] }) {
   // The next card gets the focus, not its button: the same key pressed twice must not send a reply that nobody has read.
-  const focus = useFocusAfter<HTMLUListElement>((list, row) => headingOf(list.children[row] ?? list.lastElementChild));
+  const focus = useFocusAfter<HTMLUListElement>((_, row) => headingOf(row));
   return items.length > 0 && <div className="approvals"><ul className="list" {...focus}>{items.map(item => <ChatCard key={item.id} item={item}/>)}</ul></div>;
 }
 
@@ -185,8 +185,7 @@ export function Approvals({ items, noun, approved, children }: {
     setSending(false);
   }
   return <div className="approvals">
-    <ul className="list" {...useFocusAfter<HTMLUListElement>((list, row) =>
-      (list.children[row] ?? list.lastElementChild)?.querySelector<HTMLElement>("input:enabled, button:enabled"))}>{children}</ul>
+    <ul className="list" {...useFocusAfter<HTMLUListElement>((_, row) => row?.querySelector<HTMLElement>("input:enabled, button:enabled"))}>{children}</ul>
     {items.some(item => item.canApprove) && <div className="approve-bar">
       {tooMany ? <p>Kite takes {batchSize} at a time. Untick {ticked.length - batchSize} and approve them afterwards.</p> : <Consequence items={ticked} noun={noun}/>}
       <button className="primary" aria-disabled={idle} onClick={() => void approve()}>

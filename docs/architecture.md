@@ -125,7 +125,7 @@ The [source session](../src/core/source-session.ts) holds Reddit matches, explic
 
 `pnpm package` builds the app for this computer under `release/`. On macOS it gets an ad-hoc signature, without an Apple Developer ID or notarization. Its signing settings let Electron load its bundled framework without a shared Apple team identifier. Playwright cannot attach to this build.
 
-[Desktop CI](../.github/workflows/desktop.yml) checks types, tests and builds on Linux and macOS. The macOS job also runs the desktop tests, on pull requests and on main. On main it then runs them against the packaged app, seals exactly that app and uploads it as a macOS arm64 zip for 14 days. To do the same on your Mac:
+[Desktop CI](../.github/workflows/desktop.yml) checks types, tests and builds on Linux and macOS. The macOS job also runs the desktop tests, on pull requests and on main. On main, and for a branch when someone starts the workflow by hand, it then runs them against the packaged app, seals exactly that app and uploads it as a macOS arm64 zip for 14 days. To do the same on your Mac:
 
 ```sh
 pnpm build && node tools/package.ts --inspectable

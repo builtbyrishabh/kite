@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import { _electron as electron, type Dialog, type Locator, type Page } from "playwright";
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
+import type { Command } from "../../src/core/commands.ts";
 import { initialSettings } from "../../src/core/model.ts";
 import { manualOpening } from "../../src/core/manual.ts";
 import { outgoingFingerprint, type Outgoing } from "../../src/core/outbox.ts";
@@ -1376,15 +1377,42 @@ test("dismissing a WhatsApp request hands over to the next one and keeps the pag
   await workspace(t, store => {
     const group = "group@example.test", account = "account";
     store.allow({ ...store.outreach(), group: { id: group, account, since: Date.now() } });
-    for (let i = 1; i <= 4; i++) store.put("conversations", { id: "request" + i, group, author: "person" + i, at: Date.now() - i, skill: ["React", "Next.js", "Node.js", "TypeScript"][i - 1]!, status: "open",
+    for (const [i, skill] of ["React", "Next.js", "Node.js", "TypeScript", "Vue.js", "Svelte", "Python"].entries()) store.put("conversations", { id: "request" + i, group, author: "person" + i, at: Date.now() - i, skill, status: "open",
       request: { id: "message" + i, author: "person" + i, account, chat: "Studio Founders", text: "We need a developer for a paid project.", reply: "Hi, what should the first version do?", fingerprint: String(i).repeat(64) } });
   })(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
     const cards = page.getByRole("listitem").filter({ has: button(page, "Not relevant") });
     const names = await cards.getByRole("heading").allInnerTexts();
-    assert.equal(names.length, 4);
+    assert.equal(names.length, 7);
+    const reads = (name: string) => page.getByRole("heading", { name, exact: true }).and(page.locator(":focus")).waitFor();
+    // Someone else's action, while the focus is on another card.
+    async function elsewhere(command: Command) { assert.equal((await page.evaluate(command => window.kite.act(command), command)).error, undefined); }
+    async function expire(row: number) {
+      const { conversations } = (await page.evaluate(() => window.kite.snapshot())).outreach;
+      const card = conversations.find(card => names[row]!.startsWith(card.skill + " "))!;
+      const [name = ""] = names.splice(row, 1);
+      await elsewhere({ type: "endConversation", id: card.id, fingerprint: card.request!.fingerprint });
+      await page.getByRole("heading", { name, exact: true }).waitFor({ state: "detached" });
+    }
+    // The card above goes first, so this one and the next stand elsewhere by now.
+    await button(cards.nth(1), "Send reply").focus();
+    await expire(0);
+    await elsewhere({ type: "pause", paused: true });
+    await reads(names[0]!);
+    await elsewhere({ type: "pause", paused: false });
+    await button(cards.nth(1), "Not relevant").focus();
+    await expire(0);
+    await expire(0);
+    await reads(names[0]!);
+    // A click on text is a move too, although nothing there takes the focus.
+    await button(cards.nth(1), "Not relevant").focus();
+    await cards.nth(1).locator("blockquote").first().click();
+    const place = await scrolled(page);
+    await expire(1);
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true);
+    assert.equal(await scrolled(page), place);
     // One in the middle goes, then the last one.
-    for (const row of [1, 2]) {
+    for (const row of [1, 1]) {
       const dismiss = button(cards.nth(row), "Not relevant");
       await dismiss.scrollIntoViewIfNeeded();
       const before = await scrolled(page);
@@ -1392,7 +1420,7 @@ test("dismissing a WhatsApp request hands over to the next one and keeps the pag
       const [gone] = names.splice(row, 1);
       await page.getByRole("heading", { name: gone, exact: true }).waitFor({ state: "detached" });
       const next = Math.min(row, names.length - 1);
-      await page.getByRole("heading", { name: names[next], exact: true }).and(page.locator(":focus")).waitFor();
+      await reads(names[next]!);
       assert.ok(Math.abs(await scrolled(page) - before) < 310, `The page went from ${before} to ${await scrolled(page)}`);
       await page.keyboard.press("Tab");
       await button(cards.nth(next), "Send reply").and(page.locator(":focus")).waitFor();

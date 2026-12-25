@@ -70,8 +70,7 @@ export function Yourself({ messages }: { messages: Message[] }) {
   const prospects = useData(data => data.prospects);
   const [marked, setMarked] = useState<readonly string[]>([]);
   const mark = useCallback((id: string) => setMarked(ids => [...ids, id]), []);
-  const focus = useFocusAfter<HTMLUListElement>((list, row) =>
-    (list.children[row] ?? list.lastElementChild)?.querySelector<HTMLElement>("button:not(.link)"));
+  const focus = useFocusAfter<HTMLUListElement>((_, row) => row?.querySelector<HTMLElement>("button:not(.link)"));
   const sent = prospects.filter(row => row.stage === "contacted" && marked.includes(row.id)).filter(hasMessage);
   const rows = [...messages, ...sent].sort((a, b) => a.draft.at - b.draft.at);
   return rows.length > 0 && <><h3>Ready to send yourself</h3>

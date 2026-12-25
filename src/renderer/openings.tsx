@@ -70,8 +70,7 @@ const pageSize = 100;
 export function Results<T extends { id: string }>({ rows, list, render }: {
   rows: T[]; list: ListProps["list"]; render: (row: T) => ReactNode;
 }) {
-  const follow = useFocusAfter<HTMLDivElement>((root, index) =>
-    (root.children[index] ?? root.lastElementChild)?.querySelector<HTMLElement>(".job-row"));
+  const follow = useFocusAfter<HTMLDivElement>((_, row) => row?.querySelector<HTMLElement>(".job-row"));
   const more = useFocusAfter<HTMLDivElement>(() => follow.ref.current?.lastElementChild?.querySelector<HTMLElement>(".job-row"));
   const [back] = useState(() => {
     const id = list.peek("row");
