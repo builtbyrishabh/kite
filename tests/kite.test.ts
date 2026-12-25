@@ -647,13 +647,12 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
 });
 
-test("spam in an application's thread is reported once and a person's answer still counts later", async t => {
+async function sentApplication(t: TestContext, readThread: MailAdapter["readThread"], deliveryFailures: MailAdapter["deliveryFailures"]) {
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
-  let state: ThreadState = { status: "acknowledged" };
   const f = setup(t, { mailboxId: "account", recipient: "me@example.test",
     sources: () => [{ id: "hn-hiring", name: "Hiring", website: role.url, async fetch() { return [listing]; }, async verify() { return listing; } }],
     mail: { ...createComposio(), mode: "live",
-      async sendOutreach() { return { id: "abc", threadId: "def" }; }, async readThread() { return state; }, async deliveryFailures() { return new Set(); },
+      async sendOutreach() { return { id: "abc", threadId: "def" }; }, readThread, deliveryFailures,
     },
     async renderLetter() { return samplePDF(); },
   });
@@ -662,6 +661,24 @@ test("spam in an application's thread is reported once and a person's answer sti
   await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
   await f.act({ type: "scan" });
   await f.approveAndSend();
+  return { f, listing };
+}
+
+test("a delivery failure outside the application thread blocks the address", async t => {
+  const failures = new Set<string>();
+  const { f, listing } = await sentApplication(t, async () => ({ status: "none" }), async () => failures);
+  assert.equal(f.state.jobs[0]?.stage, "applied");
+  assert.equal(f.store.suppressed([listing.invitation]), false);
+  failures.add(listing.invitation);
+  await f.act({ type: "scan" });
+  assert.equal(f.state.jobs[0]?.stage, "bounced");
+  assert.ok(f.state.activity.some(entry => entry.title === "Delivery failed"));
+  assert.ok(f.store.suppressed([listing.invitation]));
+});
+
+test("spam in an application's thread is reported once and a person's answer still counts later", async t => {
+  let state: ThreadState = { status: "acknowledged" };
+  const { f, listing } = await sentApplication(t, async () => state, async () => new Set());
   const read = async () => { f.advance(1); await f.app.tick(); };
   await read();
   state = { status: "unclear" };
