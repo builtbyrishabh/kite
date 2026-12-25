@@ -293,10 +293,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
           if (await save(() => run({ type: "editMaterials", id: job.id, version: m.version, copy }, "Edits saved. Review this version before downloading.")))
             copies.clear(m.version, copy);
         }}>Save edits</button>
-        <button className="button" disabled={blocked} onClick={event => {
-          event.currentTarget.closest("main")?.querySelector("h1")?.focus({ preventScroll: true });
-          copies.hold(m.version, undefined);
-        }}>Discard edits</button>
+        <button className="button" disabled={blocked} onClick={() => copies.hold(m.version, undefined)}>Discard edits</button>
       </div>}
       {m.request.brief && <details><summary>Writing instructions</summary><p className="listing">{m.request.brief}</p></details>}
     </div>

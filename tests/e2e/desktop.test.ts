@@ -303,8 +303,25 @@ test("a recruiter handoff stays editable, then exports only the reviewed CV and 
     const letter = page.getByLabel("Letter body");
     const revised = (await letter.inputValue()) + " Thank you.";
     await letter.fill(revised);
-    await button(page, "Discard edits").press("Enter");
-    await page.locator("main h1:focus").waitFor();
+    const discard = button(page, "Discard edits");
+    await discard.focus();
+    const scroll = () => page.locator("main").evaluate(el => el.scrollTop);
+    const before = await scroll();
+    assert.ok(before > 0);
+    async function stayedPut() {
+      assert.equal(await scroll(), before);
+      assert.equal(await button(page, "Change brief").and(page.locator(":focus")).count(), 0);
+    }
+    await discard.press("Enter");
+    await discard.waitFor({ state: "detached" });
+    await stayedPut();
+    const saved = await page.evaluate(async () => {
+      const job = (await window.kite.snapshot()).jobs.find(j => j.company === "Cirrus Studio")!;
+      await window.kite.act({ type: "saved", id: job.id, saved: !job.saved });
+      return !job.saved;
+    });
+    await button(page, saved ? "Remove from saved" : "Save opportunity").waitFor();
+    await stayedPut();
     await letter.fill(revised);
     await button(page, "Save edits").press("Enter");
     await button(page, "Review documents").press("Enter");
