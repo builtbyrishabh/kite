@@ -28,11 +28,9 @@ function Tick({ item }: { item: OutboxItem }) {
 export function SignalReason({ id }: { id: string }) {
   const { run } = useActions();
   const signal = useData(data => data.prospects.find(row => row.id === id)?.signal);
-  const demo = useData(data => data.demo);
   const at = signal && Date.parse(signal.at);
   return signal && <p className="why"><strong>Why now</strong> <bdi>{signal.text}</bdi>
-    {!!at && <span className="muted"> · {day(at)}</span>} <button className="link" disabled={demo}
-      title={demo ? "Sample links stay offline" : undefined} onClick={() => void run({ type: "openProspect", id, target: "signal" })}>
+    {!!at && <span className="muted"> · {day(at)}</span>} <button className="link" onClick={() => void run({ type: "openProspect", id, target: "signal" })}>
       Open source<ArrowUpRight size={13} aria-hidden/></button></p>;
 }
 

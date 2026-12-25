@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, use, useEffect, useMemo, useState, type ReactNode, type RefObject } from "react";
 import { ChevronRight, CloudMoon, CloudSun, Sun } from "lucide-react";
 import { approach } from "../core/approach.ts";
 import type { Role } from "../core/model.ts";
@@ -6,7 +6,7 @@ import { AnswerCard, Approvals, Batches, BeforeSending, EmailCard } from "./appr
 import { happened, progress, type Event } from "./history.ts";
 import { needsYou, type Target, type Task } from "./queue.ts";
 import { StatusLine, useNotReady } from "./status.tsx";
-import { Avatar, current, More, Section, since, soon, Time, useActions } from "./ui.tsx";
+import { Avatar, current, More, Section, since, soon, Time, useActions, useKeepFocus } from "./ui.tsx";
 import { counted } from "./words.ts";
 import { useData } from "./workspace.ts";
 import { Yourself } from "./yourself.tsx";
@@ -113,22 +113,6 @@ function NothingWaits({ children }: { children?: ReactNode }) {
       {!clients && <button className="button" onClick={() => go("You")}>Let Kite find clients too</button>}
     </div>
   </div>;
-}
-
-// A finished item takes its button along. Keep the keyboard in the queue instead of at the top of the window.
-function useKeepFocus() {
-  const section = useRef<HTMLElement>(null);
-  const last = useRef<Element>(null);
-  useEffect(() => {
-    const gone = last.current && (!last.current.isConnected || last.current.matches(":disabled"));
-    if (!gone || document.activeElement !== document.body) return;
-    last.current = null;
-    const heading = section.current?.querySelector("h2");
-    if (!heading) return;
-    heading.tabIndex = -1;
-    heading.focus({ preventScroll: true });
-  });
-  return { ref: section, onFocus: (event: { target: Element }) => { last.current = event.target; } };
 }
 
 // Approving takes the button along. The keyboard goes to Undo, which appears with the next snapshot.

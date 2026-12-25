@@ -68,7 +68,7 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("cancel") }),
   z.strictObject({ type: z.literal("providers") }),
   z.strictObject({ type: z.literal("saved"), id, saved: z.boolean() }),
-  z.strictObject({ type: z.literal("stage"), id, stage: stageSchema }),
+  z.strictObject({ type: z.literal("stage"), id, stage: stageSchema, at: z.int().positive().optional() }),
   z.strictObject({ type: z.literal("notes"), id, notes: z.string().max(6000) }),
   z.strictObject({ type: z.literal("recheck"), id }),
   z.strictObject({ type: z.literal("analyze"), id, role: z.enum(["researcher", "scout"]) }),

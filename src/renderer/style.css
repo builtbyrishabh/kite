@@ -219,7 +219,6 @@ blockquote { padding-left: 14px; border-left: 2px solid #bad1df; color: #415e70;
 .warning svg { margin-top: 2px; }
 .hint { background: var(--sky); color: #334f61; }
 .danger-text, form small.danger-text { color: #a0362f; }
-.draft-view .section-title { margin-bottom: 0; }
 .brief-actions { position: sticky; inset-block-end: 0; padding-block: 10px; border-block-start: 1px solid var(--rule); background: white; }
 .review-link { display: none; }
 .brief-actions small, .brief-form small, .verdict small { font-size: 13px; color: #495964; }

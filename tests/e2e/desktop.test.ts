@@ -13,8 +13,12 @@ import { agentBriefSchema } from "../../src/core/brief.ts";
 
 const executablePath = process.env.KITE_TEST_APP;
 
-function workspace(t: TestContext) {
+function workspace(t: TestContext, seed?: (store: Store) => void) {
   const directory = mkdtempSync(join(tmpdir(), "kite-desktop-"));
+  if (seed) {
+    const store = new Store(join(directory, "sample.sqlite"));
+    try { seed(store); } finally { store.close(); }
+  }
   const errors: string[] = [];
   const env: Record<string, string> = { KITE_HIDDEN_TEST: "1", KITE_DATA_DIR: directory };
   for (const key of ["HOME", "USER", "PATH", "LANG", "TEMP", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
@@ -443,9 +447,12 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     assert.equal(await button(page, "Simulate draft").isDisabled(), true);
     await button(page, "Run review").click();
     await page.getByText("Needs changes", { exact: true }).waitFor();
+    await text.fill("Unsent edits");
     await page.getByLabel("Application stage").selectOption("applied");
     await button(page, "Update stage").click();
     await page.getByText("Stage updated", { exact: true }).waitFor();
+    await page.getByText(/I built this for 70 clients/).waitFor();
+    assert.equal(await page.getByText("Unsent edits").count(), 0);
   });
   await launch(async page => {
     await button(page, "Jobs").click();
@@ -895,7 +902,8 @@ test("Today leads to separate Reddit requests and keeps a reviewed client pitch 
     assert.equal(await requests.count(), 2);
     await requests.filter({ hasText: "Client request" }).getByText("r/forhire", { exact: true }).waitFor();
     await requests.filter({ hasText: "Job opening" }).getByText("r/remotejobs", { exact: true }).waitFor();
-    assert.ok(await button(page, "Open original post").first().isDisabled());
+    await button(page, "Open original post").first().click();
+    await page.getByText("Sample links stay offline.").waitFor();
     for (const [kind, channel] of [["Client request", "Client pitch"], ["Job opening", "Community reply"]] as const) {
       await requests.filter({ hasText: kind }).getByRole("button", { name: "Track my response" }).click();
       const sheet = page.getByRole("dialog");
@@ -936,7 +944,7 @@ test("Today leads to separate Reddit requests and keeps a reviewed client pitch 
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
     await button(page, "Back").click();
-    await page.getByRole("button", { name: /Cirrus Studio.*Plan pitch/ }).click();
+    await page.getByRole("button", { name: /Cirrus Studio.*View pitch/ }).click();
     assert.equal(await body.inputValue(), edited);
     await button(page, "Save message").click();
     await button(page, "Review message").waitFor();
@@ -946,5 +954,239 @@ test("Today leads to separate Reddit requests and keeps a reviewed client pitch 
     await page.getByText(/Check for a reply before following up/).waitFor();
     assert.equal(await page.getByLabel("Application stage").inputValue(), "pitch");
     assert.deepEqual(await page.evaluate(async () => (await window.kite.snapshot()).deliveries), []);
+  });
+});
+
+test("a chat request replaces the edited brief and completed documents stay visible", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await openJob(page, "Loft Signal");
+    await button(page, "Prepare application").click();
+    const instructions = page.getByLabel("Instructions for this job");
+    await instructions.fill("Old instructions");
+    const question = "Prepare a CV and cover letter for this role.";
+    await page.getByLabel("Ask Kite").fill(question);
+    await button(page, "Send question").click();
+    await button(page, "Check brief for Loft Signal").click();
+    await page.waitForFunction(text => [...document.querySelectorAll("textarea")].some(field => field.value === text), question);
+    assert.equal(await instructions.inputValue(), question);
+    await instructions.fill("Lead with a result.");
+    await button(page, "Prepare documents").click();
+    const letter = page.getByLabel("Letter body");
+    await page.getByText("Documents reviewed", { exact: true }).waitFor();
+    const original = await letter.inputValue();
+    await button(page, "Change brief").click();
+    await instructions.fill("Never submitted");
+    await button(page, "Back to current documents").click();
+    await button(page, "Back").click();
+    await openJob(page, "Loft Signal");
+    await button(page, "View application").click();
+    assert.equal(await letter.inputValue(), original);
+    await letter.fill("Unsaved letter");
+    await page.getByLabel("Application stage").selectOption("applied");
+    await button(page, "Update stage").click();
+    await button(page, "Undo").waitFor();
+    assert.equal(await letter.inputValue(), original);
+    await button(page, "Undo").click();
+    await button(page, "Save edits").waitFor();
+    assert.equal(await letter.inputValue(), "Unsaved letter");
+  });
+});
+
+test("client and job filters survive Back and keep dismissed work separate", async t => {
+  await workspace(t, store => {
+    const now = Date.now();
+    const website = "https://tern.example.test";
+    store.put("prospects", { id: "tern.example.test", company: "Tern Workshop", website, firstSeen: now, lastSeen: now,
+      stage: "held", held: "Contact the company yourself.", contact: { form: website + "/contact" },
+      signal: { kind: "launch", text: "Launched a new form builder.", url: website, at: new Date(now).toISOString() },
+      source: { id: "demo", name: "Sample launches" }, reasons: [], score: 70 });
+  })(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await page.getByRole("button", { name: /Kite won’t email/ }).click();
+    const held = button(page, "Held");
+    assert.equal(await held.getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: /Tern Workshop/ }).click();
+    const link = button(page, "Open contact page");
+    const box = await link.boundingBox();
+    const main = await page.locator("main").boundingBox();
+    assert.ok(box && main && box.y >= main.y && box.y + box.height <= main.y + main.height);
+    await link.click();
+    await page.getByText("Sample links stay offline.").waitFor();
+    await button(page, "Try again").press("Enter");
+    await page.getByText("Found", { exact: true }).waitFor();
+    await button(page, "Back").click();
+    assert.equal(await held.getAttribute("aria-pressed"), "true");
+    await button(page, "All").click();
+    const filter = page.getByLabel("Filter clients");
+    await filter.fill("Cirrus");
+    const project = page.getByRole("button", { name: /Cirrus Studio.*Posted project.*(\$|Pay undisclosed).*(Strong match|Worth checking)/ });
+    await project.click();
+    await button(page, "Application").click();
+    await page.getByLabel("Instructions for this job").waitFor();
+    await button(page, "Back").click();
+    assert.equal(await filter.inputValue(), "Cirrus");
+    await held.click();
+    await page.getByText("No matching clients").waitFor();
+    await button(page, "Ready").click();
+    await project.click();
+    await page.getByLabel("Application stage").selectOption("closed");
+    await button(page, "Update stage").click();
+    await button(page, "Undo").waitFor();
+    await button(page, "Back").click();
+    await button(page, "All").click();
+    await page.getByText("No matching clients").waitFor();
+    await button(page, "Not a fit").click();
+    await project.waitFor();
+    await button(page, "Jobs").click();
+    const query = page.getByLabel("Filter jobs");
+    await query.fill("Loft");
+    await button(page, "Save opportunity").first().click();
+    await button(page, "Saved").click();
+    await page.getByRole("button", { name: /^Loft Signal/ }).click();
+    await button(page, "Back").click();
+    assert.equal(await button(page, "Saved").getAttribute("aria-pressed"), "true");
+    assert.equal(await query.inputValue(), "Loft");
+  });
+});
+
+test("keyboard focus remains on the opening through a pitch, stage changes and Undo", async t => {
+  await workspace(t)(async page => {
+    await openProject(page);
+    async function activate(label: string) {
+      await button(page, label).press("Enter");
+      await page.waitForFunction(() => document.activeElement === document.querySelector("main h1"));
+    }
+    await activate("Plan a pitch");
+    await button(page, "Draft pitch").click();
+    await activate("Mark pitch sent");
+    await activate("Undo");
+    await page.getByText("Review passed", { exact: true }).first().waitFor();
+    await page.getByLabel("Application stage").selectOption("applied");
+    await activate("Update stage");
+    await activate("Undo");
+  });
+});
+
+test("a client answer begins with the reply and decisions, and closing Add keeps pasted work", async t => {
+  await workspace(t, store => {
+    const now = Date.now();
+    const id = "willow.example.test", website = "https://" + id;
+    const to = "hello@" + id, from = "jo@" + id;
+    store.put("prospects", { id, company: "Willow Studio", website, firstSeen: now, lastSeen: now,
+      signal: { kind: "launch", text: "Launched a new tool.", url: website, at: new Date(now).toISOString() },
+      source: { id: "demo", name: "Sample launches" }, reasons: [], score: 70, contact: { to, page: website },
+      stage: "replied", reply: { id: "inbound", at: now, from, text: "Can you start next week?" },
+      answer: "answer", decide: ["Choose a start date."] });
+    store.put("outbox", { id: "answer", owner: { type: "prospect", id }, label: "Willow Studio", kind: "reply",
+      createdAt: now, version: "v1", source: website, to: from, state: "waiting", sent: [], attachments: false, proof: "",
+      messages: [{ subject: "Re: New tool", body: "Which part would you like to start with?", after: 0 }] });
+  })(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Clients").press("Enter");
+    await button(page, "Replied").press("Enter");
+    await page.getByRole("button", { name: /Willow Studio/ }).press("Enter");
+    const reply = page.locator("section").filter({ hasText: "Their reply" });
+    await reply.getByText(/jo@willow.example.test/).waitFor();
+    assert.deepEqual((await page.locator("main h2").allTextContents()).slice(0, 2), ["Their reply", "Your answer"]);
+    const decisions = page.locator(".panel").filter({ hasText: "Choose a start date." });
+    const gap = await decisions.evaluate(panel => panel.nextElementSibling!.getBoundingClientRect().top - panel.getBoundingClientRect().bottom);
+    assert.ok(gap > 0);
+    await button(page, "Back").press("Enter");
+    await button(page, "Add a client").press("Enter");
+    const text = page.getByLabel("Project description");
+    await text.fill("Build a dashboard.");
+    await page.keyboard.press("Escape");
+    await button(page, "Add a client").press("Enter");
+    assert.equal(await text.inputValue(), "Build a dashboard.");
+  });
+});
+
+test("client search explains the unsent limit and opens the missing postal address field", async t => {
+  await workspace(t, store => {
+    store.put("client_runs", { id: "last", at: Date.now(), state: "completed", total: 5, sources: [], added: 0,
+      ready: 0, held: 0, full: true });
+  })(async page => {
+    await button(page, "Clients").press("Enter");
+    await page.getByText(/Five messages are still unsent/).waitFor();
+    const result = await page.evaluate(async () => {
+      const { settings } = await window.kite.snapshot();
+      settings.clients.address = "";
+      return window.kite.act({ type: "configure", settings });
+    });
+    assert.equal(result.error, undefined);
+    await button(page, "Find clients now").press("Enter");
+    await page.getByText("Add your postal address", { exact: true }).press("Enter");
+    const address = page.getByLabel("Your postal address");
+    await address.fill("15 Sample Street, Example City");
+    await button(page, "Save address").press("Enter");
+    await page.getByText("Address saved").waitFor();
+    assert.equal(await address.count(), 0);
+  });
+});
+
+test("a client message to send yourself stays visible and Undo restores it without a delivery", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Clients").press("Enter");
+    await button(page, "Ready").press("Enter");
+    const row = page.getByRole("button", { name: /Dune Ledger.*Send it yourself/ });
+    await row.press("Enter");
+    const before = await page.evaluate(() => window.kite.snapshot());
+    const client = before.prospects.find(item => item.company === "Dune Ledger");
+    assert.ok(client?.draft && client.manual);
+    await page.getByRole("heading", { name: "Ready to send yourself" }).waitFor();
+    await page.getByText(client.manual, { exact: true }).waitFor();
+    const main = await page.locator("main").boundingBox();
+    async function visible(label: string) {
+      const box = await button(page, label).boundingBox();
+      assert.ok(box && main && box.y >= main.y && box.y + box.height <= main.y + main.height, label);
+    }
+    await visible("Copy message to Dune Ledger");
+    await visible("Open contact page");
+    await visible("I sent it to Dune Ledger");
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async text => { document.body.dataset.copied = text; };
+    });
+    await button(page, "Copy message to Dune Ledger").press("Enter");
+    assert.equal(await page.evaluate(() => document.body.dataset.copied), client.draft.body);
+    await button(page, "Open contact page").press("Enter");
+    await page.getByText("Sample links stay offline.").waitFor();
+    assert.equal(await page.locator(".mail-body").textContent(), client.draft.body);
+    await button(page, "I sent it to Dune Ledger").press("Enter");
+    await visible("Undo: I didn’t send it to Dune Ledger");
+    const after = await page.evaluate(() => window.kite.snapshot());
+    assert.equal(after.prospects.find(item => item.id === client.id)?.stage, "contacted");
+    assert.equal(after.sentToday, before.sentToday);
+    assert.deepEqual(after.deliveries, before.deliveries);
+    await button(page, "Undo: I didn’t send it to Dune Ledger").press("Enter");
+    await button(page, "I sent it to Dune Ledger").waitFor();
+    await button(page, "Back").press("Enter");
+    await row.waitFor();
+    const undone = await page.evaluate(() => window.kite.snapshot());
+    assert.deepEqual(undone.prospects.find(item => item.id === client.id)?.draft, client.draft);
+    assert.equal(undone.sentToday, before.sentToday);
+    assert.deepEqual(undone.deliveries, before.deliveries);
+  });
+});
+
+test("without a contact page the client action opens the website and a held contact has no Undo", async t => {
+  await workspace(t, store => {
+    const now = Date.now(), website = "https://harbor.example.test";
+    store.put("prospects", { id: "harbor.example.test", company: "Harbor Tools", website, firstSeen: now, lastSeen: now,
+      signal: { kind: "launch", text: "Released a studio planner.", url: website, at: new Date(now).toISOString() },
+      source: { id: "demo", name: "Sample launches" }, reasons: [], score: 70, stage: "held", held: "Kite cannot email this company." });
+  })(async page => {
+    await button(page, "Clients").press("Enter");
+    await page.getByText(/3 emails and 1 message to send yourself/).waitFor();
+    await button(page, "Held").press("Enter");
+    await page.getByRole("button", { name: /Harbor Tools/ }).press("Enter");
+    await button(page, "Open website").press("Enter");
+    await page.getByText("Sample links stay offline.").waitFor();
+    assert.equal(await button(page, "Open contact page").count(), 0);
+    page.once("dialog", dialog => void dialog.accept());
+    await button(page, "I sent it").press("Enter");
+    await page.getByText("Contacted", { exact: true }).waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Undo/ }).count(), 0);
   });
 });

@@ -155,7 +155,7 @@ test("the sample goes from public leads to an answered reply without an account 
   await app.act({ type: "approve", items: [{ id, fingerprint }] });
   await minuteLater();
   assert.equal(app.snapshot().outbox.find(item => item.id === id)?.state, "done");
-  assert.match((await app.act({ type: "openProspect", id: "trellisbay.example.test", target: "website" })).error ?? "", /unavailable/);
+  assert.match((await app.act({ type: "openProspect", id: "trellisbay.example.test", target: "website" })).error ?? "", /Sample links stay offline/);
 });
 
 test("a waiting email shows where the address was published and carries the sender's signature", async t => {

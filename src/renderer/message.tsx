@@ -61,15 +61,13 @@ export function ReviewResult({ review, children }: { review?: Review; children?:
 
 function Recipient({ item }: { item: OutboxItem }) {
   const { run } = useActions();
-  const demo = useData(data => data.demo);
   const resume = useData(data => data.applicationResume);
   const { id, type } = item.owner;
   return <dl className="recipient">
     <dt>To</dt><dd><strong>{item.to}</strong></dd>
     {item.kind === "reply" ? <><dt>In reply to</dt>
       <dd>Their answer to your email{item.originalTo && ` to ${item.originalTo}`}</dd></> : <><dt>Published at</dt>
-      <dd>{item.source.replace(/^https:\/\//, "")} <button type="button" className="link" disabled={demo}
-        title={demo ? "Sample links stay offline" : undefined}
+      <dd>{item.source.replace(/^https:\/\//, "")} <button type="button" className="link"
         onClick={() => void run(type === "prospect" ? { type: "openProspect", id, target: "contact" } : { type: "open", id, target: "listing" })}>
         Open page<ArrowUpRight size={13} aria-hidden/></button></dd></>}
     {item.attachments && <><dt>Attached</dt>
@@ -101,12 +99,16 @@ function timing(item: OutboxItem, index: number) {
   return (after === 1 ? "1 day" : after + " days") + (index === 1 ? " later" : " after that") + " if there is no answer";
 }
 
+export function MailText({ subject, body }: { subject: string; body: string }) {
+  return <><p className="mail-subject"><span className="muted">Subject</span> <bdi>{subject}</bdi></p>
+    <p className="mail-body" dir="auto">{body}</p></>;
+}
+
 function SequenceText({ item }: { item: OutboxItem }) {
   const [first, ...followUps] = item.messages;
   if (!first) return null;
   return <div className="mail">
-    <p className="mail-subject"><span className="muted">Subject</span> <bdi>{first.subject}</bdi></p>
-    <p className="mail-body" dir="auto">{first.body}</p>
+    <MailText {...first}/>
     {item.sent[0] && <small>{timing(item, 0)}</small>}
     {followUps.map((message, i) => <details key={i}>
       <summary>Follow-up {i + 1} <span className="muted">· {timing(item, i + 1)}</span></summary>

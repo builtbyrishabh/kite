@@ -7,7 +7,8 @@ import {
 } from "lucide-react";
 import type { Command } from "../core/commands.ts";
 import type { Opportunity } from "../core/model.ts";
-import type { Brief } from "./documents.tsx";
+import type { MaterialRequest } from "../core/brief.ts";
+import { acceptBrief } from "./requests.ts";
 import { canPrepare } from "../core/freshness.ts";
 import { QueueBadge, QueueProvider, Today } from "./today.tsx";
 import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
@@ -114,7 +115,7 @@ function Composer({ focus, job, page }: { focus?: boolean; job?: Opportunity; pa
 }
 
 function Conversation({ close, job, page, prepare }: {
-  close: () => void; job?: Opportunity; page: Page; prepare: (id: string, brief: Brief) => void;
+  close: () => void; job?: Opportunity; page: Page; prepare: (target: Opportunity, brief: MaterialRequest) => void;
 }) {
   const { data, chat, run, go, show } = useKite();
   const end = useRef<HTMLDivElement>(null);
@@ -145,7 +146,7 @@ function Conversation({ close, job, page, prepare }: {
             {target && suggestion && canPrepare(target, Date.now()) &&
               <div className="stack">
                 <small>{target.title}</small>
-                <button className="button self" disabled={!!data.busy} onClick={() => prepare(target.id, suggestion.request)}>
+                <button className="button self" disabled={!!data.busy} onClick={() => prepare(target, suggestion.request)}>
                   Check brief for {target.company}<ChevronRight size={15}/>
                 </button>
               </div>}
@@ -159,7 +160,7 @@ function Conversation({ close, job, page, prepare }: {
   </Sheet>;
 }
 
-type Place = { page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; brief?: Brief }; from?: Place };
+type Place = { page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; revision?: number }; from?: Place };
 
 function Toast({ className, text, dismiss }: { className: string; text: string; dismiss: () => void }) {
   return <div className={className}>{text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X size={14}/></button></div>;
@@ -265,12 +266,12 @@ function App() {
   const job = data.jobs.find(row => row.id === place.job?.id);
   const client = data.prospects.find(row => row.id === place.client);
   function content() {
-    if (job && place.job) return <Detail key={JSON.stringify(place.job)} job={job} back={back} initialTab={place.job.tab} brief={place.job.brief}/>;
+    if (job && place.job) return <Detail key={JSON.stringify(place.job)} job={job} back={back} initialTab={place.job.tab}/>;
     if (client) return <ClientPage key={client.id} prospect={client} back={back}/>;
     switch (page) {
       case "Today": return <Today/>;
-      case "Clients": return <Clients/>;
-      case "Jobs": return <Jobs key={view} initial={view}/>;
+      case "Clients": return <Clients view={view}/>;
+      case "Jobs": return <Jobs view={view}/>;
       case "Team": return <Team view={view}/>;
       case "You": return <You view={view}/>;
     }
@@ -285,9 +286,10 @@ function App() {
           <footer><div className="content"><Composer job={job} page={page}/></div></footer>}
       </div>
       {modal === "find" && <Find close={() => setModal(undefined)}/>}
-      {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job} page={page} prepare={(id, brief) => {
+      {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job} page={page} prepare={(target, brief) => {
+        acceptBrief(target, brief);
         setModal(undefined);
-        startTransition(() => move(current => ({ ...current, job: { id, tab: "Application", brief }, from: current.job ? current.from : current })));
+        startTransition(() => move(current => ({ ...current, job: { id: target.id, tab: "Application", revision: (current.job?.revision ?? 0) + 1 }, from: current.job ? current.from : current })));
       }}/>}
     </div></QueueProvider> : <Suspense><FirstRun/></Suspense>}
     <div role="status">{notice && !notice.error && <Toast className="toast" text={notice.text} dismiss={() => setNotice(undefined)}/>}</div>

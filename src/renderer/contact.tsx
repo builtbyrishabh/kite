@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { ArrowRight, ArrowUpRight, Check, Clipboard, MessageSquare, ShieldCheck } from "lucide-react";
-import { planFor } from "./jobs.tsx";
+import { canPitch, planFor } from "./openings.tsx";
 import { MessageEditor, ReviewResult } from "./message.tsx";
-import { unsaved } from "./unsaved.ts";
+import { unsaved, useSaving } from "./unsaved.ts";
 import { canPrepare, followUpDue, stale } from "../core/freshness.ts";
 import type { Introduction } from "../core/introduction.ts";
 import type { Opportunity, Stage } from "../core/model.ts";
@@ -15,15 +15,16 @@ const labels = { introduction: "Introduction", pitch: "Client pitch", "follow-up
 
 function ContactForm({ job, source, close }: { job: Opportunity; source: ContactSource; close: () => void }) {
   const { data, run } = useKite();
+  const { saving, save } = useSaving("contact:" + job.id);
   const [url, setURL] = useState(source.url);
   const [verified, setVerified] = useState(false);
   return <Sheet title="Confirm a contact" close={close}>
-    <form className="sheet-body stack" onSubmit={async event => {
+    <form className="sheet-body stack" inert={saving} onSubmit={async event => {
       event.preventDefault();
       const form = new FormData(event.currentTarget);
-      if (verified && await run({ type: "contact", id: job.id, person: {
+      if (verified && await save(() => run({ type: "contact", id: job.id, person: {
         name: String(form.get("name")), role: String(form.get("role")), url, verified: true,
-      } }, "Contact saved on this device")) close();
+      } }, "Contact saved on this device"))) close();
     }}>
       <p>Check the person’s responsibilities on the company’s own site. A leadership title alone doesn’t establish who owns this opening.</p>
       {source.suggestion && <blockquote>{source.suggestion.quote}</blockquote>}
@@ -40,8 +41,9 @@ function ContactForm({ job, source, close }: { job: Opportunity; source: Contact
 
 type MessageText = { subject: string; body: string };
 const texts = unsaved<MessageText>();
-export function useMessage(key: string, original?: MessageText) {
-  const edit = texts.useHeld(key);
+export function useMessage(key: string, original: MessageText | undefined, editable: boolean) {
+  const held = texts.useHeld(key);
+  const edit = editable ? held : undefined;
   const { subject, body } = edit ?? original ?? { subject: "", body: "" };
   const dirty = !!edit && (subject !== original?.subject || body !== original?.body);
   return { subject, body, dirty, change: (next: MessageText) =>
@@ -52,20 +54,23 @@ export function useMessage(key: string, original?: MessageText) {
 type ChangeStage = (stage: Stage) => void;
 function Message({ job, note, active, changeStage }: { job: Opportunity; note: Introduction; active: boolean; changeStage: ChangeStage }) {
   const { data, run, toast } = useKite();
-  const { body, subject, dirty, change, saved } = useMessage(note.version, note.draft);
+  const { body, subject, dirty, change, saved } = useMessage(note.version, note.draft, active);
   const review = !dirty && active ? note.review : undefined;
   const pass = review?.verdict === "pass";
   const { version } = note;
+  const { saving, save } = useSaving(version);
   const { id } = job;
   return <div className="stack">
     <div className="inline wrap"><h2>{labels[note.kind]}</h2>
       {active && <span className={pass ? "state good" : "state"}>{pass ? "Review passed" : dirty ? "Unsaved edits" : review ? "Needs changes" : "Awaiting review"}</span>}
     </div>
-    {active ? <MessageEditor label="Message body" value={{ subject, body }} change={change} limit={5000}/> :
+    {active ? <fieldset className="message-fields" disabled={saving}>
+      <MessageEditor label="Message body" value={{ subject, body }} change={change} limit={5000}/>
+    </fieldset> :
       <div className="mail"><strong>{subject}</strong><p className="mail-body">{body}</p></div>}
     {active && <div className="inline wrap">
-      {dirty ? <button className="primary" disabled={!subject.trim() || !body.trim() || !!data.busy}
-        onClick={async () => { if (await run({ type: "editIntro", id, version, body, subject }, "Saved. Review the edited message.")) saved(); }}>Save message</button>
+      {dirty ? <button className="primary" disabled={saving || !subject.trim() || !body.trim() || !!data.busy}
+        onClick={async () => { if (await save(() => run({ type: "editIntro", id, version, body, subject }, "Saved. Review the edited message."))) saved(); }}>Save message</button>
         : <>
           {pass ? <button className="primary" disabled={!!data.busy} onClick={async () => {
             try { await navigator.clipboard.writeText(body); toast("Message copied. Nothing sent."); }
@@ -108,7 +113,7 @@ export function Contact({ job, prepare, changeStage }: { job: Opportunity; chang
   const now = Date.now();
   const pending = job.stage === "new";
   const due = followUpDue(job, now);
-  const canWrite = plan.directAllowed && plan.limit !== "personal" && (pending ? canPrepare(job, now) :
+  const canWrite = pending && plan.project ? canPitch(job) : plan.directAllowed && plan.limit !== "personal" && (pending ? canPrepare(job, now) :
     due && !stale(job, now) && !job.verificationFailed && job.source.id !== "application-record");
   const note = pending ? job.introduction : job.followUp;
   const subject = pending ? plan.project ? "pitch" : "introduction" : "follow-up";
@@ -157,7 +162,7 @@ export function Contact({ job, prepare, changeStage }: { job: Opportunity; chang
           {plan.person && plan.person.name !== job.contact.name && <p className="warning">
             The listing names {plan.person.name} as {plan.person.role}. Check who handles this opening before reaching out.
           </p>}
-          <button className="link self" disabled={data.demo} onClick={() => void run({ type: "open", id: job.id, target: "contact" })}>
+          <button className="link self" onClick={() => void run({ type: "open", id: job.id, target: "contact" })}>
             {new URL(job.contact.url).hostname}<ArrowUpRight size={14}/>
           </button>
           <button className="link self" disabled={!!data.busy} onClick={() => void run({ type: "contact", id: job.id, person: null }, "Contact removed")}>Remove contact</button>
@@ -169,7 +174,7 @@ export function Contact({ job, prepare, changeStage }: { job: Opportunity; chang
         <h3>{routes[plan.route]}</h3><p>{plan.instruction}</p>
         {plan.evidence && <blockquote>{plan.evidence}</blockquote>}
         {plan.route === "email" && <strong>{job.invitation}</strong>}
-        <button className="button" disabled={data.demo || !!data.busy || (pending && stale(job, now))}
+        <button className="button" disabled={!!data.busy || (pending && stale(job, now))}
           onClick={() => void run({ type: "open", id: job.id, target: pending ? "apply" : "listing" })}>
           Check original<ArrowUpRight size={14}/>
         </button>
