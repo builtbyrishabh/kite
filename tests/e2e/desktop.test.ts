@@ -55,6 +55,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 async function openJob(page: Page, company: string) {
   await button(page, "Jobs").click();
   await page.getByRole("button", { name: new RegExp(`^${company} `) }).click();
+  await button(page, "Back").waitFor();
 }
 
 // Your own pages: Business, Searches and sources, Accounts and limits.

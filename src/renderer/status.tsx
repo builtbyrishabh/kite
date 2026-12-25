@@ -1,29 +1,29 @@
 import { useMemo } from "react";
 import { CirclePause, CirclePlay, RefreshCw, TriangleAlert } from "lucide-react";
 import { roles } from "../core/model.ts";
-import { dailySends, nextSend, signedOut } from "./queue.ts";
+import { dailySends, nextSend, notReady } from "./queue.ts";
 import { moment, useActions } from "./ui.tsx";
 import { useData } from "./workspace.ts";
 import "./status.css";
 
 const signIn: Record<string, string> = { claude: "claude auth login", codex: "codex login" };
 
-export function useSignedOut() {
+export function useNotReady() {
   const providers = useData(data => data.providers);
   const settings = useData(data => data.settings);
-  return useMemo(() => signedOut({ providers, settings }), [providers, settings]);
+  return useMemo(() => notReady({ providers, settings }), [providers, settings]);
 }
 
 // Stays until the CLI works again. A toast is gone before anyone can act on it.
 function MissingAgents() {
   const { run } = useActions();
   const busy = useData(data => data.busy);
-  return useSignedOut().map(({ id, message, waiting }) => {
+  return useNotReady().map(({ id, message, waiting }) => {
     const command = signIn[id];
     return <div className="missing-agent" key={id}>
       <TriangleAlert size={17} aria-hidden/>
       <div className="grow"><p><strong>{message}</strong></p>
-        <p>{command && <>To sign in, run <code>{command}</code> in a terminal. </>}Until then these can’t work: {waiting.map(role => roles[role].name).join(", ")}.</p></div>
+        <p>{command && <>If you are signed out, run <code>{command}</code> in a terminal. </>}These can’t work yet: {waiting.map(role => roles[role].name).join(", ")}.</p></div>
       <button className="button" disabled={!!busy} onClick={() => void run({ type: "providers" })}><RefreshCw size={14} aria-hidden/>Check again</button>
     </div>;
   });
