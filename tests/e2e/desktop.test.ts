@@ -519,7 +519,13 @@ test("Today sends only the emails that were ticked, keeps an unsaved edit and of
 });
 
 test("the approval works by keyboard, and what is typed during a save stays", async t => {
-  await workspace(t)(async page => {
+  await workspace(t, store => {
+    // Approved before the clock went back, so it stands below everything that is approved now.
+    const at = Date.now() + 3_600_000;
+    store.put("outbox", { id: "earlier", kind: "pitch", owner: { type: "prospect", id: "harbor.example.test" }, label: "Harbor Tools",
+      to: "hello@harbor.example.test", source: "https://harbor.example.test/contact", version: "v1", attachments: false, proof: "",
+      messages: [{ subject: "Studio plans", body: "Hello", after: 0 }], state: "approved", approval: { at, sendAt: at, fingerprint: "" }, sent: [], createdAt: at });
+  })(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
     page.on("dialog", dialog => void dialog.accept());
     await reopenWithEmails(page);
@@ -548,7 +554,7 @@ test("the approval works by keyboard, and what is typed during a save stays", as
     const companies = await page.locator(".approval h3").allInnerTexts();
     await button(page, "Skip email to Juniper Weave").press("Enter");
     await page.locator(".approval").nth(Math.min(companies.indexOf("Juniper Weave"), companies.length - 2)).locator(":focus").waitFor();
-    // Trellis Bay stays in the list. The focus still goes to Undo and not to the next card.
+    // Trellis Bay stays in the list. The focus still goes to the Undo of this approval, not to the next card or another Undo.
     const pine = page.getByRole("checkbox", { name: "Pine Relay" });
     await pine.press("Space");
     await button(page, "Approve and send").waitFor();
@@ -557,6 +563,11 @@ test("the approval works by keyboard, and what is typed during a save stays", as
     await focused(button(page, "Undo sending to Pine Relay"));
     await page.keyboard.press("Enter");
     await page.getByText("Not sent. The email waits for you again.").waitFor();
+    const heading = page.getByRole("heading", { name: "Needs you", exact: true });
+    await focused(heading);
+    const [main, box] = [await page.locator("main").boundingBox(), await heading.boundingBox()];
+    assert.ok(main && box && box.y >= main.y && box.y + box.height <= main.y + main.height, "The focused heading is in view");
+    assert.equal(await button(page, "Undo sending to Harbor Tools").count(), 1);
     assert.equal(await pine.isChecked(), false);
   });
 });

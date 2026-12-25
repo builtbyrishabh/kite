@@ -101,7 +101,7 @@ export class Kite {
   #busy = "";
   #outbox: Outbox;
   #closing = false;
-  #account?: string;
+  #account?: string | null;
   #lookup?: { stop: AbortController; done: Promise<string | undefined> };
   #nextLookup = 0;
   #active?: Role;
@@ -220,8 +220,10 @@ export class Kite {
     const nextClientRun = permission.paused ? null : this.#timeOfNextClientRun(settings);
     const jobs = this.#db.list("opportunities").sort(rank);
     const holds = jobs.filter(job => job.stage !== "new" || hasManualWork(job));
-    const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history,
-      message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message)));
+    const messages = this.#db.list("outbox");
+    const slots = this.#outbox.slots(messages);
+    const outbox = messages.map(item => this.#outbox.snapshot(item, settings, history,
+      message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message), slots.get(item.id)));
     const activity = this.#db.list("activity", 100);
     // A previous version of Kite may have reviewed the same text against different criteria.
     if (settings) for (const job of jobs) {
@@ -290,7 +292,7 @@ export class Kite {
     this.#lookup = { stop, done };
     const account = await done;
     if (stop.signal.aborted) return;
-    this.#account = account;
+    this.#account = account ?? null;
     changed();
   }
 

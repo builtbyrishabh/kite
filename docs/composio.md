@@ -2,7 +2,7 @@
 
 Digests go to one configured address. A requested draft stays unsent. A separate [outreach permission](outreach.md) enables sending new reviewed applications with GMAIL_SEND_EMAIL and checking their threads with GMAIL_FETCH_MESSAGE_BY_THREAD_ID. Kite also uses GMAIL_FETCH_EMAILS to look for separate Google failure notifications for those recipients. These checks need Gmail read access in addition to compose access. Kite uses labels, timestamps, headers and message text locally. It saves status, recipient and thread ID without copying inbound messages to its database.
 
-Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes, and 15 minutes after a failed attempt. The address stays in memory.
+Kite asks for the address of the connected account with GMAIL_GET_PROFILE and shows it before you approve an email. It asks again when the connection changes, and 15 minutes after a failed attempt. Until then, the approval says that Kite couldn’t read the address, and you can still send. The address stays in memory.
 
 ## Client conversations
 

@@ -4,7 +4,7 @@ import { approach } from "../core/approach.ts";
 import type { Role } from "../core/model.ts";
 import { AnswerCard, Approvals, Batches, BeforeSending, ChatCard, EmailCard } from "./approvals.tsx";
 import { happened, progress, type Event } from "./history.ts";
-import { needsYou, type Target, type Task } from "./queue.ts";
+import { batches, needsYou, type Target, type Task } from "./queue.ts";
 import { StatusLine, useNotReady } from "./status.tsx";
 import { Avatar, current, More, Section, since, soon, Time, useActions, useKeepFocus } from "./ui.tsx";
 import { counted } from "./words.ts";
@@ -118,13 +118,14 @@ function NothingWaits({ children }: { children?: ReactNode }) {
 // Approving takes the button along. The keyboard goes to Undo, which appears with the next snapshot.
 function useUndoNext(section: RefObject<HTMLElement | null>) {
   const outbox = useData(data => data.outbox);
-  const [approved, setApproved] = useState<string>();
+  const [approved, setApproved] = useState<string[]>([]);
   useEffect(() => {
-    if (!approved || outbox.some(item => item.id === approved && item.state === "waiting")) return;
-    setApproved(undefined);
+    if (!approved.length || outbox.some(item => approved.includes(item.id) && item.state === "waiting")) return;
+    setApproved([]);
     // Not if they moved on in the meantime.
     if (document.activeElement?.matches("body, .approve-bar *, .needs-you h2")) {
-      section.current?.querySelector<HTMLElement>(".batches li:last-child button")?.focus();
+      const batch = batches(outbox).find(({ open }) => open.some(item => approved.includes(item.id)));
+      section.current?.querySelector<HTMLElement>(`[data-batch="${batch?.at}"]`)?.focus();
     }
   }, [approved, outbox, section]);
   return setApproved;
@@ -133,7 +134,7 @@ function useUndoNext(section: RefObject<HTMLElement | null>) {
 function NeedsYou() {
   const { answers, replies, chats, emails, messages, tasks, setup, count } = useQueue();
   const { go } = useActions();
-  const focus = useKeepFocus();
+  const focus = useKeepFocus(false); // After Undo, the heading can lie above the window.
   const approved = useUndoNext(focus.ref);
   const held = useData(data => data.prospects).filter(prospect => prospect.stage === "held").length;
   const strong = useStrongMatches();

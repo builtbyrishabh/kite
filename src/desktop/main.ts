@@ -190,8 +190,8 @@ function tick() {
 
 async function start() {
   // The Copy buttons may write plain text. Reading the clipboard and everything else stays refused.
-  session.defaultSession.setPermissionRequestHandler((contents, permission, respond) =>
-    respond(permission === "clipboard-sanitized-write" && contents === window?.webContents));
+  session.defaultSession.setPermissionRequestHandler((contents, permission, respond, { isMainFrame }) =>
+    respond(permission === "clipboard-sanitized-write" && isMainFrame && contents === window?.webContents));
   session.defaultSession.setPermissionCheckHandler(() => false);
   await workspace(demo);
   bindIPC();
