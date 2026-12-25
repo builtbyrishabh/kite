@@ -287,6 +287,14 @@ test("where the layout shows whose work a line is, no other employer gets it", a
     `${birch}\n${ash}\n- ${errors}\n- ${people}\n- ${tests}`, // Two columns, row by row
     `- ${errors}\n- ${tests}\n- ${people}\n${birch}\n${ash}`, // Everything before the first heading
   ]) assert.deepEqual(await read(text, answer), { work: answer, dropped: 0 }, text);
+  // A title inside another line is no heading, so it does not cut that line or end the work above it.
+  for (const [text, answer] of [
+    [`Founder\n- ${tests}\n${birch}\n- Worked with the Founder on prices.\n- ${errors}`, { Founder: [tests], [birch]: ["Worked with the Founder on prices.", errors] }],
+    [`Consultant\n- ${tests}\n${birch}\n- Hired a Consultant and saved 20%.\n- Consultant fees fell by half.\n${ash}\n- ${people}`,
+      { Consultant: [tests], [birch]: ["Hired a Consultant and saved 20%.", "Consultant fees fell by half."], [ash]: [people] }],
+    [`Taylor Lake · Product Designer\nProduct Designer\n- ${tests}\n${ash}\n- ${people}\nTaylor Lake · Product Designer\n- ${errors}`,
+      { "Product Designer": [tests], [ash]: [people, errors] }], // The top of each page
+  ] satisfies [string, Answer][]) assert.deepEqual(await read(text, answer), { work: answer, dropped: 0 }, text);
 });
 
 test("over-limit answers keep useful fields and count each omitted line", async t => {

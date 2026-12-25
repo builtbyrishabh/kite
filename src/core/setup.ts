@@ -55,7 +55,8 @@ function lines(text: string) {
 function workUnder(text: string, roles: Proposal["cv"]["experience"]) {
   if (!roles.length) return [];
   const headings = roles.map(({ heading }) => escaped(heading).replaceAll(" ", "\\s+")).join("|");
-  const [, ...split] = text.split(new RegExp(`(${headings})`)); // Each heading, then the text up to the next one
+  // Each heading, then the text up to the next one. A title inside a sentence is no heading.
+  const [, ...split] = text.split(new RegExp(String.raw`(?<=^[^\p{L}\d\n]{0,20}|[•|] ?)(${headings})(?=[^\S\n]*(?:$|[•|]))`, "mu"));
   const answer = roles.flatMap(({ bullets }) => bullets).filter(Boolean);
   const names = split.filter((_, i) => i % 2 === 0).map(flatten);
   const work = split.filter((_, i) => i % 2).map(block => {
