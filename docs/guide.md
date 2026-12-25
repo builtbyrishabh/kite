@@ -36,7 +36,7 @@ The first start asks what you do. Drop a résumé (PDF, DOCX, TXT or Markdown, u
 
 Then choose who reads it:
 
-- **Claude Code or Codex**, on your own subscription. The screen shows exactly the text that will be sent, and you can change it. Kite has already taken out email addresses, phone numbers and links, and what follows a label such as “Address:”. It can’t recognise a street address without a label, so check for yours. Nothing is sent before you press the button that names the subscription.
+- **Claude Code or Codex**, on your own subscription. The screen shows exactly the text that will be sent, and you can change it. Kite has already taken out the email addresses, phone numbers and links it recognised, and what stands after “Address:” on the same line. Check the text for others, such as your street address or profile names. Nothing is sent before you press the button that names the subscription.
 - **Kite on this device.** This uses your original text and sends nothing. It goes by the layout and finds less.
 
 Check the summary. Complete an example that a line break cut short, tick the examples Kite may quote, choose clients, jobs or both, and start.
