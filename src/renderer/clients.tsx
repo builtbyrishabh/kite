@@ -91,7 +91,7 @@ export function Clients({ view = "all", list }: ListProps) {
     <Heading title="Clients">
       {input}
       <div className="inline client-actions">
-        <button data-add-client className="button" onClick={() => add(true)}><Plus size={15} aria-hidden/>Add a client</button>
+        <button className="button" onClick={() => add(true)}><Plus size={15} aria-hidden/>Add a client</button>
         <button className="primary" disabled={!!busy || paused} onClick={() => void run({ type: "findClients" })}>Find clients now</button>
       </div>
     </Heading>

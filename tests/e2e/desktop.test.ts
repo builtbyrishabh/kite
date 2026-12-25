@@ -1092,7 +1092,7 @@ test("keyboard focus remains on the opening through a pitch, stage changes and U
   });
 });
 
-test("keyboard shortcuts and Add a client focus the first field and restore focus after saving", async t => {
+test("keyboard shortcuts focus the first field and saved projects and jobs focus their headings", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
     await button(page, "Clients").press("Enter");
@@ -1116,12 +1116,26 @@ test("keyboard shortcuts and Add a client focus the first field and restore focu
     await dialog.getByLabel("Public listing URL").fill("https://example.org/projects/booking");
     await dialog.getByLabel("Project description").fill("Build a booking dashboard with React. Please write your proposal in your own words.");
     await button(dialog, "Save opening").press("Enter");
-    await focused(button(page, "Back"));
+    const heading = (name: string) => page.getByRole("heading", { name, level: 1, exact: true });
+    await focused(heading("Booking dashboard"));
     const warning = page.locator("main .warning:visible");
     assert.match(await warning.allTextContents().then(lines => lines.join(" ")), /write their own application/);
     assert.equal(await page.getByText(/This listing restricts direct contact/).count(), 0);
-    await page.keyboard.press("Enter");
-    await focused(add);
+    await button(page, "Back").press("Enter");
+    await focused(heading("Clients"));
+
+    await button(page, "Jobs").press("Enter");
+    await button(page, "Add opening").press("Enter");
+    await dialog.waitFor();
+    await page.keyboard.type("Juniper");
+    assert.equal(await dialog.getByLabel("Company").inputValue(), "Juniper");
+    await dialog.getByLabel("Job title").fill("Booking engineer");
+    await dialog.getByLabel("Public listing URL").fill("https://example.org/jobs/booking");
+    await dialog.getByLabel("Job description").fill("Build and maintain our booking service in TypeScript.");
+    await button(dialog, "Save opening").press("Enter");
+    await focused(heading("Booking engineer"));
+    await button(page, "Back").press("Enter");
+    await focused(heading("Jobs"));
   });
 });
 

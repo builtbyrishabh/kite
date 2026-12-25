@@ -203,7 +203,7 @@ export function Detail({ job, back, initialTab }: { job: Opportunity; back: () =
     setEmail(false);
   }
   return <div {...useKeepFocus<HTMLDivElement>()}>
-    <div className="inline wrap detail-bar"><button data-project-back className="link" onClick={back}><ArrowLeft size={15}/>Back</button><div className="spacer"/>
+    <div className="inline wrap detail-bar"><button className="link" onClick={back}><ArrowLeft size={15}/>Back</button><div className="spacer"/>
       <Save job={job}/>
       <StagePicker key={job.stage} job={job} apply={changeStage}/>
       {undo?.to === job.stage && <button className="link" disabled={disabled} title={"Restore " + stageLabel[undo.from]}
