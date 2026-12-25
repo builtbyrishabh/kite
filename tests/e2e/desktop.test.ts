@@ -61,6 +61,7 @@ const button = (page: Page | Locator, name: string) => page.getByRole("button", 
 // Only emails that are there when Today opens start ticked. The sample is still writing them during its first start.
 async function reopenWithEmails(page: Page) {
   await page.getByRole("checkbox").nth(2).waitFor();
+  await page.getByRole("button", { name: "Scan now", disabled: false }).waitFor();
   await page.reload();
   await page.getByRole("heading", { name: "Emails to approve" }).waitFor();
 }
@@ -499,6 +500,7 @@ test("Today sends only the emails that were ticked, keeps an unsaved edit and of
     const strong = /(\d+) strong job match/.exec(await page.getByRole("main").innerText())?.[1];
     await button(page, "Jobs").click();
     await button(page, "Strong").click();
+    await page.getByRole("heading", { name: "Strong", exact: true }).waitFor();
     assert.equal(String(await page.locator("main .job-row").count()), strong);
     await page.getByRole("button", { name: /^Today/ }).click();
     assert.equal(await body.inputValue(), edited);
