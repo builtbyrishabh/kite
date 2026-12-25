@@ -329,8 +329,23 @@ test("no reply target is offered when the latest sender is missing or ambiguous"
     { ...incoming, messageText: "Earlier" },
     { ...incoming, sender, messageId: "bc", messageTimestamp: "2026-05-01T00:00:00Z", messageText: "Hello" },
   ] } }));
-  for (sender of ["", "Dana", "Dana <bad>", "A <a@example.test>, B <b@example.test>"]) {
+  for (sender of ["", "Dana", "Dana <bad>", "a@example.test, B <b@example.test>", "noreply@example.test, b@example.test", "A <a@example.test>, B <b@example.test>"]) {
     assert.deepEqual(await createComposio(options).readThread!("abc", signal), { status: "reply" });
+  }
+});
+
+test("spam and machine mail can stop follow-ups without replacing a person's reply target", async t => {
+  const person = { ...incoming, messageText: "When are you free?" };
+  const newer = { ...incoming, messageId: "bc", messageTimestamp: "2026-05-01T00:00:00Z", messageText: "No details" };
+  let messages: typeof person[] = [];
+  t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages } }));
+  const read = () => createComposio(options).readThread!("abc", signal);
+  for (const fields of [{ labelIds: ["SPAM"] }, { sender: "postmaster@example.test" },
+    { sender: "no-reply@example.test" }, { sender: "Desk <NoReply@example.test>" }, { subject: "Automatic reply" }]) {
+    messages = [{ ...newer, ...fields }];
+    assert.deepEqual(await read(), { status: "reply" });
+    messages.push(person);
+    assert.equal((await read()).latest?.id, person.messageId);
   }
 });
 
@@ -392,6 +407,14 @@ test("new replies, signatures, automatic notices and delivery reports", async t 
     ["reply", "Available now", "Re: Automatic reply"],
     ["reply", "Looking into it", "Ticket received - Shipping"],
     ["reply", "We decline all sales approaches.", "Automatic reply: Projects"],
+    ["reply", "We object to the use of this address for direct marketing.", "", human, "auto-replied"],
+    ["reply", "Please go away.", "", human, "auto-replied"],
+    ["reply", "Wij stellen geen prijs op reclame.", "Automatic reply: Project"],
+    ["reply", "We received your message. No sales enquiries please.", "", human, "auto-replied"],
+    ["acknowledged", "We received your message.", "", human, "auto-replied"],
+    ["reply", "We received your message.", "Re: Project"],
+    ["optout", "No thanks.\nKind regards,\nRin"],
+    ["bounced", "Action: failed\r\nStatus: 4.4.7", "Final report", system],
     ["reply", "Advertising is not welcome here.", "", human, "auto-replied"],
     ["reply", "No solicitation by email.", "", human, "auto-replied"],
     ["reply", "Not interested in a demo.", "", human, "auto-replied"],
