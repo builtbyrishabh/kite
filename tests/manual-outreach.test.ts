@@ -45,7 +45,7 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
   });
   let app = start();
   assert.deepEqual(await app.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } }), {});
-  assert.deepEqual(await app.act({ type: "outreach", email: true, group: "", resumeId: app.snapshot().applicationResume?.id }), {});
+  assert.deepEqual(await app.act({ type: "emailApplications", resumeId: app.snapshot().applicationResume?.id }), {});
   if (manualOpening) {
     const result = await app.act({ type: "addOpening", company: listing.company, title: "Product Developer",
       url: listing.applyUrl + "?utm_source=friend", description: listing.description });
@@ -338,7 +338,7 @@ test("a public invitation only prepares one confirmed example, with a ten-minute
 });
 
 test("pause or revocation during a real adapter upload prevents Gmail dispatch", async t => {
-  for (const command of [{ type: "pause", paused: true }, { type: "outreach", email: false, group: "" }]) {
+  for (const command of [{ type: "pause", paused: true }, { type: "emailApplications", resumeId: null }]) {
     const f = await setup(t);
     const mail = createComposio({ apiKey: "fixture", userId: "example", connectedAccountId: "example",
       digestRecipient: "owner@example.org" });
@@ -395,7 +395,7 @@ test("manual preparation, mailbox, résumé, grant and signature changes block a
     const settings = f.app.snapshot().settings;
     if (change === "account") f.app.changeMail(f.mail, "owner@example.org", "second");
     if (change === "resume") await f.app.act({ type: "applicationResume", file: null });
-    if (change === "grant") await f.app.act({ type: "outreach", email: false, group: "" });
+    if (change === "grant") await f.app.act({ type: "emailApplications", resumeId: null });
     if (change === "name") await f.app.act({ type: "configure", settings: { ...settings,
       profile: { ...settings.profile, name: "Avery" } } });
     if (change === "manual") await f.app.act({ type: "saveBrief", id: f.job().id,

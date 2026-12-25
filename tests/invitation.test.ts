@@ -61,7 +61,7 @@ test("an enabled mail account sends only to an invited application address after
     async renderLetter() { return samplePDF(); }, notify() {}, changed() {}, async open() { assert.fail(); },
   });
   assert.deepEqual(await app.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } }), {});
-  assert.deepEqual(await app.act({ type: "outreach", email: true, group: "", resumeId: app.snapshot().applicationResume?.id }), {});
+  assert.deepEqual(await app.act({ type: "emailApplications", resumeId: app.snapshot().applicationResume?.id }), {});
   assert.deepEqual(await app.act({ type: "scan" }), {});
   const jobs = app.snapshot().jobs;
   assert.equal(jobs.length, posts.length);

@@ -117,8 +117,8 @@ function EmailApplications() {
       }}/></label>
     {problem && <p role="alert" className="danger-text">{problem}</p>}
     <small>{demo ? "Use a fictional file here. It stays in the sample." : "The file stays on this device until you approve an email. Then it goes through Composio and Gmail. Changing it turns this off until you turn it on again."}</small>
-    <label className="check choice"><input type="checkbox" checked={outreach.email} disabled={!!busy || demo || !outreach.email && missing.length > 0}
-      onChange={event => void run({ type: "outreach", email: event.target.checked, resumeId: file?.id, group: outreach.group ?? "" },
+    <label className="check choice"><input type="checkbox" checked={outreach.email} disabled={!outreach.email && (!!busy || demo || missing.length > 0)}
+      onChange={event => void run({ type: "emailApplications", resumeId: event.target.checked && file ? file.id : null },
         event.target.checked ? "Kite will prepare applications for your approval" : "Kite stopped preparing applications by email")}/>
       Prepare applications by email for my approval</label>
     {demo ? <small>The sample has no mailbox, so this stays off.</small> : !outreach.email && missing.length > 0 && <small>First {missing.join(" and ")}.</small>}
@@ -129,9 +129,9 @@ function EmailApplications() {
 
 function WhatsApp() {
   const { data, run } = useKite();
-  const { outreach, busy, applicationResume } = data;
+  const { outreach, busy } = data;
   const { value, changed, edit, save } = useGroup("group", { group: outreach.group ?? "" });
-  const store = (group: string, success: string) => run({ type: "outreach", email: outreach.email, resumeId: applicationResume?.id, group }, success);
+  const store = (group: string, success: string) => run({ type: "watchGroup", group: group || null }, success);
   return <Section title="WhatsApp group"><form className="panel stack" onSubmit={event => {
     event.preventDefault();
     if (value.group && !confirm("Let Kite read this group and prepare replies? Nothing is sent without your approval.")) return;

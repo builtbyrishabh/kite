@@ -115,7 +115,7 @@ async function watch(t: TestContext, prepare: (file: string) => void = () => {})
     shown: (id: string): string => f.waiting.find(c => c.id === hashed(id))?.request?.fingerprint ?? "0".repeat(64),
     send: (id: string, shown: string = f.shown(id)) => kite.act({ type: "sendReply", id: hashed(id), fingerprint: shown }),
     end: (id: string) => kite.act({ type: "endConversation", id: hashed(id) }),
-    watch: (id = group) => kite.act({ type: "outreach", email: false, group: id }),
+    watch: (id: string | null = group) => kite.act({ type: "watchGroup", group: id }),
   };
   let kite = f.open();
   const settings = initialSettings("demo", true);
@@ -474,17 +474,41 @@ test("a pause, another group or another account stops the reply, before the clic
   }
 });
 
+test("switching application emails off never asks WhatsApp and never allows another account", async t => {
+  const f = await watch(t);
+  const { group: allowed } = f.db.outreach();
+  const email = { binding: "fixture", since: start, resumeId: crypto.randomUUID() };
+  f.db.allow({ ...f.db.outreach(), email });
+  f.account = "second";
+  f.checking = () => { throw new Error("offline"); };
+  f.reading = () => { assert.fail("Another account's group was read"); };
+  assert.deepEqual(await f.act({ type: "emailApplications", resumeId: null }), {});
+  assert.deepEqual([f.db.outreach().email, f.db.outreach().group], [undefined, allowed]);
+
+  // The group's own switch leaves the emails alone, also when WhatsApp gives no answer.
+  f.db.allow({ ...f.db.outreach(), email });
+  assert.match((await f.watch("666666@g.us")).error ?? "", /Check that wacli is installed/);
+  assert.deepEqual([f.db.outreach().email, f.db.outreach().group], [email, allowed]);
+  assert.deepEqual(await f.watch(null), {});
+  assert.deepEqual([f.db.outreach().email, f.db.outreach().group], [email, undefined]);
+
+  f.db.allow({ ...f.db.outreach(), group: allowed });
+  f.checking = () => {};
+  await f.act({ type: "pollGroup" });
+  assert.equal(f.state.outreach.group, undefined);
+});
+
 test("a request survives turning the group off and on, and a check that ends afterwards finds nothing", async t => {
   const f = await watch(t);
   await f.poll([message("ask")]);
-  await f.watch("");
+  await f.watch(null);
   assert.equal(f.waiting.length, 0);
   await f.watch();
   await f.poll([message("before", { at: start - 1 })]);
   assert.deepEqual(f.waiting.map(c => c.id), [hashed("ask")]);
   // The page arrives after the user paused or turned the group off.
   f.now++;
-  for (const stop of [() => f.act({ type: "pause", paused: true }), () => f.watch("")]) {
+  for (const stop of [() => f.act({ type: "pause", paused: true }), () => f.watch(null)]) {
     f.page = [message("late", { at: f.now })];
     f.db.allow({ ...f.db.outreach(), group: { ...f.db.outreach().group!, since: start } });
     const check = f.act({ type: "pollGroup" });
@@ -617,7 +641,7 @@ test("people from earlier versions stay respected", async t => {
   assert.deepEqual([f.sent, f.alerts.length], [[], 2]);
   // Another account sees the same people.
   f.account = "second";
-  await f.watch("");
+  await f.watch(null);
   await f.watch();
   f.db.allow({ ...f.db.outreach(), group: { ...f.db.outreach().group!, since: 0 } });
   await f.poll(page);

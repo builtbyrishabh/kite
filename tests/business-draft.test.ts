@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { initialSettings, profileSchema } from "../src/core/model.ts";
 import { clientsSchema, defaultClients } from "../src/core/clients/model.ts";
 import {
-  addFound, addReading, addWaiting, blank, changeExample, check, fromReading, fromSettings, jobsOnly, merge, startSettings, waitingAt, whatIsNew, type Business, type Example,
+  addEverything, addFound, addReading, addWaiting, blank, changeExample, changeLines, check, fromReading, fromSettings, jobsOnly, leftBehind, merge, somethingWaits, startSettings, waitingAt, whatIsNew, type Business, type Example, type LineEdit,
 } from "../src/renderer/business-draft.ts";
 import { countries } from "../src/renderer/countries.ts";
 import { summarize } from "../src/renderer/resume.ts";
@@ -96,6 +96,57 @@ test("a corrected example corrects the same line in the work history, letter by 
   assert.deepEqual(history(edited(card, "Tested with five shops.", { use: true })), [[errors, "Tested with five shops."]]);
 });
 
+// Each text is what the field holds after one key.
+function typed(card: Business, role: number, ...texts: string[]): Business {
+  let line: LineEdit | undefined;
+  for (const text of texts) {
+    const next = changeLines(card, card.jobs[role]!, text, line);
+    line = next.line;
+    card = { ...card, ...next.change };
+  }
+  return card;
+}
+const backspace = (text: string) => [...text].map((_, i) => text.slice(0, text.length - 1 - i));
+const proof = (card: Business) => check({ ...card, country: "GB" }).confirmed?.profile.evidence;
+
+test("a corrected line of the work history corrects its example, letter by letter", () => {
+  const card = read(), better = errors.replace("30%", "45%");
+  const both = (first: string) => first + "\n" + tests;
+  const keys = [both(errors.replace("30%", "3%")), both(errors.replace("30%", "%")), both(errors.replace("30%", "4%")), both(better)];
+  assert.deepEqual(proof(typed(card, 0, ...keys)), [better, tests]);
+  assert.deepEqual(proof(typed(card, 0, ...keys, "\n" + both(better), "New\n" + both(better), both(better))), [better, tests]);
+  // Halfway, the text equals the other line. Both keep their own example.
+  const mixed = typed(card, 0, both(tests), both(tests + " Twice."));
+  assert.deepEqual([proof(mixed), history(mixed)], [[tests + " Twice.", tests], [[tests + " Twice.", tests]]]);
+  // An unticked example is not in the work history, and the same sentence under another role follows.
+  const one = edited(card, tests, { use: false });
+  const twice = { ...one, jobs: [...one.jobs, { id: "b", heading: "Editor · Elm Shop", bullets: "Wrote the guide.\n" + errors }] };
+  const next = typed(twice, 0, better);
+  assert.deepEqual([proof(next), next.jobs[1]!.bullets], [[better], "Wrote the guide.\n" + better]);
+});
+
+test("a line that is deleted, split or joined leaves its example alone, and the role says so", () => {
+  const card = read(), role = card.jobs[0]!;
+  const left = (next: Business) => leftBehind(next, next.jobs[0]!).map(row => row.text);
+  const emptied = backspace(errors).map(text => text + "\n" + tests);
+  for (const keys of [emptied, [...emptied, tests], [tests]]) {
+    const next = typed(card, 0, ...keys);
+    assert.deepEqual([proof(next), history(next), left(next)], [[errors, tests], [[tests]], [errors]]);
+  }
+  const split = role.bullets.replace(" with", "\nwith"), joined = role.bullets.replace("\n", " ");
+  assert.deepEqual([proof(typed(card, 0, split)), left(typed(card, 0, split))], [[errors, tests], [errors]]);
+  assert.deepEqual([proof(typed(card, 0, joined)), left(typed(card, 0, joined))], [[errors, tests], [errors, tests]]);
+  // Taking it back, or a new sentence in the emptied line, connects the two again.
+  const better = "Cut checkout errors by 45%.";
+  const back = typed(card, 0, split, role.bullets);
+  assert.deepEqual([JSON.stringify(back.examples), left(back)], [JSON.stringify(card.examples), []]);
+  assert.deepEqual(proof(typed(card, 0, split, role.bullets, better + "\n" + tests)), [better, tests]);
+  assert.deepEqual(proof(typed(card, 0, ...emptied, better + "\n" + tests)), [better, tests]);
+  // The person unticks what they no longer claim.
+  const deleted = typed(card, 0, tests);
+  assert.deepEqual(left(edited(deleted, errors, { use: false })), []);
+});
+
 test("reading again keeps an unticked example out of every role", () => {
   const before = read();
   const card = edited(before, errors, { use: false });
@@ -180,6 +231,62 @@ test("an update offers new examples unticked, lets new lines wait at a known rol
   assert.deepEqual(whatIsNew(saved, addReading(saved, fromReading(summarize(""), []))), []);
   // The same text once more, before the person saves: the list stays the same.
   assert.deepEqual(whatIsNew(saved, addReading(next, { ...reading, jobs: [role] })), whatIsNew(saved, next));
+});
+
+const short = () => fromSettings(check({ ...blank, name: "Taylor Lake", country: "GB", years: "3", headline: "Designer", skills: "Figma", offer: "I redesign checkouts.",
+  keywords: "shop", examples: [{ id: "Runs a studio.", text: "Runs a studio.", use: true }, { id: "Old claim.", text: "Old claim.", use: true }] }).confirmed!);
+
+test("one button takes over a full résumé, and single things can still go before saving", () => {
+  const saved = short(), long = "Wrote a guide that 12 shops still use.", reading = read(resume.replace("\n\nSkills", "\n\nEducation\nDesign diploma, Oak College\n\nSkills"));
+  const role = { ...reading.jobs[0]!, bullets: reading.jobs[0]!.bullets + "\n" + long };
+  const form = addReading(edited(saved, "Old claim.", { use: false }), { ...reading, jobs: [role] });
+  assert.equal(somethingWaits(saved, form), true);
+  const all = addEverything(saved, form);
+  assert.equal(somethingWaits(saved, all), false);
+  assert.ok(whatIsNew(saved, all).every(row => !row.text.includes("only if")));
+  assert.deepEqual(proof(all), ["Runs a studio.", errors, tests]); // What the person unticked themselves stays out
+  assert.deepEqual(history(all), [[errors, tests, long]]);
+  assert.match(all.skills, /^Figma, .*Webflow/);
+  assert.equal(all.education, "Design diploma, Oak College");
+  assert.deepEqual(history(edited(all, errors, { use: false })), [[tests, long]]);
+});
+
+test("the button adds what the settings have room for and leaves the rest waiting", () => {
+  const saved = short(), facts = Array.from({ length: 30 }, (_, i) => `Moved shop number ${i + 1} to a faster page.`);
+  const jobs = Array.from({ length: 10 }, (_, i) => ({ id: "Role " + i, heading: "Role " + i,
+    bullets: i ? `Kept ledger ${i}.` : Array.from({ length: 12 }, (_, n) => `Fixed till ${n + 1}.`).join("\n") }));
+  const skills = Array.from({ length: 70 }, (_, i) => "Skill " + i).join(", ");
+  const form = addReading(saved, { ...blank, jobs, skills, education: "A\nB\nC\nD\nE", examples: facts.map(text => ({ id: text, text, use: true })) });
+  const all = addEverything(saved, form), { problems, confirmed } = check(all);
+  assert.deepEqual(problems, {});
+  assert.equal(confirmed?.profile.evidence.length, 25);
+  assert.equal(confirmed?.profile.skills.length, 60);
+  assert.deepEqual([confirmed?.profile.cv?.education.length, confirmed?.profile.cv?.experience.map(row => row.bullets.length)], [4, [8, 1, 1, 1, 1, 1, 1, 1]]);
+  assert.equal(somethingWaits(saved, all), true);
+  assert.deepEqual(waitingAt(all, all.jobs[0]!), ["Fixed till 9.", "Fixed till 10.", "Fixed till 11.", "Fixed till 12."]);
+  assert.deepEqual(waitingAt(all, all.jobs[9]!), ["Kept ledger 9."]);
+  assert.deepEqual(addEverything(saved, all), all);
+});
+
+test("a second text keeps the first one while something on the page comes from it", () => {
+  const saved = short(), sources = (form: Business) => form.sources.map(source => source.name);
+  const place = (form: Business, text: string) => form.examples.find(row => row.text === text)?.from?.place;
+  const other = "Rebuilt the size guide for 40 shoe shops.", second = (name: string) =>
+    fromReading(summarize("Taylor Lake\n\nProjects\n- " + other), [{ name, text: "Taylor Lake\n\nProjects\n- " + other, file: true }]);
+  const first = addReading(saved, read());
+  const both = addReading(first, second("new.pdf"));
+  assert.deepEqual(sources(both), ["new.pdf", "taylor.pdf"]);
+  assert.deepEqual([place(both, errors), place(both, other)], ["taylor.pdf, line 8", "new.pdf, line 4"]);
+  // Two texts can have one name. The older one says so, and so do its examples.
+  const same = addReading(first, second("taylor.pdf"));
+  assert.deepEqual(sources(same), ["taylor.pdf", "taylor.pdf (earlier)"]);
+  assert.deepEqual([place(same, errors), place(same, other)], ["taylor.pdf (earlier), line 8", "taylor.pdf, line 4"]);
+  // Nothing on the page needs the first text once the newer one holds the same lines.
+  assert.deepEqual(sources(addReading(first, read(resume + "\nWoodwork"))), ["taylor.pdf"]);
+  // The first run works the same way for a correction the person made.
+  const card = read(), corrected = edited(card, errors, { text: "Cut errors by a third." });
+  assert.deepEqual(sources(merge(corrected, card, second("new.pdf"))), ["new.pdf", "taylor.pdf"]);
+  assert.deepEqual(sources(merge(card, card, second("new.pdf"))), ["new.pdf"]);
 });
 
 test("each line of a new role is listed before an update saves it", () => {

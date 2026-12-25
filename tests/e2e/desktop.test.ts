@@ -728,6 +728,45 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
   });
 });
 
+test("one button takes over a full résumé, and an earlier text stays beside its examples", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await openYou(page);
+    const sheet = page.getByRole("dialog");
+    async function update(name: string, ...lines: string[]) {
+      await button(page, "Update from a résumé").click();
+      await sheet.getByLabel("Résumé", { exact: true }).setInputFiles({ name, mimeType: "text/markdown", buffer: Buffer.from(lines.join("\n")) });
+      await sheet.getByText(name, { exact: true }).waitFor();
+      await button(page, "Continue").click();
+      await button(page, "Read on this device").click();
+      await page.getByText("Check what is new, then save.").waitFor();
+    }
+    await update("first.md", "Experience", "Engineer · Elm Works · 2019–2021", "- Moved 40 shops to a faster React checkout.", "- Rebuilt the search of a museum shop.");
+    await update("second.md", "Projects", "- Built a booking tool for 12 climbing gyms.", "Education", "Design diploma, Oak College, 2017", "Skills", "Webflow, Figma");
+    await page.getByText("Compare with your text").click();
+    for (const [name, line] of [["first.md", "- Rebuilt the search of a museum shop."], ["second.md", "- Built a booking tool for 12 climbing gyms."]] as const) {
+      await page.getByRole("list", { name, exact: true }).getByText(line, { exact: true }).waitFor();
+    }
+    const profile = async () => (await page.evaluate(() => window.kite.snapshot())).settings.profile;
+    const before = await profile();
+    await button(page, "Add everything new").press("Enter");
+    await page.getByText("3 new examples, 3 ticked. Kite shows only the ones you tick.").waitFor();
+    assert.equal(await page.locator(".hint").evaluateAll(cards => cards.some(card => card === document.activeElement)), true);
+    assert.equal(await button(page, "Add everything new").count(), 0);
+    assert.equal(await page.locator(".found").count(), 0);
+    assert.deepEqual(await profile(), before);
+    // One thing goes again before the person saves.
+    await page.getByLabel(/^Use this example: Rebuilt the search/).uncheck();
+    await button(page, "Save").click();
+    await page.getByText("Your details are saved", { exact: true }).waitFor();
+    const after = await profile();
+    assert.deepEqual(after.evidence, [...before.evidence, "Moved 40 shops to a faster React checkout.", "Built a booking tool for 12 climbing gyms."]);
+    assert.deepEqual(after.cv?.experience.at(-1), { heading: "Engineer · Elm Works · 2019–2021", bullets: ["Moved 40 shops to a faster React checkout."] });
+    assert.ok(["Webflow", "Figma"].every(skill => after.skills.includes(skill)));
+    assert.equal(after.cv?.education.at(-1), "Design diploma, Oak College, 2017");
+  });
+});
+
 function isolatedEnvironment(directory: string) {
   const env: Record<string, string> = { HOME: directory, KITE_HIDDEN_TEST: "1", KITE_DATA_DIR: directory, PATH: directory + ":/usr/bin:/bin" };
   for (const key of ["USER", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
@@ -890,6 +929,24 @@ if (process.argv.includes("auth")) {
       assert.equal(await field.isVisible(), true);
       assert.equal(await field.inputValue(), text);
     }
+    // A number corrected in the work history is corrected in the example too. A deleted line leaves it, and the page says so.
+    const work = page.getByLabel("What you did", { exact: true });
+    const example = page.getByLabel("Example", { exact: true });
+    await work.press("ControlOrMeta+Home");
+    for (let i = 0; i < "Cut checkout errors by 45".length; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("1");
+    assert.equal(await work.inputValue(), "Cut checkout errors by 41% for a bike shop.");
+    assert.equal(await example.inputValue(), "Cut checkout errors by 41% for a bike shop.");
+    await work.press("ControlOrMeta+a");
+    await page.keyboard.press("Delete");
+    await page.getByText(/^No longer in this role, but still an example above/).waitFor();
+    assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
+    await page.keyboard.type("Cut errors in half.");
+    assert.equal(await example.inputValue(), "Cut errors in half.");
+    await work.fill("Cut checkout errors by 45% for a bike shop.");
+    assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
+    assert.equal(await page.getByText(/^No longer in this role/).count(), 0);
     await page.getByText("Last résumé read: taylor.docx.").waitFor();
     await page.getByText("Compare with your text").click();
     await page.getByRole("list", { name: "taylor.docx" }).getByText("- Cut checkout errors by 30% for a bike shop.").waitFor();
