@@ -153,7 +153,7 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
       </label>}
       {job.form && <EmployerForm form={job.form} request={request} change={next => { setRequest(next); setConfirming(false); }}/>}
       <label>Instructions for this job
-        <textarea autoFocus={!!back} rows={3} value={request.brief} maxLength={2000} onChange={e => setRequest({ ...request, brief: e.target.value })}
+        <textarea data-brief-focus rows={3} value={request.brief} maxLength={2000} onChange={e => setRequest({ ...request, brief: e.target.value })}
           placeholder="Lead with what an operator can do after a failed run. Keep the letter under 150 words."/>
         <small>Use this for tone, focus and length. Only confirmed facts can support claims.</small>
       </label>
@@ -260,7 +260,7 @@ function Prepared({ job, materials: m, revise, email, contact }: Pick<Props, "jo
         {!dirty && <button className={"review-link state" + (pass ? " good" : "")} onClick={() =>
           verdict.current?.scrollIntoView({ block: "start" })}><ShieldCheck size={15}/>
           {pass && active && (m.cv || m.letter) ? "Review & download" : "View review"}</button>}
-        {active && <button className="link" disabled={blocked || dirty} onClick={revise}>Change brief</button>}
+        {active && <button className="link" data-brief-focus disabled={blocked || dirty} onClick={revise}>Change brief</button>}
       </div>
       {tab === "Cover letter" && <>
         <label>Letter body<textarea rows={12} value={copy.letter} maxLength={6000} readOnly={!active || blocked}
@@ -336,15 +336,16 @@ export function ApplicationDocuments(props: Props) {
   const { job } = props;
   const held = requests.useHeld(job.id);
   const [editing, setEditing] = useState(!!job.hold || !!held);
+  const focus = useFocusAfter<HTMLDivElement>(root => root.querySelector<HTMLElement>("[data-brief-focus]"));
   const existing = job.materials;
   if (!existing && !canPrepare(job, Date.now())) return <p className="muted">An active opening is required to prepare documents.</p>;
   if (!existing || editing && canPrepare(job, Date.now())) {
-    return <RequestForm {...props}
+    return <div {...focus}><RequestForm {...props}
       back={existing ? () => {
         if (held && !confirm("Discard your unsaved brief and return to the current documents?")) return;
         requests.hold(job.id, undefined);
         setEditing(false);
-      } : undefined}/>;
+      } : undefined}/></div>;
   }
-  return <Prepared job={job} materials={existing} contact={props.contact} email={props.email} revise={() => setEditing(true)}/>;
+  return <div {...focus}><Prepared job={job} materials={existing} contact={props.contact} email={props.email} revise={() => setEditing(true)}/></div>;
 }

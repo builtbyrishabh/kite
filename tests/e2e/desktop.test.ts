@@ -2,7 +2,7 @@ import { samplePDF } from "../pdf.ts";
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { _electron as electron, type Dialog, type Locator, type Page } from "playwright";
 import { unzipSync, zipSync, strToU8 } from "fflate";
@@ -1424,7 +1424,10 @@ test("Today leads to separate Reddit requests and keeps a reviewed client pitch 
 });
 
 test("a chat request replaces the edited brief and completed documents stay visible", async t => {
-  await workspace(t)(async page => {
+  const launch = workspace(t);
+  let database = "";
+  await launch(async (page, archive) => {
+    database = join(dirname(archive), "sample.sqlite");
     await page.setViewportSize({ width: 820, height: 620 });
     await openJob(page, "Loft Signal");
     await button(page, "Prepare application").click();
@@ -1443,6 +1446,9 @@ test("a chat request replaces the edited brief and completed documents stay visi
     const original = await letter.inputValue();
     await button(page, "Change brief").click();
     await instructions.and(page.locator(":focus")).waitFor();
+    await button(page, "Back to current documents").press("Enter");
+    await button(page, "Change brief").and(page.locator(":focus")).waitFor();
+    await button(page, "Change brief").press("Enter");
     await instructions.fill("Never submitted");
     page.once("dialog", dialog => void dialog.dismiss());
     await button(page, "Back to current documents").press("Enter");
@@ -1461,6 +1467,32 @@ test("a chat request replaces the edited brief and completed documents stay visi
     await button(page, "Undo").click();
     await button(page, "Save edits").waitFor();
     assert.equal(await letter.inputValue(), "Unsaved letter");
+  });
+
+  // A later scan can restore a draft the board could not confirm on the last check.
+  const store = new Store(database);
+  try {
+    const job = store.list("opportunities").find(row => row.company === "Loft Signal")!;
+    store.put("opportunities", { ...job, verificationFailed: true, hold: { request: job.materials!.request } });
+  } finally { store.close(); }
+  await launch(async page => {
+    await button(page, "Jobs").press("Enter");
+    await button(page, "Drafts").press("Enter");
+    await page.getByRole("button", { name: /Loft Signal.*Resume brief/ }).press("Enter");
+    await page.getByLabel("Letter body").waitFor();
+    const chat = page.getByLabel("Ask Kite");
+    await chat.fill("Which opening");
+    await page.evaluate(() => window.kite.act({ type: "scan" }));
+    const instructions = page.getByLabel("Instructions for this job");
+    await instructions.waitFor();
+    await page.keyboard.type(" should I answer first?");
+    assert.equal(await chat.inputValue(), "Which opening should I answer first?");
+    assert.equal(await instructions.inputValue(), "Lead with a result.");
+    await page.getByLabel("Application stage").selectOption("applied");
+    await button(page, "Update stage").press("Enter");
+    await button(page, "Undo").press("Enter");
+    await instructions.waitFor();
+    await page.locator("main h1:focus").waitFor();
   });
 });
 
@@ -1746,6 +1778,12 @@ test("Clear filters returns focus to search on both lists", async t => {
       await button(page, "Clear filters").press("Enter");
       await search.and(page.locator(":focus")).waitFor({ timeout: 2000 });
     }
+    const search = page.getByLabel("Filter clients");
+    await search.fill("Slate Workshop");
+    await button(page, "Clear filters").focus();
+    await page.evaluate(() => window.kite.act({ type: "addOpening", project: true, company: "Slate Workshop",
+      title: "Designer", url: "https://slate.example.test/new", description: "Design a booking form for workshops." }));
+    await search.and(page.locator(":focus")).waitFor();
   });
 });
 

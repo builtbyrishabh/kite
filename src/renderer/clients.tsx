@@ -61,7 +61,7 @@ export function Clients({ view = "all", list }: ListProps) {
   const address = useData(data => data.settings.clients.address);
   const automatic = useData(({ settings: { agents } }) =>
     [agents.researcher, agents.writer, agents.reviewer].every(agent => agent.autonomy === "automatic"));
-  const { needle, input, clear } = useFilter("Clients", list);
+  const { needle, input, clear, afterRemoval } = useFilter("Clients", list);
   const [adding, add] = useState(false);
   const { rows, counts, sent } = useMemo(() => {
     const sent = new Map<string, number>();
@@ -104,7 +104,7 @@ export function Clients({ view = "all", list }: ListProps) {
     {!automatic && <p>Client searches won’t start on their own. Set Researcher, Writer and Reviewer to automatic in{" "}
       <button className="link" onClick={() => go("Team")}>Team</button>.</p>}
     <Filters page="Clients" view={view} tabs={filters} counts={counts} total={rows.length}/>
-    {rows.length ? <Results key={JSON.stringify([view, needle])} list={list} rows={rows} render={row => {
+    <div {...afterRemoval}>{rows.length ? <Results key={JSON.stringify([view, needle])} list={list} rows={rows} render={row => {
       if ("signal" in row) return <Company key={row.id} client={row} sent={row.contactedAt ?? sent.get(row.id)}/>;
       const pitch = canPitch(row);
       const label = pitch ? row.introduction ? "View pitch" : "Plan pitch" : "View project";
@@ -116,7 +116,7 @@ export function Clients({ view = "all", list }: ListProps) {
         copy="Find clients now or add a project from a public listing.">
         <button className="button" onClick={() => go("You", "clients")}>Search the web</button>
         <button className="button" onClick={() => go("Team", "log")}>See exclusions</button>
-      </Empty>}
+      </Empty>}</div>
   </>;
 }
 
