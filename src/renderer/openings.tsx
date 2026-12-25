@@ -50,7 +50,13 @@ export type ListProps = { view?: string; list: ReturnType<typeof kept<string>> }
 export function useFilter(page: "Jobs" | "Clients", queries: ListProps["list"]) {
   const field = useRef<HTMLInputElement>(null);
   const query = queries.useHeld(page) ?? "";
+  // Back consumes the position even when there are no results to mount.
+  useLayoutEffect(() => {
+    if (!queries.peek("row")) return;
+    for (const key of ["row", "index", "limit"]) queries.hold(key, undefined);
+  }, [queries]);
   return {
+    afterRemoval: useFocusAfter<HTMLDivElement>(() => field.current),
     needle: useDeferredValue(query.trim().toLowerCase()),
     clear: () => { queries.hold(page, undefined); field.current?.focus(); },
     input: <label className="filter-input"><Magnifier size={16} aria-hidden/><input ref={field} aria-label={"Filter " + page.toLowerCase()}
@@ -82,15 +88,10 @@ export function Results<T extends { id: string }>({ rows, list, render }: {
   useLayoutEffect(() => {
     const index = focus.current;
     focus.current = -1;
-    if (list.peek("row")) {
-      list.hold("row", undefined);
-      list.hold("index", undefined);
-      list.hold("limit", undefined);
-    }
     if (index >= 0) follow.ref.current?.children[index]?.querySelector<HTMLElement>(".job-row")?.focus();
-  }, [list, shown, follow.ref]);
+  }, [shown, follow.ref]);
   return <div onBlur={event => {
-    if (!event.currentTarget.contains(event.relatedTarget)) setAnchor(undefined);
+    if (document.activeElement !== event.target && !event.currentTarget.contains(event.relatedTarget)) setAnchor(undefined);
   }}>
     <div className="list" {...follow}
       onFocusCapture={event => setAnchor(event.target.closest<HTMLElement>(".row-wrap")?.dataset.id)}

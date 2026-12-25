@@ -104,7 +104,7 @@ export function Jobs({ view: filter = "all", list }: ListProps) {
   const [tracking, setTracking] = useState(false);
   const stage = list.useHeld("stage") ?? "";
   const setStage = (value: string) => list.hold("stage", value);
-  const { needle, input, clear } = useFilter("Jobs", list);
+  const { needle, input, clear, afterRemoval } = useFilter("Jobs", list);
   const index = useMemo(() => jobs.map(job => ({ job, keys: groups(job), text: searchText(job) })), [jobs]);
   const { rows, counts } = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -133,7 +133,7 @@ export function Jobs({ view: filter = "all", list }: ListProps) {
         </select>
         <button className="button" onClick={() => setTracking(true)}>Track an application</button>
       </div>}>
-      {rows.length ? <Results key={JSON.stringify([filter, stage, needle])} list={list} rows={rows}
+      <div {...afterRemoval}>{rows.length ? <Results key={JSON.stringify([filter, stage, needle])} list={list} rows={rows}
         render={job => <OpeningRow job={job} key={job.id} label={drafts && job.stage === "new" ? draftLabel(job) : undefined}
           tab={drafts ? draftTab(job) : undefined}/>}/>
         : needle || filter === "pipeline" && stage ? <Empty title="No matching records" copy="Try a different filter or clear your search.">
@@ -141,7 +141,7 @@ export function Jobs({ view: filter = "all", list }: ListProps) {
         </Empty> : filter === "pipeline" ? <Empty title="No applications or pitches yet" copy="Track an application above or prepare a draft from an opening."/>
           : filter === "saved" ? <Empty title="No saved openings" copy="Bookmark a role or project to keep it here."/>
           : filter === "drafts" ? <Empty title="No drafts yet" copy="Open a role or project and start a message or an application."/>
-          : filter === "closed" ? <Empty title="No dismissed openings" copy="Openings you dismiss will appear here."/> : <NoMatches/>}
+          : filter === "closed" ? <Empty title="No dismissed openings" copy="Openings you dismiss will appear here."/> : <NoMatches/>}</div>
     </Section>
   </>;
 }

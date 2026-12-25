@@ -153,7 +153,7 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
       </label>}
       {job.form && <EmployerForm form={job.form} request={request} change={next => { setRequest(next); setConfirming(false); }}/>}
       <label>Instructions for this job
-        <textarea rows={3} value={request.brief} maxLength={2000} onChange={e => setRequest({ ...request, brief: e.target.value })}
+        <textarea autoFocus={!!back} rows={3} value={request.brief} maxLength={2000} onChange={e => setRequest({ ...request, brief: e.target.value })}
           placeholder="Lead with what an operator can do after a failed run. Keep the letter under 150 words."/>
         <small>Use this for tone, focus and length. Only confirmed facts can support claims.</small>
       </label>
