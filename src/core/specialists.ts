@@ -42,8 +42,9 @@ export function listing(job: Opportunity) {
 }
 
 // A reply repeats the user's address and contact line, often in other line breaks or behind quotation marks.
+// A postcode alone is only a number.
 export function withoutPrivate(text: string, ...values: string[]) {
-  const parts = values.flatMap(value => [value, ...value.split(/[\n,·|•]/).filter(part => /[\d@/]/.test(part))])
+  const parts = values.flatMap(value => [value, ...value.split(/[\n,·|•]/).filter(part => /[\d@/]/.test(part) && /\D/.test(part.trim()))])
     .map(part => part.split(/[\s,·|•]+/).filter(Boolean)).filter(words => words.join(" ").length >= 5);
   return parts.reduce((rest, words) =>
     rest.replace(new RegExp(`(?<![\\p{L}\\d])${words.map(escaped).join("[\\s>,·|•]+")}(?![\\p{L}\\d])`, "giu"), ""), text);
