@@ -64,7 +64,7 @@ export function firecrawl(key?: string, transport: Transport = fetch, now = Date
           await response.body?.cancel().catch(() => {});
           if (status === 401 || status === 403) throw new SourceError(key
             ? "Firecrawl denied access. Check your API key and permissions."
-            : "Firecrawl requires an API key on this network. Add one in Discover → Sources.");
+            : "Firecrawl requires an API key on this network. Add one under Boards and feeds.");
           if (status === 402) throw new SourceError("Check your available Firecrawl credits.");
           if (status === 429) throw new SourceError("Firecrawl rate limit reached. Try again later.");
           throw new SourceError("Firecrawl returned HTTP " + status + ".");

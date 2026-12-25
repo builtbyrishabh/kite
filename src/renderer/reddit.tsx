@@ -1,5 +1,5 @@
-import { ArrowRight, ArrowUpRight, RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { ArrowRight, ArrowUpRight, RefreshCw } from "lucide-react";
 import type { CommunityLead } from "../core/leads.ts";
 import { TrackApplication } from "./openings.tsx";
 import { Empty, Section, Time, useKite } from "./ui.tsx";
@@ -27,6 +27,7 @@ function Lead({ lead, index, session }: { lead: CommunityLead; index: number; se
       </button>
       <button className="link" onClick={() => setTracking(true)}>Track my response</button>
     </div>
+    {/* Kite keeps nothing from the post itself: no text, link or user name. */}
     {tracking && <TrackApplication channel={lead.kind === "projects" ? "Client pitch" : "Community reply"}
       initial={{ title: [lead.match.skills[0] ?? search?.name, lead.kind === "projects" ? "project" : "role"].join(" "), notes: "Found in r/" + lead.channel }}
       close={() => setTracking(false)} saved={() => go("Jobs", "pipeline")}/>}

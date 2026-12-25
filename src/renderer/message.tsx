@@ -78,17 +78,18 @@ function Recipient({ item }: { item: OutboxItem }) {
 
 const day = 86_400_000;
 
-// When the next message is planned, or later if something holds it up.
-function goesOut({ approval, createdAt, messages, retryAt = 0, sent }: OutboxItem) {
+// When the next message is planned, or later if something holds it up. A problem without a time of its own leaves that open.
+function goesOut({ approval, createdAt, messages, problem, retryAt, sent }: OutboxItem) {
+  if (problem && retryAt === undefined) return;
   const last = sent.at(-1);
   const next = messages[sent.length];
-  return Math.max(retryAt, last && next ? last.at + next.after * day : approval?.sendAt ?? createdAt);
+  return Math.max(retryAt ?? 0, last && next ? last.at + next.after * day : approval?.sendAt ?? createdAt);
 }
 
 // Why an email waits, in the words of the outbox.
 export function reason(item: OutboxItem) {
   const at = goesOut(item);
-  return item.problem && item.retryAt && at > Date.now() ? `${item.problem} Kite plans to send ${moment(at)}.` : item.problem;
+  return item.problem && at && at > Date.now() ? `${item.problem} Kite plans to send ${moment(at)}.` : item.problem;
 }
 
 function timing(item: OutboxItem, index: number) {
@@ -96,7 +97,8 @@ function timing(item: OutboxItem, index: number) {
   if (sent) return "Sent " + date(sent.at);
   if (item.state === "stopped" || item.state === "done") return "Not sent";
   const { after } = item.messages[index]!;
-  if (index === item.sent.length) return "Goes out " + date(goesOut(item)) + " if there is no answer";
+  const at = goesOut(item);
+  if (index === item.sent.length && at) return "Goes out " + date(at) + " if there is no answer";
   return (after === 1 ? "1 day" : after + " days") + (index === 1 ? " later" : " after that") + " if there is no answer";
 }
 
@@ -189,6 +191,7 @@ function WaitingActions({ item, children }: { item: OutboxItem; children?: React
 function Outcome({ item }: { item: OutboxItem }) {
   const { run } = useActions();
   const { id, label, pending } = item;
+  const at = goesOut(item);
   const text = reason(item);
   const problem = text && <p className="problem">{text}</p>;
   switch (item.state) {
@@ -201,7 +204,7 @@ function Outcome({ item }: { item: OutboxItem }) {
     case "approved": return <>
       {problem}
       <div className="inline wrap">
-        <span>{pending ? "Being sent now." : problem ? "Approved." : `Approved. Sending ${moment(goesOut(item))}.`}</span>
+        <span>{pending ? "Being sent now." : problem || !at ? "Approved." : `Approved. Sending ${moment(at)}.`}</span>
         {!pending && <button className="button" aria-label={`Undo sending to ${label}`}
           onClick={() => void run({ type: "undo", id }, "Not sent. The email is waiting for you again.")}>Undo</button>}
       </div>

@@ -220,13 +220,16 @@ export class Outbox {
     if (!item.pending && (item.state === "approved" || item.state === "active")) {
       const now = this.#options.now();
       const start = Math.max(now, planned(item));
-      if (!this.#options.mailbox().binding) problem = "Reconnect Gmail to send this message.";
-      else if (this.#db.outreach().paused) problem = "Resume Kite to send this message.";
+      const { binding } = this.#options.mailbox();
+      const { paused } = this.#db.outreach();
+      if (!binding) problem = "Gmail isn’t connected, so Kite can’t send this message.";
+      else if (paused) problem = "Resume Kite to send this message.";
       else if (slot > Math.max(start, this.#resumeAt)) problem = "Held back by the daily outreach limit.";
       else if (this.#resumeAt > start) problem = "Kite waits an hour after an unconfirmed delivery.";
       else if (!item.problem && due(item, now)) problem = "Kite will try to send this message on the next check.";
       const later = Math.max(slot, this.#resumeAt);
-      if (later > start) retryAt = later;
+      if (!binding || paused) retryAt = undefined; // Only the user knows when that ends.
+      else if (later > start) retryAt = later;
     }
     return { ...item, warning, fingerprint, retryAt, problem: problem ?? item.problem ?? item.stopped, canApprove: waiting && !problem };
   }
