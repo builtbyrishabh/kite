@@ -531,7 +531,7 @@ test("the approval works by keyboard, and what is typed during a save stays", as
     const at = Date.now() + 3_600_000;
     store.put("outbox", { id: "earlier", kind: "pitch", owner: { type: "prospect", id: "harbor.example.test" }, label: "Harbor Tools",
       to: "hello@harbor.example.test", source: "https://harbor.example.test/contact", version: "v1", attachments: false, proof: "",
-      messages: [{ subject: "Studio plans", body: "Hello", after: 0 }], state: "approved", approval: { at, sendAt: at, fingerprint: "" }, sent: [], createdAt: at });
+      messages: [{ subject: "Studio plans", body: "Hello", after: 0 }], state: "approved", sender: "alex@example.test", approval: { at, sendAt: at, fingerprint: "" }, sent: [], createdAt: at });
   })(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
     page.on("dialog", dialog => void dialog.accept());
