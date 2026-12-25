@@ -48,7 +48,7 @@ export type Dependencies = {
 };
 
 function fileName(name: string, kind: string) {
-  return (name.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60) || "Applicant") + "-" + kind + ".pdf";
+  return (name.replace(/[^\p{L}\p{N}]+/gu, "-").slice(0, 60).replace(/^-|-$/g, "") || "Applicant") + "-" + kind + ".pdf";
 }
 
 function timeOfNextRun({ intervalHours }: Settings, last: number | undefined, now: number) {

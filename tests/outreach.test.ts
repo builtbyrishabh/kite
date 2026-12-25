@@ -533,13 +533,13 @@ test("five replies leave in 24 hours, counted from the moment each one is claime
   f.checking = () => { f.now += hour; };
   for (const id of ids.slice(0, 5)) assert.deepEqual(await f.send(id), {});
   assert.deepEqual(f.db.deliveries().map(d => d.at), [10, 8, 6, 4, 2].map(n => start + n * hour));
-  assert.match((await f.send("f")).error ?? "", /five sends/);
+  assert.match((await f.send("f")).error ?? "", /5 sends/);
   assert.equal(f.waiting.length, 1);
   await f.poll([message("g", { at: f.now }), message("h", { at: f.now })]);
   f.now = start + 24 * hour;
   assert.deepEqual(await f.send("g"), {});
   f.checking = () => {};
-  assert.match((await f.send("h")).error ?? "", /five sends/);
+  assert.match((await f.send("h")).error ?? "", /5 sends/);
   assert.equal(f.sent.length, 6);
 });
 
