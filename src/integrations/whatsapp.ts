@@ -5,7 +5,7 @@ import type { GroupChat } from "../core/ports.ts";
 import { environment } from "./agents/process.ts";
 
 const execute = promisify(execFile);
-async function cli(args: string[], signal: AbortSignal): Promise<unknown> {
+async function cli(args: string[], signal?: AbortSignal): Promise<unknown> {
   const { stdout } = await execute("wacli", ["--json", ...args], {
     env: environment(), signal, timeout: 25_000, maxBuffer: 4_000_000,
   });
@@ -20,7 +20,7 @@ const message = z.object({
 });
 
 export function whatsapp(run = cli): GroupChat {
-  async function data(args: string[], signal: AbortSignal) {
+  async function data(args: string[], signal?: AbortSignal) {
     const result = await run(args, signal);
     return z.object({ success: z.literal(true), data: z.unknown() }).parse(result).data;
   }
@@ -31,8 +31,8 @@ export function whatsapp(run = cli): GroupChat {
         return z.object({ authenticated: z.literal(true), linked_jid: z.string().min(1) }).parse(status).linked_jid;
       } catch { throw new Error("Check that wacli is installed and linked to your account."); }
     },
-    async read(group, signal, after) {
-      const range = after === undefined ? ["--limit", "100"] : ["--limit", "1000", "--after", new Date(after).toISOString()];
+    async read(group, signal, from) {
+      const range = from ? ["--limit", "1000", "--sender", from.author, "--after", new Date(from.since).toISOString()] : ["--limit", "100"];
       const page = await data(["--read-only", "messages", "list", "--chat", group, ...range], signal);
       return (z.object({ messages: z.array(z.unknown()).nullable() }).parse(page).messages ?? []).flatMap(row => {
         const m = message.safeParse(row).data;
@@ -40,8 +40,8 @@ export function whatsapp(run = cli): GroupChat {
         return [{ id: m.MsgID, author: m.SenderJID, at: Date.parse(m.Timestamp), text: m.Text, quoted: m.quoted_msg_id, chat: m.ChatName || undefined }];
       });
     },
-    async reply(group, id, text, signal) {
-      const result = await data(["send", "text", "--to", group, "--reply-to", id, "--message", text, "--no-preview"], signal);
+    async reply(group, id, text) {
+      const result = await data(["send", "text", "--to", group, "--reply-to", id, "--message", text, "--no-preview"]);
       return z.object({ sent: z.literal(true), to: z.literal(group), id: z.string().min(1) }).parse(result).id;
     },
   };

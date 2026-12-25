@@ -1,6 +1,6 @@
 import { Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
 import { selectExample } from "./outgoing-text.ts";
-import { conversations, requestLife, sendReply, watchGroup } from "./group.ts";
+import { AccountChanged, conversations, requestLife, sendReply, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
 import { MailNotSent, type ThreadStatus } from "./ports.ts";
@@ -101,7 +101,8 @@ export class Kite {
   #providers: Snapshot["providers"];
   #checks = new Map<AbortController, Promise<Snapshot["providers"]>>();
   #session: SourceSession;
-  #replying = new Map<string, Conversation>(); // WhatsApp replies on their way. They run beside other tasks.
+  // WhatsApp replies on their way. They run beside other tasks.
+  #sending = new Map<string, { card: Conversation; stop: AbortController; sent: Promise<boolean> }>();
 
   constructor({ connections, ...deps }: Dependencies) {
     this.#deps = deps;
@@ -236,7 +237,8 @@ export class Kite {
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
-        conversations: conversations(this.#db).map(c => this.#replying.get(c.id) ?? c).filter(c => c.status !== "answered" && c.status !== "dismissed") },
+        // Earlier versions had more states. Nothing waits for the user in those.
+        conversations: conversations(this.#db).filter(c => ["open", "unknown", "handoff"].includes(c.status)).map(c => this.#sending.get(c.id)?.card ?? c) },
       mail: {
         mode: mail?.mode ?? "unavailable", recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
@@ -245,7 +247,7 @@ export class Kite {
     };
   }
 
-  get busy() { return Boolean(this.#controller) || this.#outbox.busy || this.#replying.size > 0; }
+  get busy() { return Boolean(this.#controller) || this.#outbox.busy || this.#sending.size > 0; }
 
   changeSources(connections: SourceConnections) {
     this.#session = new SourceSession(connections);
@@ -290,7 +292,9 @@ export class Kite {
     this.#closing = true;
     this.cancel();
     for (const check of this.#checks.keys()) check.abort();
-    await Promise.allSettled([this.#outbox.idle, ...this.#checks.values()]);
+    // A reply that is not claimed yet stops here. One that is leaving keeps its receipt.
+    for (const { stop } of this.#sending.values()) stop.abort();
+    await Promise.allSettled([this.#outbox.idle, ...this.#checks.values(), ...[...this.#sending.values()].map(reply => reply.sent)]);
   }
 
   async tick() {
@@ -315,6 +319,7 @@ export class Kite {
     const parsed = commands.safeParse(input);
     if (!parsed.success) return { error: "Check your entries. A required field is missing or invalid." };
     const cmd = parsed.data;
+    if (this.#closing) return { error: "Kite is closing." };
     if (cmd.type === "cancel") { this.cancel(); return {}; }
     const local = localCommands.has(cmd.type) || (cmd.type === "outreach" && !cmd.email && !cmd.group);
     if (this.#db.outreach().paused && blockedWhilePaused.has(cmd.type)) {
@@ -487,14 +492,14 @@ export class Kite {
       if (!chat || demo) throw new Error("WhatsApp unavailable.");
       const item = conversations(this.#db).find(c => c.id === cmd.id);
       if (!item) throw new Error("This request is no longer open.");
-      if (this.#replying.has(cmd.id)) return { error: "Kite is already sending this reply." };
-      this.#replying.set(cmd.id, { ...item, status: "sending" });
+      if (this.#sending.has(cmd.id)) return { error: "Kite is already sending this reply." };
+      const stop = new AbortController();
+      const sent = sendReply(chat, cmd.id, cmd.fingerprint, this.#db, now, stop.signal);
+      this.#sending.set(cmd.id, { card: { ...item, status: "sending" }, stop, sent });
       this.#deps.changed();
       try {
-        if (!await sendReply(chat, cmd.id, cmd.fingerprint, this.#db, now, signal)) {
-          throw new Error("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
-        }
-      } finally { this.#replying.delete(cmd.id); }
+        if (!await sent) throw new Error("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
+      } finally { this.#sending.delete(cmd.id); }
       this.#activity("WhatsApp reply sent", "You approved it. Kite tells you if someone answers it.");
       return;
     }
@@ -537,12 +542,12 @@ export class Kite {
       const { chat } = this.#deps;
       if (!chat || demo) return;
       try {
-        await watchGroup(chat, this.#db, settings.profile, now(), signal, (title, detail) => {
+        await watchGroup(chat, this.#db, settings.profile, now, signal, (title, detail) => {
           this.#activity(title, detail);
           this.#notify(title, detail);
         });
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted || error instanceof AccountChanged) throw error;
         // The group stays on and the next check tries again.
         const consent = this.#db.outreach();
         if (!consent.group || consent.group.warned) return;
