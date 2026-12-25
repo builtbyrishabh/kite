@@ -778,7 +778,7 @@ function timed(t: TestContext) {
   const outbox = new Outbox({ store, now: () => clock.now, hold: 10 * minute, agents: [], mailbox: () => ({ mail, binding: "emulator" }),
     valid: () => true, async attachments() { return undefined; }, reviewContext: () => ({ task: "", evidence: [] }), event() {}, changed() {} });
   const slots = () => outbox.slots(store.list("outbox"));
-  return { store, clock, outbox, add, slots,
+  return { store, mail, clock, outbox, add, slots,
     approve(...items: ReturnType<typeof add>[]) { outbox.approve(items); },
     // Earlier sends on another channel, by their age.
     use(...ages: number[]) { for (const age of ages) store.claimOutreach("group-" + crypto.randomUUID(), "Group", clock.now - age, 99); },
@@ -889,6 +889,48 @@ test("the times shown for a mixed list are the times at which Kite sends", async
   }
   assert.ok(shown.length > 50);
   assert.deepEqual(shown, shown.map(({ id, index }) => ({ id, index, at: f.sent({ id })[index] })));
+});
+
+test("a paused Kite names no time for an approved email, and the time for Undo stays", async t => {
+  const f = timed(t);
+  const lost = f.add("hi@lost.test"), client = f.add("hi@client.test"), email = f.add("hi@company.test", "pitch", "Company");
+  f.approve(client);
+  await f.sendAt(f.clock.now + 10 * minute);
+  f.approve(lost);
+  f.mail.sendOutreach = async () => { throw new Error("No answer."); };
+  await f.sendAt(f.clock.now + 10 * minute);
+  const { now } = f.clock;
+  f.approve(email);
+  const paused = [undefined, "Resume Kite to send this message."];
+  const pause = (value?: true) => f.store.allow({ paused: value });
+
+  assert.deepEqual(f.show(email), [[now + hour, "Kite waits an hour after an unconfirmed delivery."]]);
+  pause(true);
+  assert.deepEqual(f.show(email, client), [paused, paused]);
+  pause();
+  f.use(20 * hour, 3 * hour, 2 * hour);
+  assert.deepEqual(f.show(email), [[now + 4 * hour, full]]);
+  pause(true);
+  assert.deepEqual(f.show(email), [paused]);
+  assert.equal(f.store.get("outbox", email.id)?.approval?.sendAt, now + 10 * minute);
+
+  // A delay that Gmail asked for is no plan either.
+  f.store.update("outbox", email.id, item => ({ ...item, retryAt: now + 5 * hour, problem: "Gmail is busy." }));
+  assert.deepEqual(f.show(email), [paused]);
+  pause();
+  assert.deepEqual(f.show(email), [[now + 5 * hour, "Gmail is busy."]]);
+});
+
+test("without Gmail an approved email names no time and no way to save it, because a new connection stops it", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  for (let i = 0; i < 5; i++) f.store.claimOutreach("group-" + i, "Group", 100 * day - hour, 5);
+  const app = new Kite({ store: f.store, now: () => 100 * day, demo: false, agents: [demoAgent()], sources: () => [],
+    changed() {}, notify() {}, async open() {} });
+  const item = () => app.snapshot().outbox[0]!;
+  assert.deepEqual([item().state, item().problem, item().retryAt], ["approved", "Gmail isn’t connected, so Kite can’t send this message.", undefined]);
+  app.changeMail({ ...f.mail, mode: "live" }, "me@example.test", "account");
+  assert.deepEqual([item().state, item().problem], ["stopped", "Your mailbox changed."]);
 });
 
 test("the daily limit does not delay a follow-up scheduled days from now", async t => {

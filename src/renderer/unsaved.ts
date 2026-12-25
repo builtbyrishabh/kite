@@ -19,6 +19,7 @@ export function unsaved<T>() {
       held = next;
       listeners.forEach(listener => listener());
     },
+    peek: (key: string) => held.get(key),
     useHeld: (key: string) => useSyncExternalStore(subscribe, () => held.get(key)),
     useAll: () => useSyncExternalStore(subscribe, () => held),
   };

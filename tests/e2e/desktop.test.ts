@@ -103,6 +103,15 @@ async function openYou(page: Page, ...tabs: string[]) {
   for (const tab of tabs) await button(page, tab).click();
 }
 
+// Paragraphs, and tables as rows of cells.
+function docx(...blocks: (string | string[][])[]) {
+  const paragraph = (text: string) => `<w:p><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  const body = blocks.map(block => typeof block === "string" ? paragraph(block) :
+    `<w:tbl>${block.map(row => `<w:tr>${row.map(cell => `<w:tc><w:tcPr/>${paragraph(cell)}</w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>`);
+  const xml = `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.join("")}</w:body></w:document>`;
+  return { mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: Buffer.from(zipSync({ "word/document.xml": strToU8(xml) })) };
+}
+
 test("reading a business description returns a preview without changing the sample profile", async t => {
   await workspace(t)(async page => {
     const before = await page.evaluate(() => window.kite.snapshot());
@@ -118,7 +127,7 @@ test("reading a business description returns a preview without changing the samp
 test("a confirmed Jobicy keyword adds a contract to the usual scan and can be removed", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await openYou(page, "Searches and sources", "Boards");
+    await openYou(page, "Searches and sources", "Boards and feeds");
     const keyword = page.getByLabel("Public keyword or role");
     await keyword.fill("do-not-share@example.test");
     assert.equal(await button(page, "Add to scans").isEnabled(), false);
@@ -132,7 +141,7 @@ test("a confirmed Jobicy keyword adds a contract to the usual scan and can be re
     await button(page, "Clients").click();
     await page.getByText("Fieldstone Studio", { exact: true }).waitFor();
     assert.equal((await last())?.count, 1);
-    await openYou(page, "Searches and sources", "Boards");
+    await openYou(page, "Searches and sources", "Boards and feeds");
     await button(page, "Remove keyword").click();
     await button(page, "Add to scans").waitFor();
     await button(page, "Jobs").click();
@@ -145,7 +154,7 @@ test("a confirmed Jobicy keyword adds a contract to the usual scan and can be re
 test("a connected agent’s results need a separate save before a project can be pitched", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
-    await openYou(page, "Searches and sources", "From an agent");
+    await openYou(page, "Searches and sources", "Bring in results");
     await page.getByLabel("Agent results file").setInputFiles({
       name: "listings.json", mimeType: "application/json", buffer: Buffer.from('[{"unsupported":true}]'),
     });
@@ -649,30 +658,73 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
   const launch = workspace(t);
   await launch(async page => {
     await button(page, "Alex").click();
-    const upload = page.getByLabel("Choose a résumé");
+    await page.getByLabel("What you do").fill("Checkout engineer");
+    await button(page, "Accounts and limits").click();
+    await page.getByRole("button", { name: /^Today/ }).click();
+    await button(page, "Alex").click();
+    assert.equal(await page.getByLabel("What you do").inputValue(), "Checkout engineer");
+    await button(page, "Update from a résumé").click();
+    const sheet = page.getByRole("dialog");
+    const upload = sheet.getByLabel("Résumé", { exact: true });
     await upload.setInputFiles({ name: "sample.pdf", mimeType: "application/pdf", buffer: samplePDF() });
-    const preview = page.getByLabel("Résumé preview", { exact: true });
-    assert.match(await preview.inputValue(), /Kite PDF fixture TypeScript/);
-    const xml = '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Kite local-only fixture with React and TypeScript</w:t></w:r></w:p></w:body></w:document>';
-    const doc = Buffer.from(zipSync({ "word/document.xml": strToU8(xml) }));
-    await upload.setInputFiles({ name: "sample.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: doc });
-    await page.getByText("sample.docx", { exact: true }).waitFor();
-    assert.match(await preview.inputValue(), /local-only fixture/);
-    await page.getByLabel("CV destination").selectOption({ index: 1 });
-    // Read-only textareas ignore arrow keys. Narrow the selection before React's next keyup.
-    await preview.press("ControlOrMeta+a");
-    await preview.evaluate(el => {
-      if (!(el instanceof HTMLTextAreaElement)) throw new Error("Missing preview");
-      el.setSelectionRange(el.value.indexOf("React"), el.value.length);
-    });
-    await preview.press("Shift");
-    await button(page, "Add selection to CV").click();
-    await button(page, "Save profile").click();
-    await page.getByText("Profile saved", { exact: true }).waitFor();
+    await sheet.getByText("sample.pdf", { exact: true }).waitFor();
+    await button(page, "Continue").click();
+    assert.match(await sheet.getByLabel("Text from sample.pdf").inputValue(), /Kite PDF fixture TypeScript/);
+    await button(page, "Back").click();
+    const sample = { name: "sample.docx", ...docx("Kite local-only fixture", "Experience", "Engineer · Elm Works · 2019–2021",
+      "Moved 40 shops to a faster React checkout.", "Education", "Design diploma, Oak College, 2017") };
+    await upload.setInputFiles(sample);
+    await sheet.getByText("sample.docx", { exact: true }).waitFor();
+    await button(page, "Continue").click();
+    assert.match(await sheet.getByLabel("Text from sample.docx").inputValue(), /local-only fixture/);
+    await button(page, "Read on this device").click();
+    await page.getByText("1 new example, 0 ticked. Kite shows only the ones you tick.").waitFor();
+    // Each line of a new role is listed before the person saves it.
+    await page.getByRole("listitem").filter({ hasText: "New role: Engineer · Elm Works · 2019–2021 (only if you tick the examples)" })
+      .getByText("Moved 40 shops to a faster React checkout.", { exact: true }).waitFor();
+    // Education waits in the open work history until the person adds it.
+    const education = page.getByLabel("Education", { exact: true });
+    const waiting = page.locator(".found", { hasText: "Design diploma, Oak College, 2017" });
+    await waiting.waitFor();
+    const confirmed = await education.inputValue();
+    // What is new waits for the person, also after a look at another page.
+    await page.getByRole("button", { name: /^Today/ }).click();
+    await button(page, "Alex").click();
+    await page.getByText("Check what is new, then save.").waitFor();
+    const example = page.getByLabel(/^Use this example: Moved 40 shops/);
+    assert.equal(await example.isChecked(), false);
+    await example.check();
+    await page.getByText("1 new example, 1 ticked. Kite shows only the ones you tick.").waitFor();
+    // A refused part in a closed fold is said beside Save, opened and focused.
+    await page.getByText(/^Companies to skip/).click();
+    const skipped = page.getByLabel("One company per line");
+    await skipped.fill("Elm ".repeat(40));
+    await page.getByText(/^Companies to skip/).click();
+    await button(page, "Save").click();
+    await page.getByRole("alert").getByText("Keep each company on its own line of up to 140 characters.").waitFor();
+    assert.equal(await skipped.evaluate(node => node === document.activeElement), true);
+    await skipped.fill("Elm Shop");
+    await button(page, "Save").click();
+    await page.getByText("Your details are saved", { exact: true }).waitFor();
     const snapshot = await page.evaluate(() => window.kite.snapshot());
-    assert.ok(snapshot.settings.profile.skills.includes("React"));
-    assert.equal(snapshot.settings.profile.cv?.experience[0]?.bullets.at(-1), "React and TypeScript");
-    assert.doesNotMatch(JSON.stringify(snapshot), /local-only fixture|PDF fixture/);
+    const { profile } = snapshot.settings;
+    assert.equal(profile.headline, "Checkout engineer");
+    assert.deepEqual(profile.excludedCompanies, ["Elm Shop"]);
+    assert.equal(profile.evidence.at(-1), "Moved 40 shops to a faster React checkout.");
+    assert.equal(profile.cv?.experience.at(-1)?.heading, "Engineer · Elm Works · 2019–2021");
+    assert.equal(profile.resumeName, "sample.docx");
+    assert.doesNotMatch(JSON.stringify(snapshot), /local-only fixture|PDF fixture|Oak College/);
+    await button(page, "Update from a résumé").click();
+    await upload.setInputFiles(sample);
+    await button(page, "Continue").click();
+    await button(page, "Read on this device").click();
+    await page.getByText(/^New under Education \(only if you add them\): Design diploma/).waitFor();
+    assert.equal(await education.inputValue(), confirmed);
+    await waiting.getByRole("button", { name: "Add this line" }).click();
+    assert.equal(await education.inputValue(), [confirmed, "Design diploma, Oak College, 2017"].filter(Boolean).join("\n"));
+    assert.equal(await education.evaluate(node => node === document.activeElement), true);
+    await button(page, "Save").click();
+    await page.waitForFunction(async () => (await window.kite.snapshot()).settings.profile.cv?.education.at(-1)?.includes("Oak College"));
   });
 });
 
@@ -716,7 +768,7 @@ echo "Logged in using ChatGPT"
     for (const [width, height] of [[820, 620], [1320, 890]] as const) {
       await page.setViewportSize({ width, height });
       assert.equal(await page.getByText("Checking…", { exact: true }).count(), 2);
-      assert.equal(await page.getByText("Unavailable", { exact: true }).count(), 0);
+      assert.equal(await page.getByText("Not signed in", { exact: true }).count(), 0);
     }
     assert.deepEqual(pending.scans, []);
     writeFileSync(join(directory, "ready"), "");
@@ -768,33 +820,106 @@ exec sleep 30
   try { assert.deepEqual(store.list("scans"), []); } finally { store.close(); }
 });
 
-test("a new user can leave the sample, confirm a résumé and find a first client without accounts", { skip: !!executablePath }, async t => {
+const signedOut = "#!/bin/sh\nexit 1\n";
+
+function newcomer(t: TestContext, claude = signedOut) {
   const directory = mkdtempSync(join(tmpdir(), "kite-first-"));
   t.after(() => rmSync(directory, { recursive: true, force: true }));
-  for (const name of ["claude", "codex"]) {
-    writeFileSync(join(directory, name), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  for (const [name, script] of [["claude", claude], ["codex", signedOut]] as const) {
+    writeFileSync(join(directory, name), script, { mode: 0o700 });
   }
   const env = isolatedEnvironment(directory);
-  const app = await electron.launch({ args: ["."], env, timeout: 20_000 });
+  return { directory, launch: () => electron.launch({ args: ["."], env, timeout: 20_000 }) };
+}
+
+test("contacts in a résumé never reach the subscription and a corrected line arrives as typed", { skip: !!executablePath }, async t => {
+  // Stands in for a signed-in CLI and keeps what it was sent.
+  const { directory, launch } = newcomer(t, `#!${process.execPath}
+const { readFileSync, writeFileSync } = require("node:fs");
+if (process.argv.includes("auth")) {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "pro" }));
+} else {
+  writeFileSync(__dirname + "/sent.txt", readFileSync(0));
+  console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, structured_output: {
+    headline: "Checkout designer", skills: ["Figma"], offer: "I redesign checkouts.", keywords: ["checkout"],
+    evidence: ["Cut checkout errors by 45% for a bike shop."], cv: {
+      experience: [{ heading: "Designer · Birch Works", bullets: ["Cut checkout errors by 45% for a bike shop."] }], education: ["Design diploma, Oak College"] } } }));
+}
+`);
+  const app = await launch();
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(12_000);
+    await page.setViewportSize({ width: 820, height: 620 });
+    const about = page.getByLabel("Describe your business");
+    await about.focus();
+    await page.keyboard.insertText("x".repeat(31_000));
+    await page.getByText("This text has 31,000 characters. Shorten it to 30,000.").waitFor();
+    await button(page, "Continue").click();
+    assert.equal((await about.inputValue()).length, 31_000); // Nothing is cut off
+    assert.equal(await about.evaluate(node => node === document.activeElement), true);
+    await about.fill("I redesign checkouts. Write to shop@example.test.");
+    await page.getByLabel("Résumé", { exact: true }).setInputFiles({ name: "taylor.docx", ...docx(
+      "Taylor Lake", "Product Designer", "taylor@example.test | +1 202 555 0123 | https://example.test/taylor",
+      [["Mobile:", "5125550198"], ["GitHub", "willow_fern"], ["Portfolio:", "willow.test"], ["Address:", "44 Fiction Way"]],
+      "Projects", "Designer · Birch Works", "- Cut checkout errors by 30% for a bike shop.", "Education", "Design diploma, Oak College", "Skills", "Figma, UX research",
+    ) });
+    await page.getByText("taylor.docx", { exact: true }).waitFor();
+    await button(page, "Continue").click();
+    const read = button(page, "Read with Claude Code");
+    await read.waitFor();
+    const box = page.getByLabel("Text from taylor.docx");
+    const contacts = /example\.test|555|willow|Fiction/;
+    assert.doesNotMatch(await box.inputValue() + await page.getByLabel("Your description").inputValue(), contacts);
+    await box.fill((await box.inputValue()).replace("30%", "45%") + "\nAsk for me at the desk: 202 555 0199");
+    // Leaving the step keeps the correction, and Kite does not filter what the person typed.
+    await button(page, "Back").click();
+    await button(page, "Continue").click();
+    const shown = await box.inputValue();
+    assert.match(shown, /by 45% for a bike shop\.[^]*202 555 0199$/);
+    assert.equal(existsSync(join(directory, "sent.txt")), false);
+    await read.click();
+    await page.getByRole("heading", { name: "Is this right?" }).waitFor();
+    const sent = readFileSync(join(directory, "sent.txt"), "utf8");
+    assert.ok(sent.includes(JSON.stringify(shown).slice(1, -1)));
+    assert.doesNotMatch(sent, /example\.test|555 0123|5125550198|willow|Fiction/);
+    assert.equal(await page.getByLabel("What you do").inputValue(), "Checkout designer");
+    // Everything Start would save stands in the open, also when each line of the work history is an example.
+    for (const [label, text] of [["Education", "Design diploma, Oak College"], ["Role, employer and dates", "Designer · Birch Works"]] as const) {
+      const field = page.getByLabel(label, { exact: true });
+      assert.equal(await field.isVisible(), true);
+      assert.equal(await field.inputValue(), text);
+    }
+    await page.getByText("Last résumé read: taylor.docx.").waitFor();
+    await page.getByText("Compare with your text").click();
+    await page.getByRole("list", { name: "taylor.docx" }).getByText("- Cut checkout errors by 30% for a bike shop.").waitFor();
+
+    await button(page, "Back").click();
+    await button(page, "Read on this device").click();
+    await page.getByLabel(/^Use this example: Cut checkout errors by 30%/).waitFor();
+    assert.equal(await page.getByLabel(/^Use this example/).count(), 1);
+    assert.equal(await page.getByLabel("What you do").inputValue(), "Product Designer");
+  } finally { await app.close(); }
+});
+
+test("a new user can leave the sample, confirm a résumé and find a first client without accounts", { skip: !!executablePath }, async t => {
+  const app = await newcomer(t).launch();
   try {
     const page = await app.firstWindow();
     assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
     page.setDefaultTimeout(7000);
-    const skills = page.getByPlaceholder("e.g. Figma, UX research, Webflow");
-    await skills.fill("Design systems, Figma");
-    await button(page, "Paste résumé text").click();
-    await page.getByLabel("Résumé text", { exact: true }).fill("Taylor Lake\nUser Experience Designer\nFigma, UX research");
-    await button(page, "Preview résumé").click();
-    await page.getByLabel("Résumé preview", { exact: true }).waitFor();
-    assert.equal(await page.getByLabel("How you describe your work").inputValue(), "User Experience Designer");
-    assert.equal(await skills.inputValue(), "Design systems, Figma, UX research");
+    const about = page.getByLabel("Describe your business");
+    await button(page, "Continue").click();
+    await page.getByText("Add a résumé or write a few sentences first.").waitFor();
+    await about.fill("I redesign checkouts for small online shops.");
+    page.once("dialog", dialog => void dialog.accept());
     await button(page, "Explore with sample data").click();
     await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
     await openProject(page);
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
     await button(page, "Sample workspace").click();
-    await button(page, "Confirm and search").waitFor();
+    await about.waitFor();
     const state = await page.evaluate(() => window.kite.snapshot());
     assert.equal(state.demo, false);
     assert.equal(state.configured, false);
@@ -815,14 +940,35 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
         return Response.json(url.host === "mastodon.social" ? [] : { jobs: [], hits: [] });
       };
     });
-    await button(page, "Paste résumé text").click();
-    await page.getByLabel("Résumé text", { exact: true }).fill("Taylor Lake\nUser Experience Designer\nFigma, UX research\nUnselected private paragraph");
-    await button(page, "Preview résumé").click();
-    await page.getByLabel("Résumé preview", { exact: true }).waitFor();
+    await about.fill("I redesign checkouts for small online shops.");
+    await page.getByLabel("Résumé", { exact: true }).setInputFiles({ name: "taylor.md", mimeType: "text/markdown", buffer: Buffer.from([
+      "Taylor Lake", "User Experience Designer", "Figma, UX research", "", "Projects",
+      "- Rebuilt the order form of a bike shop with Figma.", "- Ran a private workshop for 12 board members.",
+    ].join("\n")) });
+    await page.getByText("taylor.md", { exact: true }).waitFor();
+    await button(page, "Continue").click();
+    // Neither subscription is signed in, so Kite says how to sign in and still reads on the device.
+    await page.getByText("claude auth login").waitFor();
+    assert.equal(await page.getByRole("button", { name: /^Read with/ }).count(), 0);
+    await button(page, "Read on this device").click();
+    assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Taylor Lake");
+    assert.equal(await page.getByLabel("What you do").inputValue(), "User Experience Designer");
+    await page.getByText("Kite still needs your country and your years of experience.").waitFor();
+    await page.getByLabel(/^Use this example: Ran a private workshop/).uncheck();
+    await button(page, "Start").click();
+    assert.equal(await page.getByLabel("Country").evaluate(control => control === document.activeElement), true);
+    await page.getByLabel("Country").selectOption({ label: "United Kingdom" });
     await page.getByLabel("Years of experience").fill("3");
-    await page.getByLabel("Country code").fill("UK");
-    await button(page, "Clients").click();
-    await button(page, "Confirm and search").click();
+    // A choice for jobs hides the client fields. They do not get in the way, and nothing typed there is lost.
+    await page.getByLabel("Postal address").fill("12 Example Street, Leeds");
+    await page.getByRole("radio", { name: "Jobs" }).check();
+    assert.equal(await page.getByLabel("Postal address").count(), 0);
+    await page.getByRole("radio", { name: "Clients" }).check();
+    assert.equal(await page.getByLabel("Postal address").inputValue(), "12 Example Street, Leeds");
+    await button(page, "Back").click();
+    await button(page, "Read on this device").click();
+    assert.equal(await page.getByLabel("Country").inputValue(), "GB");
+    await button(page, "Start").click();
     await button(page, "See 1 client project").click();
     assert.equal(await button(page, "Projects").getAttribute("aria-pressed"), "true");
     await page.getByRole("button", { name: /Bluebird Studio.*Plan pitch/ }).click();
@@ -830,10 +976,56 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     const live = await page.evaluate(() => window.kite.snapshot());
     assert.equal(live.settings.profile.country, "GB");
     assert.equal(live.settings.dailyDrafts, 0);
+    assert.equal(live.settings.clients.enabled, true);
+    assert.match(live.settings.clients.offer, /checkouts/);
+    assert.deepEqual(live.settings.profile.evidence, ["Rebuilt the order form of a bike shop with Figma."]);
     assert.deepEqual(live.settings.searches.map(s => s.kind), ["projects"]);
     assert.deepEqual(live.jobs.map(j => j.company), ["Bluebird Studio"]);
-    assert.doesNotMatch(JSON.stringify(live), /Unselected private paragraph/);
+    assert.doesNotMatch(JSON.stringify(live), /private workshop/);
     assert.deepEqual(live.deliveries, []);
+  } finally { await app.close(); }
+});
+
+test("LinkedIn choices and a prepared résumé survive leaving the page, and the update works at 200 % zoom", { skip: !!executablePath }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "kite-kept-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const name of ["claude", "codex"]) writeFileSync(join(directory, name), signedOut, { mode: 0o700 });
+  const env = { ...isolatedEnvironment(directory), KITE_LINKEDIN_MEMBER: "demo", KITE_LINKEDIN_TOKEN: "fictional" };
+  const app = await electron.launch({ args: ["-r", dueScan(directory), "."], env, timeout: 20_000 });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(7000);
+    const focused = () => page.evaluate(() => document.activeElement?.textContent);
+    await openYou(page, "Accounts and limits");
+    const { evidence } = (await page.evaluate(() => window.kite.snapshot())).settings.profile;
+    const post = page.getByLabel(evidence[0]!);
+    await post.check();
+    await button(page, "Business").click();
+    await button(page, "Accounts and limits").click();
+    assert.equal(await post.isChecked(), true);
+    assert.deepEqual((await page.evaluate(() => window.kite.snapshot())).outreach.publicExamples, []);
+
+    await page.setViewportSize({ width: 410, height: 310 }); // 820 × 620 at 200 %
+    await button(page, "Business").click();
+    const [name, years] = await Promise.all(["Name", "Years of experience"].map(label => page.getByLabel(label, { exact: true }).boundingBox()));
+    assert.ok(years!.y >= name!.y + name!.height);
+    await button(page, "Update from a résumé").click();
+    const about = page.getByLabel("Describe your business");
+    await about.fill("I redesign checkouts for small online shops.");
+    await button(page, "Continue").click();
+    assert.equal(await focused(), "Who should read it?");
+    await button(page, "Back").click();
+    assert.equal(await focused(), "What is new?");
+    await button(page, "Close").click();
+    await button(page, "Searches and sources").click();
+    await button(page, "Business").click();
+    await button(page, "Update from a résumé").click();
+    assert.equal(await about.inputValue(), "I redesign checkouts for small online shops.");
+    await button(page, "Continue").click();
+    await button(page, "Read on this device").click();
+    await page.getByText("Kite found nothing new in this text.").waitFor();
+    assert.match(await focused() ?? "", /^Kite found nothing new/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   } finally { await app.close(); }
 });
 
@@ -842,14 +1034,31 @@ test("sample outreach is isolated at minimum and desktop window sizes", async t 
     await openYou(page, "Accounts and limits");
     for (const [width, height] of [[820,620], [1320,890]] as const) {
       await page.setViewportSize({ width, height });
-      await page.getByText("Automatic outreach", { exact: true }).waitFor();
-      assert.equal(await button(page, "Save outreach").isDisabled(), true);
-      assert.equal(await page.getByLabel("WhatsApp group ID").isDisabled(), true);
+      assert.equal(await page.getByLabel("Prepare applications by email for my approval").isDisabled(), true);
+      assert.equal(await page.getByLabel("Group ID").isDisabled(), true);
+      assert.equal(await button(page, "Save group").isDisabled(), true);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     }
     await button(page, "Team").click();
     await button(page, "Activity").click();
     await page.getByText("Outreach by source", { exact: true }).waitFor();
+  });
+});
+
+test("every page fits the smallest window at 200 % zoom and its rows stay readable", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 410, height: 310 }); // 820 × 620 at 200 %
+    for (const name of ["Today", "Clients", "Jobs", "Team", "Alex"]) {
+      const place = page.getByRole("navigation", { name: "Main" }).getByRole("button", { name: new RegExp("^" + name) });
+      await place.click();
+      await place.and(page.locator("[aria-current=page]")).waitFor();
+      const { wide, tall, narrow } = await page.locator("main").evaluate(main => ({
+        wide: main.scrollWidth - main.clientWidth,
+        tall: document.documentElement.scrollHeight - innerHeight,
+        narrow: [...main.querySelectorAll(".row-wrap .grow")].filter(text => text.clientWidth < 150).length,
+      }));
+      assert.deepEqual({ name, wide, tall, narrow }, { name, wide: 0, tall: 0, narrow: 0 });
+    }
   });
 });
 
@@ -932,11 +1141,12 @@ test("Today leads to separate Reddit requests and keeps a reviewed client pitch 
       await requests.filter({ hasText: kind }).getByRole("button", { name: "Track my response" }).click();
       const sheet = page.getByRole("dialog");
       assert.equal(await sheet.getByLabel("Applied through").inputValue(), channel);
+      // Kite knows the skill and the community. It copies nothing from the post itself.
+      assert.match(await sheet.getByLabel("Role or project").inputValue(), channel === "Client pitch" ? / project$/ : / role$/);
+      assert.match(await sheet.getByLabel("Notes").inputValue(), /^Found in r\/(?:forhire|remotejobs)$/);
       for (const field of ["Company", "Public listing or employer link"]) {
         assert.equal(await sheet.getByLabel(field, { exact: true }).inputValue(), "");
       }
-      assert.ok(await sheet.getByLabel("Role or project").inputValue());
-      assert.match(await sheet.getByLabel("Notes").inputValue(), /^Found in r\//);
       await sheet.getByRole("button", { name: "Close" }).click();
     }
 

@@ -12,3 +12,4 @@
 .client-actions { flex-shrink: 0; }
 .client-search { margin-bottom: 12px; }
 .client-link { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 600px) { .client-event { justify-items: start; } }

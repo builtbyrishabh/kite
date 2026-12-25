@@ -110,6 +110,10 @@ export function Section({ title, count, action, children }: {
 export function More({ label = "View all", onClick }: { label?: string; onClick: () => void }) {
   return <button className="link" onClick={onClick}>{label}<ArrowRight size={14} /></button>;
 }
+// For the technical part that only a few people need.
+export function Details({ children }: { children: ReactNode }) {
+  return <details><summary>Details</summary><small>{children}</small></details>;
+}
 export function Empty({ title, copy, children }: { title: string; copy: string; children?: ReactNode }) {
   return <div className="empty"><Logo size={37}/><h3>{title}</h3><p>{copy}</p>{children}</div>;
 }

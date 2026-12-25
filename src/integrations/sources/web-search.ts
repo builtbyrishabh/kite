@@ -50,7 +50,7 @@ export function firecrawl(key?: string, transport: Transport = fetch, now = Date
       }, ({ status, headers }) => {
         if (status === 429 || status === 503) retryAt = retryAfter(headers, now());
         if (status === 401 || status === 403) return key ? "Firecrawl denied access. Check your API key and permissions."
-          : "Firecrawl requires an API key on this network. Add one in Discover → Sources.";
+          : "Firecrawl requires an API key on this network. Add one under Boards and feeds.";
         if (status === 402) return "Check your available Firecrawl credits.";
         if (status === 429) return "Firecrawl rate limit reached. Try again later.";
       }));
