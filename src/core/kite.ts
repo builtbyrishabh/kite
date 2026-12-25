@@ -11,7 +11,7 @@ import { manualOpening } from "./manual.ts";
 import { existingOpening, mentionsCompany, namesPrivateOpening, publicOpeningUrl } from "./opening-key.ts";
 import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requireReviewedMaterials, reviewMaterials } from "./materials.ts";
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
-import { initialSettings, roles, type Opportunity, type Settings, type Snapshot } from "./model.ts";
+import { initialSettings, roles, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
 import type { AgentProvider, CvDocument, JobSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher } from "./ports.ts";
 import { automatic, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
@@ -62,20 +62,26 @@ function hasManualWork(job: Opportunity) {
     job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact);
 }
 
-function teamActivity(activity: Snapshot["activity"], busy: string): Snapshot["team"] {
-  function status(name: string, titles: string[] = []) {
-    const last = activity.find(row => row.title === name || titles.includes(row.title) ||
-      (name === "Scout" && row.title.startsWith("Checked ")));
+const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "approve"]);
+const blockedWhilePaused = new Set<Command["type"]>([
+  "scan", "findClients", "pollGroup", "scanCommunities", "searchWeb", "write", "writeIntro",
+  "prepareMaterials", "mailDraft", "digest",
+]);
+
+function teamActivity(activity: Snapshot["activity"], busy: string, active: Role | undefined, nextScan: number | null): Snapshot["team"] {
+  function status(role: Role) {
+    const last = activity.find(row => row.role === role);
     return {
-      now: busy.startsWith(name + " ") || (name === "Scout" && busy === "Checking job boards") ? busy : undefined,
+      now: active === role ? busy : undefined,
       last: last && { text: last.title + " · " + last.detail, at: last.at },
     };
   }
-  return {
-    recruiter: status("Recruiter"), scout: status("Scout"), researcher: status("Researcher"),
-    writer: status("Writer", ["Draft prepared", "Draft revised"]), cv: status("CV writer"),
-    reviewer: status("Reviewer", ["Draft reviewed", "Documents reviewed", "Message reviewed"]),
+  const team: Snapshot["team"] = {
+    recruiter: status("recruiter"), scout: status("scout"), researcher: status("researcher"),
+    writer: status("writer"), cv: status("cv"), reviewer: status("reviewer"),
   };
+  if (nextScan !== null) team.scout.next = "Scan job boards at " + new Date(nextScan).toLocaleTimeString([], { timeStyle: "short" });
+  return team;
 }
 
 export class Kite {
@@ -84,6 +90,7 @@ export class Kite {
   #controller?: AbortController;
   #busy = "";
   #sending = "";
+  #active?: Role;
   #providers: Snapshot["providers"];
   #session: SourceSession;
 
@@ -111,11 +118,12 @@ export class Kite {
     return mail?.mode === "live" && recipient ? fingerprint([mailboxId ?? "", recipient]) : undefined;
   }
 
-  #activity(title: string, detail: string, error = false) {
-    this.#db.put("activity", { title, detail, error, at: this.#deps.now() });
+  #activity(title: string, detail: string, error = false, role?: Role) {
+    this.#db.put("activity", { title, detail, error, role, at: this.#deps.now() });
   }
 
-  #progress(text: string) {
+  #progress(text: string, role?: Role) {
+    this.#active = role;
     this.#busy = text;
     this.#deps.changed();
   }
@@ -150,6 +158,7 @@ export class Kite {
     const settings = this.#db.settings();
     const permission = this.#db.outreach();
     const scans = this.#db.list("scans", 20);
+    const nextScan = permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now());
     const jobs = this.#db.list("opportunities").sort(rank);
     const activity = this.#db.list("activity", 100);
     // A previous version of Kite may have reviewed the same text against different criteria.
@@ -166,11 +175,11 @@ export class Kite {
     return {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
       jobs, scans, inbox: this.#db.list("notices", 80), activity,
-      team: teamActivity(activity, this.#busy), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
+      team: teamActivity(activity, this.#busy, this.#active, nextScan), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
       prospects: this.#db.list("prospects"), outbox: this.#outbox(settings), clientRun: this.#db.list("client_runs", 1)[0],
       discovery: this.#session.snapshot(now()),
       chat: this.#db.list("chat", 40), providers: this.#providers,
-      busy: this.#busy, nextScan: permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now()),
+      busy: this.#busy, nextScan,
       deliveries: this.#db.deliveries(),
       // An email still on its way has no outcome to check yet.
       mailHolds: this.#db.list("mail_holds").map(hold => hold.id).filter(id => id !== this.#sending),
@@ -212,12 +221,10 @@ export class Kite {
   }
 
   async tick() {
-    if (this.#db.outreach().paused) return;
     if (this.#session.expire(this.#deps.now())) this.#deps.changed();
     if (this.#controller) return;
     const settings = this.#db.settings();
     if (settings && this.#db.outreach().group) await this.act({ type: "pollGroup" });
-    if (this.#db.outreach().paused) return;
     const due = timeOfNextScan(settings, this.#db.list("scans", 1)[0]?.at, this.#deps.now());
     if (due !== null && due <= this.#deps.now()) await this.act({ type: "scan" });
   }
@@ -229,11 +236,10 @@ export class Kite {
     if (!parsed.success) return { error: "Check your entries. A required field is missing or invalid." };
     const cmd = parsed.data;
     if (cmd.type === "cancel") { this.cancel(); return {}; }
-    const local = ["pause", "undo", "stopOutgoing", "read", "saved", "approve"].includes(cmd.type);
-    if (this.#db.outreach().paused && [
-      "scan", "findClients", "pollGroup", "scanCommunities", "searchWeb", "write", "writeIntro",
-      "prepareMaterials", "mailDraft", "digest",
-    ].includes(cmd.type)) return { error: "Kite is paused. Resume to start this task." };
+    const local = localCommands.has(cmd.type);
+    if (this.#db.outreach().paused && blockedWhilePaused.has(cmd.type)) {
+      return { error: "Kite is paused. Resume to start this task." };
+    }
     if (!local && this.#controller) return { error: "Finish or stop the current task first." };
     const controller = new AbortController();
     if (!local) this.#controller = controller;
@@ -313,7 +319,7 @@ export class Kite {
     }
     if (cmd.type === "scanCommunities") {
       checkSearch(settings);
-      this.#progress("Checking communities");
+      this.#progress("Checking communities", "scout");
       return this.#session.read(settings, now(), signal);
     }
     if (cmd.type === "searchWeb") {
@@ -327,7 +333,7 @@ export class Kite {
         try { return await open("https://www.google.com/search?" + new URLSearchParams({ q: query })); }
         catch { throw new Error("Could not open the search in your browser."); }
       }
-      this.#progress(cmd.id ? "Looking for team pages" : "Searching the web");
+      this.#progress(cmd.id ? "Looking for team pages" : "Searching the web", "scout");
       return this.#session.search({ intent: cmd.intent, term: cmd.term, jobId: cmd.id, role: cmd.role }, now(), signal);
     }
     if (cmd.type === "openResult") {
@@ -380,7 +386,6 @@ export class Kite {
       return;
     }
     if (cmd.type === "outreach") {
-      const prior = this.#db.outreach();
       const binding = this.#binding();
       const { chat, mail } = this.#deps;
       if (cmd.email && (demo || !binding || !mail?.sendOutreach || !this.#deps.mailboxId)) {
@@ -390,16 +395,17 @@ export class Kite {
       if (cmd.email && (!resume || resume.id !== cmd.resumeId || !this.#deps.renderLetter)) {
         throw new Error("Select a PDF résumé in Connections before enabling automatic applications.");
       }
-      let group;
+      let account: string | undefined;
       if (cmd.group) {
         if (demo || !chat) throw new Error("WhatsApp unavailable.");
         try {
-          const account = fingerprint(await chat.account(signal));
-          group = prior.group?.id === cmd.group && prior.group.account === account
-            ? prior.group : { id: cmd.group, account, since: now() };
+          account = fingerprint(await chat.account(signal));
         } catch { throw new Error("Check wacli installation and authentication before enabling group replies."); }
       }
       signal.throwIfAborted();
+      const prior = this.#db.outreach();
+      const group = account === undefined ? undefined : (prior.group?.id === cmd.group && prior.group.account === account
+        ? prior.group : { id: cmd.group, account, since: now() });
       this.#db.allow({ ...prior, email: cmd.email && binding && resume
         ? prior.email ?? { binding, since: now(), resumeId: resume.id } : undefined, group });
       this.#activity("Outreach updated", "Email " + (cmd.email ? "on" : "off") + " · Group replies " + (group ? "on" : "off"));
@@ -430,7 +436,7 @@ export class Kite {
       return this.#digest(notice.opportunityIds.map(id => this.#get(id)), signal);
     }
     if (cmd.type === "chat") {
-      this.#progress("Recruiter is reading your shortlist");
+      this.#progress("Recruiter is reading your shortlist", "recruiter");
       const mentioned = (job: Opportunity) => mentionsCompany(cmd.question, job.company);
       const context = cmd.id ? [this.#get(cmd.id)] :
         this.#db.list("opportunities").filter(j => canPrepare(j, now()) && (j.matches.length || namesPrivateOpening(cmd.question, j.company)))
@@ -448,6 +454,7 @@ export class Kite {
         if (explicit && suggestion && canPrepare(target, now()) && !target.hold && !target.materials) {
           this.#saveJob({ ...target, hold: { request: suggestion.request } });
         }
+        this.#activity("Recruiter", "Answered your question.", false, "recruiter");
         this.#db.put("chat", { context: scope, jobId: cmd.id, question: cmd.question, ...response, at: now() });
       });
       return;
@@ -517,7 +524,7 @@ export class Kite {
     }
     if (cmd.type === "recheck" || (useSource && needsVerification(job, now()))) {
       if (!job.source.checkable) throw new Error("This opening has no live verification service.");
-      this.#progress("Confirming the opening");
+      this.#progress("Confirming the opening", "scout");
       job = await verifyOpening(job, this.#sources(settings), settings, now(), signal);
       this.#saveJob(job);
       if (job.verificationFailed) throw new Error("The job board could not confirm this opening. Try again later.");
@@ -529,8 +536,11 @@ export class Kite {
       if (cmd.type === "downloadMaterials") return this.#downloadMaterials(job, settings, cmd, signal);
       const prepareIntro = cmd.type === "prepareMaterials" && cmd.includeIntro && !job.introduction && approach(job).directAllowed;
       if (cmd.type === "prepareMaterials") {
+        const writing = cmd.request.letter || cmd.request.questions.length > 0;
+        // Combined requests report progress as text without identifying the active writer.
+        const role = !cmd.request.cv ? "writer" : writing ? undefined : "cv";
         try {
-          job.materials = await prepareMaterials(job, cmd.request, settings, agents, signal, text => this.#progress(text), cmd.keep);
+          job.materials = await prepareMaterials(job, cmd.request, settings, agents, signal, text => this.#progress(text, role), cmd.keep);
           delete job.hold;
           if (prepareIntro) job.introPending = true;
         } catch (error) {
@@ -541,7 +551,10 @@ export class Kite {
           return;
         }
         this.#saveJob(job);
-        this.#activity(job.company, "Prepared application materials for review.");
+        if (writing) {
+          this.#activity(job.company, "Prepared application materials for review.", false, "writer");
+        }
+        if (cmd.request.cv) this.#activity(job.company, "Prepared a tailored CV for review.", false, "cv");
       }
       if (!job.materials) throw new Error("Prepare the documents first.");
       if (cmd.type === "editMaterials") {
@@ -550,12 +563,12 @@ export class Kite {
         return;
       }
       if (cmd.type === "reviewMaterials" || settings.agents.reviewer.autonomy === "automatic") {
-        this.#progress("Reviewer is checking the application against your evidence");
+        this.#progress("Reviewer is checking the application against your evidence", "reviewer");
         delete job.materials.review;
         this.#saveJob(job);
         job.materials.review = await reviewMaterials(job, job.materials, settings, agents, signal);
         this.#saveJob(job);
-        this.#activity("Documents reviewed", job.company + " · " + job.materials.review.verdict);
+        this.#activity("Documents reviewed", job.company + " · " + job.materials.review.verdict, false, "reviewer");
       }
       // A new note has its own version and review. Never replace a message on a document rewrite.
       if (prepareIntro) {
@@ -590,10 +603,10 @@ export class Kite {
         delete job.review;
         break;
       case "analyze": {
-        this.#progress(`${roles[cmd.role].name} is checking ${job.company}`);
+        this.#progress(`${roles[cmd.role].name} is checking ${job.company}`, cmd.role);
         const insight = await investigate(cmd.role, job, settings, agents, signal);
         job.insights = { ...job.insights, [cmd.role]: insight };
-        this.#activity(roles[cmd.role].name, `Checked the source for ${job.company}.`);
+        this.#activity(roles[cmd.role].name, `Checked the source for ${job.company}.`, false, cmd.role);
         break;
       }
       case "write": return this.#write(job, settings, signal, cmd.revise);
@@ -634,7 +647,7 @@ export class Kite {
       this.#saveJob(job);
     }
     if (cmd.type !== "editIntro" && needsVerification(job, now())) {
-      this.#progress("Confirming the opening");
+      this.#progress("Confirming the opening", "scout");
       job = await verifyOpening(job, this.#sources(settings), settings, now(), signal);
       this.#saveJob(job);
       if (job.verificationFailed || job.withdrawn || !job.matches.length) throw new Error("Check availability before writing.");
@@ -646,30 +659,31 @@ export class Kite {
       return;
     }
     if (cmd.type === "writeIntro") {
-      this.#progress("Writing a short message");
+      this.#progress("Writing a short message", "writer");
       job[key] = await writeIntroduction(job, settings, agents, signal);
       delete job.introPending;
       this.#saveJob(job);
+      this.#activity("Message prepared", job.company, false, "writer");
       if (settings.agents.reviewer.autonomy !== "automatic") return;
     }
-    this.#progress("Checking the message against your work");
+    this.#progress("Checking the message against your work", "reviewer");
     const note = job[key]!;
     delete note.review;
     this.#saveJob(job);
     note.review = await checkIntroduction(job, note, settings, agents, signal);
     this.#saveJob(job);
-    this.#activity("Message reviewed", job.company + " · " + note.review.verdict);
+    this.#activity("Message reviewed", job.company + " · " + note.review.verdict, false, "reviewer");
   }
 
   async #write(job: Opportunity, settings: Settings, signal: AbortSignal, revise = false) {
     if (stale(job, this.#deps.now()) || job.stage === "closed" || !job.matches.length) throw new Error("This opening is no longer an active match.");
-    this.#progress(`Writer is preparing a note for ${job.company}`);
+    this.#progress(`Writer is preparing a note for ${job.company}`, "writer");
     job.draft = await writeDraft(job, settings, this.#deps.agents, signal, revise);
     if (job.hold && !job.hold.question && !job.hold.request.brief && !job.hold.request.fact &&
       !job.hold.request.questions.length && !job.materials) delete job.hold;
     delete job.review;
     this.#saveJob(job);
-    this.#activity(revise ? "Draft revised" : "Draft prepared", job.company);
+    this.#activity(revise ? "Draft revised" : "Draft prepared", job.company, false, "writer");
     if (settings.agents.reviewer.autonomy === "automatic") await this.#review(job, settings, signal);
   }
 
@@ -677,12 +691,12 @@ export class Kite {
     if (!job.matches.length || job.stage === "closed" || stale(job, this.#deps.now())) {
       throw new Error("This opening is no longer an active match.");
     }
-    this.#progress(`Reviewer is checking the draft for ${job.company}`);
+    this.#progress(`Reviewer is checking the draft for ${job.company}`, "reviewer");
     delete job.review;
     this.#saveJob(job);
     job.review = await checkDraft(job, settings, this.#deps.agents, signal);
     this.#saveJob(job);
-    this.#activity("Draft reviewed", `${job.company} · ${job.review.reviewer} · ${job.review.verdict}`);
+    this.#activity("Draft reviewed", `${job.company} · ${job.review.reviewer} · ${job.review.verdict}`, false, "reviewer");
   }
 
   async #scan(settings: Settings, signal: AbortSignal) {
@@ -693,12 +707,12 @@ export class Kite {
     const sources = this.#sources(settings);
     const scan = startScan(now());
     this.#db.put("scans", scan);
-    this.#progress("Checking job boards");
+    this.#progress("Checking job boards", "scout");
     let results: Awaited<ReturnType<typeof discover>>;
     try {
       results = await discover(sources, scan, settings, this.#db.list("opportunities"), signal);
       if (this.#session.connected && settings.communities.length) {
-        this.#progress("Checking communities");
+        this.#progress("Checking communities", "scout");
         await this.#session.read(settings, now(), signal);
       }
       signal.throwIfAborted();
@@ -709,7 +723,7 @@ export class Kite {
         }
         this.#db.put("scans", scan);
         if (results.strong.length) this.#db.put("notices", newMatches(results.strong, now()));
-        this.#activity(`Checked ${scan.total} listings`, `${scan.added} new · ${scan.strong} strong matches`, scan.state !== "completed");
+        this.#activity(`Checked ${scan.total} listings`, `${scan.added} new · ${scan.strong} strong matches`, scan.state !== "completed", "scout");
       });
     } catch (error) {
       scan.state = signal.aborted ? "cancelled" : "failed";
@@ -828,7 +842,7 @@ export class Kite {
       signal.throwIfAborted();
       if (needsVerification(job, now())) {
         if (!this.#db.canReserveDraft(job.id, now(), dailyDrafts)) continue;
-        this.#progress(`Confirming the opening at ${job.company}`);
+        this.#progress(`Confirming the opening at ${job.company}`, "scout");
         job = await verifyOpening(job, sources, settings, now(), signal);
         this.#saveJob(job);
         if (job.matches[0]?.bucket !== "strong") continue;

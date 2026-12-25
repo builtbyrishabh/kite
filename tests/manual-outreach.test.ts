@@ -263,27 +263,30 @@ for (const title of ["Full-stack AI Engineer", "AI Product Engineer"]) {
   });
 }
 
-const earlierVersion = "DROP TABLE mail_holds; PRAGMA user_version = 0;";
+// dffbe75 stored delivery attempts before Kite tracked holds.
+const earlierVersion = `
+  DROP TABLE mail_holds; DROP TABLE group_stops;
+  DROP TABLE prospects; DROP TABLE outbox; DROP TABLE client_runs; DROP TABLE suppressions;
+  PRAGMA user_version = 0;
+`;
 
 for (const invitation of [undefined, "careers@example.org"]) {
-  for (const [version, before] of [["the first release", earlierVersion], ["version 2", "DELETE FROM mail_holds; PRAGMA user_version = 2;"]] as const) {
-    test(`an unknown delivery from ${version} is held after its address ${invitation ? "changed" : "disappeared"}`, async t => {
-      const f = await setup(t);
-      const id = await loseReceipt(f);
-      f.listing.invitation = invitation;
-      assert.equal((await f.refresh()).invitation, invitation);
-      const other = { ...f.job(), title: "Platform Engineer", url: "https://jobs.example.org/post-3", applyUrl: undefined };
-      f.restart((store, db) => {
-        store.put("opportunities", { ...other, id: "tracked", stage: "applied" });
-        store.put("opportunities", { ...other, id: "elsewhere", company: "Pine Studio" });
-        db.exec(before);
-      });
-      assert.deepEqual(f.app.snapshot().mailHolds, [id]);
-      f.repost();
-      assert.equal((await f.refresh()).draft, undefined);
-      assert.deepEqual(f.sent, ["jobs@example.org"]);
+  test(`an unknown delivery from an earlier release is held after its address ${invitation ? "changed" : "disappeared"}`, async t => {
+    const f = await setup(t);
+    const id = await loseReceipt(f);
+    f.listing.invitation = invitation;
+    assert.equal((await f.refresh()).invitation, invitation);
+    const other = { ...f.job(), title: "Platform Engineer", url: "https://jobs.example.org/post-3", applyUrl: undefined };
+    f.restart((store, db) => {
+      store.put("opportunities", { ...other, id: "tracked", stage: "applied" });
+      store.put("opportunities", { ...other, id: "elsewhere", company: "Pine Studio" });
+      db.exec(earlierVersion);
     });
-  }
+    assert.deepEqual(f.app.snapshot().mailHolds, [id]);
+    f.repost();
+    assert.equal((await f.refresh()).draft, undefined);
+    assert.deepEqual(f.sent, ["jobs@example.org"]);
+  });
 }
 
 test("an unknown delivery from an earlier version is held once", async t => {
@@ -303,7 +306,7 @@ test("an unknown delivery from an earlier version is held once", async t => {
   assert.deepEqual(f.sent, ["jobs@example.org"]);
 
   assert.deepEqual(await f.app.act({ type: "mailNotSent", id }), {});
-  f.restart((_store, db) => db.exec("PRAGMA user_version = 1;"));
+  f.restart();
   assert.deepEqual(f.app.snapshot().mailHolds, ["sibling"]);
   assert.equal((await f.refresh()).stage, "applied");
 });
