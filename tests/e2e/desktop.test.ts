@@ -871,7 +871,7 @@ function newcomer(t: TestContext, claude = signedOut) {
   return { directory, launch: () => electron.launch({ args: ["."], env, timeout: 20_000 }) };
 }
 
-test("contacts in a résumé never reach the subscription and a corrected line arrives as typed", { skip: !!executablePath }, async t => {
+test("a résumé reaches the subscription without the contacts Kite recognised, and as the person left it", { skip: !!executablePath }, async t => {
   // Stands in for a signed-in CLI and keeps what it was sent.
   const { directory, launch } = newcomer(t, `#!${process.execPath}
 const { readFileSync, writeFileSync } = require("node:fs");
@@ -908,9 +908,11 @@ if (process.argv.includes("auth")) {
     const read = button(page, "Read with Claude Code");
     await read.waitFor();
     const box = page.getByLabel("Text from taylor.docx");
-    const contacts = /example\.test|555|willow|Fiction/;
-    assert.doesNotMatch(await box.inputValue() + await page.getByLabel("Your description").inputValue(), contacts);
-    await box.fill((await box.inputValue()).replace("30%", "45%") + "\nAsk for me at the desk: 202 555 0199");
+    assert.doesNotMatch(await box.inputValue() + await page.getByLabel("Your description").inputValue(), /example\.test|555|willow\.test/);
+    // A profile name and an address in a table look like any other words. The page says so, and the person deletes them.
+    await page.getByText(/^Kite took out .* it recognised\. Check the text for others/).waitFor();
+    await box.fill((await box.inputValue()).replace("willow_fern", "").replace("44 Fiction Way", "").replace("30%", "45%") +
+      "\nAsk for me at the desk: 202 555 0199");
     // Leaving the step keeps the correction, and Kite does not filter what the person typed.
     await button(page, "Back").click();
     await button(page, "Continue").click();

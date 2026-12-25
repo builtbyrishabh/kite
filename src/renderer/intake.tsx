@@ -151,7 +151,7 @@ export function Read({ intake, done, children }: { intake: Intake; done: (readin
 
   return <div className="stack reader">
     {provider && sources.map((source, i) => <Field key={i} label={source.file ? "Text from " + source.name : source.name}
-      hint={i === sources.length - 1 && "Kite removes phone numbers, email addresses and links. Check that your street address isn’t in the text."}>
+      hint={i === sources.length - 1 && "Kite took out the email addresses, phone numbers and links it recognised. Check the text for others, such as your street address or profile names."}>
       <TextArea className="source" readOnly={reading} value={outgoing[i]} onChange={event => correct(source, event.target.value)}/></Field>)}
     {ready.length > 1 && <fieldset className="choices"><legend>Which subscription should read it?</legend>
       {ready.map(row => <label className="check choice" key={row.id}>
