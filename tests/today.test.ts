@@ -218,6 +218,7 @@ test("a follow-up approved together with a new email keeps its own day, row and 
   ]);
   assert.equal(new Set(rows.map(row => row.id)).size, 3);
   assert.equal(wanted(outbox, now), 3);
+  assert.equal(wanted([email("sending", { state: "approved", approval, pending: "m1" })], now), 0);
 });
 
 test("the next send opens a day after the fifth most recent one", () => {

@@ -298,6 +298,41 @@ test("a recruiter handoff stays editable, then exports only the reviewed CV and 
       const content = await (await doc.getPage(1)).getTextContent();
       assert.ok(content.items.some(item => "str" in item && item.str.includes("Northwind Labs")));
     } finally { await cv.destroy(); }
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Cover letter").press("Enter");
+    const letter = page.getByLabel("Letter body");
+    const revised = (await letter.inputValue()) + " Thank you.";
+    await letter.fill(revised);
+    const discard = button(page, "Discard edits");
+    await discard.focus();
+    const scroll = () => page.locator("main").evaluate(el => el.scrollTop);
+    const before = await scroll();
+    assert.ok(before > 0);
+    async function stayedPut() {
+      assert.equal(await scroll(), before);
+      assert.equal(await button(page, "Change brief").and(page.locator(":focus")).count(), 0);
+    }
+    await discard.press("Enter");
+    await discard.waitFor({ state: "detached" });
+    await stayedPut();
+    const saved = await page.evaluate(async () => {
+      const job = (await window.kite.snapshot()).jobs.find(j => j.company === "Cirrus Studio")!;
+      await window.kite.act({ type: "saved", id: job.id, saved: !job.saved });
+      return !job.saved;
+    });
+    await button(page, saved ? "Remove from saved" : "Save opportunity").waitFor();
+    await stayedPut();
+    await letter.fill(revised);
+    await button(page, "Save edits").press("Enter");
+    await button(page, "Review documents").press("Enter");
+    const verdict = page.getByText("Documents reviewed", { exact: true });
+    await verdict.waitFor();
+    await page.locator("main h1:focus").waitFor({ timeout: 2000 });
+    assert.ok(await verdict.evaluate(el => {
+      const box = el.getBoundingClientRect(), main = el.closest("main")!.getBoundingClientRect();
+      return box.top >= main.top && box.bottom <= main.bottom;
+    }));
+    await button(page, "Form answers").press("Enter");
     await page.getByLabel(question).fill("I did this for 220 customers.");
     await button(page, "Save edits").click();
     await button(page, "Review documents").click();
@@ -1787,17 +1822,31 @@ test("Clear filters returns focus to search on both lists", async t => {
   });
 });
 
-function savedJobs(t: TestContext) {
+function savedJobs(t: TestContext, count = 105) {
   return workspace(t, store => {
     const now = Date.now();
     store.atomic(() => {
-      for (let i = 1; i <= 105; i++) {
+      for (let i = 1; i <= count; i++) {
         store.put("opportunities", manualOpening({ type: "addOpening", company: "Slate " + i, title: "Designer",
           url: "https://slate.example.test/" + i, description: "Design a booking form for workshops." }, [], now - i));
       }
     });
   });
 }
+
+test("a disappearing Show more leaves focus at the end of the list", async t => {
+  await savedJobs(t, 101)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await button(page, "Jobs").press("Enter");
+    await page.getByLabel("Filter jobs").fill("Slate");
+    await page.getByRole("button", { name: /^Show 1 more/ }).focus();
+    await page.evaluate(async () => {
+      const job = (await window.kite.snapshot()).jobs.find(j => j.company === "Slate 101")!;
+      await window.kite.act({ type: "stage", id: job.id, stage: "closed" });
+    });
+    await page.locator(".job-row:focus").filter({ hasText: "Slate 100" }).waitFor();
+  });
+});
 
 test("Saved focuses the next row when a bookmark is removed", async t => {
   await savedJobs(t)(async page => {
