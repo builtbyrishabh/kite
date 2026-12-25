@@ -11,7 +11,7 @@ Install the official CLI for the provider you want. Sign in through that CLI on 
 | [Codex](https://developers.openai.com/codex/auth/) | `codex login status` | ChatGPT |
 | [Claude Code](https://code.claude.com/docs/en/cli-reference) | `claude auth status --json` | Claude subscription on the first-party service |
 
-The integration needs Codex CLI 0.179.0 or later and was developed with Claude Code 2.1.346. An older Codex rejects `--no-subagents`. **Connections** then shows it as unavailable and asks you to update, and a task stops with the same message before Codex reads any input. Update Claude Code if it lacks the required isolation or output flags. The executable needs to be on Kite's `PATH`.
+The integration needs Codex CLI 0.179.0 or later and was developed with Claude Code 2.1.346. The executable needs to be on Kite's `PATH`. The login check also tests the flags that Kite uses, without calling a model. If the installed version rejects one, **Connections** and each task ask you to update that CLI before any input is sent.
 
 Each task checks the signed-in account before sending input. An API-key-only login, an unknown login type or a missing CLI blocks that provider. Kite does not switch providers or retry a failed model request. Subscription quotas and any optional paid overages still depend on account settings. See [Codex sign-in options](https://developers.openai.com/codex/auth/) and [Claude plan usage](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan).
 
@@ -25,9 +25,9 @@ Each task checks the signed-in account before sending input. An API-key-only log
 - The optional [WhatsApp CLI](outreach.md#whatsapp) gets the same allowlist. Settings such as `WACLI_STORE_DIR` do not reach it, so it uses its default store and account file.
 - [Codex exec](https://developers.openai.com/codex/noninteractive/) uses a read-only sandbox, ephemeral session and a temporary schema file. Its final answer is JSON on standard output.
 - Kite turns off Codex's shell, web search, subagents, code mode host, apps, plugins, hooks, goals, image and sleep tools. Codex 0.179.0 still lists `exec` for current models, but every call to it fails. That covers patches and MCP resources. A model can still post a progress note or question, which Kite discards.
-- Kite leaves the names, descriptions and paths of your installed Codex skills out of each task.
+- Codex gets no list of your installed skills. It would also load a skill for each `$name` in its input, so Kite escapes every `$` in the task data and a job post cannot trigger one. A `$name` that you write in **Specialists → Custom instructions** still loads that skill.
 - Codex still adds your global `AGENTS.md` to each task. No Codex setting leaves that file out: `--ignore-user-config` skips only `config.toml`, and `project_doc_max_bytes` limits only project files. Keep private details and conflicting rules out of `~/.codex/AGENTS.md`.
-- Claude Code runs in restricted, safe print mode with no built-in tools requested, no session persistence and strict MCP configuration. Only a successful [structured output](https://platform.claude.com/docs/en/agent-sdk/structured-outputs) is accepted.
+- Claude Code runs in restricted, safe print mode with no built-in tools requested, no session persistence, strict MCP configuration and artifacts turned off. Hooks and policies that an administrator manages still apply, and no flag turns them off. Only a successful [structured output](https://platform.claude.com/docs/en/agent-sdk/structured-outputs) is accepted.
 - These CLI settings limit available capabilities. They do not establish an OS-level sandbox around the provider, override managed policies or change provider retention.
 - Prompts over 256 KiB or output schemas over 32 KiB fail locally. Account checks time out after 10 seconds and a model invocation defaults to 120 seconds. The adapter reports short, fixed errors instead of forwarding logs, prompts or account details.
 - Stop and timeout kill the CLI and its process group. A process that moved to its own session can survive, but Kite closes its pipes after one second and ends the task.

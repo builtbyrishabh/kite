@@ -3,7 +3,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 
 const errors = {
   unavailable: "CLI unavailable. Install the official CLI and restart Kite.",
-  outdated: "This version is too old. Update Codex to 0.179.0 or later.",
+  outdated: "This version does not work with Kite. Update the official CLI.",
   authentication: "Sign in with a subscription in the official CLI.",
   limited: "Usage limit reached. Try again after it resets.",
   timeout: "The request timed out. Try a smaller task.",
