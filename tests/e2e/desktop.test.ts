@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { _electron as electron, type Page } from "playwright";
+import { _electron as electron, type Locator, type Page } from "playwright";
 import { unzipSync, zipSync, strToU8 } from "fflate";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { agentBriefSchema } from "../../src/core/brief.ts";
@@ -50,7 +50,7 @@ function workspace(t: TestContext) {
   };
 }
 
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const button = (page: Page | Locator, name: string) => page.getByRole("button", { name, exact: true });
 
 async function openJob(page: Page, company: string) {
   await button(page, "Jobs").click();
@@ -434,6 +434,41 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     assert.equal(await button(page, "Simulate email digest").count(), 1);
     await button(page, "Simulate email digest").click();
     await page.getByText("Digest simulated. No email sent.").waitFor();
+  });
+});
+
+test("Today sends only the emails that were ticked, keeps an unsaved edit and offers an answer to the reply", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    const sent = () => page.evaluate(async () => (await window.kite.snapshot()).outbox.filter(item => item.sent.length).map(item => `${item.kind} ${item.label}`).sort());
+    const card = (company: string) => page.getByRole("listitem").filter({ has: page.getByRole("checkbox", { name: company, exact: true }) });
+    await page.getByRole("heading", { name: "Emails to approve" }).waitFor();
+    await button(page, "Approve and send 3 emails").waitFor();
+    const trellis = card("Trellis Bay");
+    await trellis.getByText("hello@trellisbay.example.test", { exact: true }).waitFor();
+    await trellis.getByText("trellisbay.example.test/contact").waitFor();
+
+    await button(trellis, "Edit").click();
+    const body = trellis.getByLabel("First email");
+    const edited = "Congratulations on the launch.\n\n" + await body.inputValue();
+    await body.fill(edited);
+    assert.equal(await page.getByRole("checkbox", { name: "Trellis Bay" }).isDisabled(), true);
+    await page.getByRole("checkbox", { name: "Juniper Weave" }).uncheck();
+    await button(page, "Jobs").click();
+    await page.getByRole("heading", { name: "Jobs", exact: true }).waitFor();
+    await page.getByRole("button", { name: /^Today/ }).click();
+    assert.equal(await body.inputValue(), edited);
+    assert.equal(await page.getByRole("checkbox", { name: "Juniper Weave" }).isChecked(), false);
+
+    await button(page, "Approve and send 1 email").click();
+    await page.getByRole("heading", { name: "An answer to approve" }).waitFor();
+    assert.deepEqual(await sent(), ["pitch Pine Relay"]);
+    await page.getByRole("checkbox", { name: "Pine Relay" }).check();
+    await button(page, "Approve and send 1 answer").click();
+    await page.getByText("2 of 5 sends used in the last 24 hours").waitFor();
+    assert.deepEqual(await sent(), ["pitch Pine Relay", "reply Pine Relay"]);
+    assert.equal(await body.inputValue(), edited);
+    assert.equal(await page.evaluate(() => document.querySelector("main")!.scrollWidth <= document.querySelector("main")!.clientWidth), true);
   });
 });
 
