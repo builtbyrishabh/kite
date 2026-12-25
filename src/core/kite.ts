@@ -96,6 +96,7 @@ function teamActivity(activity: Snapshot["activity"], busy: string, active: Role
 
 // A previous version of Kite may have reviewed the same text against different criteria.
 function withCurrentReviews(stored: Opportunity, settings: Settings) {
+  if (!stored.review && !stored.introduction && !stored.followUp && !stored.materials) return stored;
   const job = { ...stored };
   if (job.review?.verdict === "pass" && !hasCurrentPass(job, settings)) delete job.review;
   for (const key of ["introduction", "followUp"] as const) {
@@ -103,13 +104,15 @@ function withCurrentReviews(stored: Opportunity, settings: Settings) {
     if (note?.review?.verdict === "pass" && !currentIntroduction(job, note, settings)) {
       job[key] = { ...note };
       delete job[key].review;
+      Object.freeze(job[key]);
     }
   }
   if (job.materials && !currentMaterials(job, settings.profile)) {
     job.materials = { ...job.materials, outdated: true };
     delete job.materials.review;
+    Object.freeze(job.materials);
   }
-  return job;
+  return Object.freeze(job);
 }
 
 export class Kite {
@@ -228,6 +231,27 @@ export class Kite {
     return this.#deps.sources(sourcePlan(settings));
   }
 
+  #reviewSettings?: string;
+  #reviewed = new WeakMap<Opportunity, Opportunity>();
+
+  #openings(settings?: Settings) {
+    const jobs = this.#db.list("opportunities").sort(rank);
+    if (!settings) return jobs;
+    const key = JSON.stringify(settings);
+    if (key !== this.#reviewSettings) {
+      this.#reviewSettings = key;
+      this.#reviewed = new WeakMap();
+    }
+    return jobs.map(job => {
+      let current = this.#reviewed.get(job);
+      if (!current) {
+        current = withCurrentReviews(job, settings);
+        this.#reviewed.set(job, current);
+      }
+      return current;
+    });
+  }
+
   snapshot(): Snapshot {
     const { now, demo, mail, recipient } = this.#deps;
     const settings = this.#db.settings();
@@ -236,14 +260,14 @@ export class Kite {
     const history = this.#db.mailHistory();
     const nextScan = permission.paused ? null : timeOfNextScan(settings, scans[0]?.at, now());
     const nextClientRun = permission.paused ? null : this.#timeOfNextClientRun(settings);
-    const jobs = this.#db.list("opportunities").sort(rank);
+    const jobs = this.#openings(settings);
     const holds = jobs.filter(job => job.stage !== "new" || hasManualWork(job));
     const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history,
       message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message)));
     const activity = this.#db.list("activity", 100);
     return {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
-      jobs: settings ? jobs.map(job => withCurrentReviews(job, settings)) : jobs, scans, inbox: this.#db.list("notices", 80), activity,
+      jobs, scans, inbox: this.#db.list("notices", 80), activity,
       team: teamActivity(activity, this.#busy, this.#active, { "Scan job boards": nextScan, "Look for clients": nextClientRun }), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
       prospects: this.#db.list("prospects"), outbox, clientRun: this.#db.list("client_runs", 1)[0],
       discovery: this.#session.snapshot(now()),
