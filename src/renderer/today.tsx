@@ -9,6 +9,7 @@ import { StatusLine, useNotReady } from "./status.tsx";
 import { Avatar, current, More, Section, since, soon, Time, useActions } from "./ui.tsx";
 import { counted } from "./words.ts";
 import { useData } from "./workspace.ts";
+import { Yourself } from "./yourself.tsx";
 import "./today.css";
 
 type Queue = ReturnType<typeof needsYou>;
@@ -146,7 +147,7 @@ function useUndoNext(section: RefObject<HTMLElement | null>) {
 }
 
 function NeedsYou() {
-  const { answers, replies, emails, tasks, setup, count } = useQueue();
+  const { answers, replies, emails, messages, tasks, setup, count } = useQueue();
   const { go } = useActions();
   const focus = useKeepFocus();
   const approved = useUndoNext(focus.ref);
@@ -161,6 +162,7 @@ function NeedsYou() {
     <Tasks tasks={replies}/>
     {!!emails.length && <><h3>{emails.length === 1 ? "An email to approve" : "Emails to approve"}</h3>
       <Approvals items={emails} noun="email" approved={approved}>{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
+    <Yourself messages={messages}/>
     <Tasks tasks={tasks}/>
     {!count && <NothingWaits>
       {strong.jobs > 0 && <button className="button" onClick={() => go("Jobs", "strong")}>See {counted(strong.jobs, "strong job match", "strong job matches")}</button>}

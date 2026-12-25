@@ -1,6 +1,6 @@
 import { approach } from "../core/approach.ts";
 import type { Role, Snapshot } from "../core/model.ts";
-import type { Target } from "./queue.ts";
+import { toSendYourself, type Target } from "./queue.ts";
 import { counted } from "./words.ts";
 
 export type Event = {
@@ -111,7 +111,7 @@ export function progress({ activity, deliveries, jobs, outbox, prospects }: Pick
   return {
     found: prospects.filter(row => recent(row.firstSeen)).length + jobs.filter(job => job.matches.length && recent(job.firstSeen)).length,
     read: done("researcher"), drafted: done("writer"), checked: done("reviewer"),
-    waiting: outbox.filter(item => item.state === "waiting").length,
+    waiting: outbox.filter(item => item.state === "waiting").length + toSendYourself(prospects).length,
     // Fewer than the used sends: a failed or unconfirmed one uses a send as well.
     sent: deliveries.filter(row => row.key.startsWith("outreach-") && (row.status === "confirmed" || row.status === "simulated") && recent(row.at)).length,
     replied: prospects.filter(row => recent(row.reply?.at)).length +

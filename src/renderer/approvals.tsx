@@ -25,7 +25,7 @@ function Tick({ item }: { item: OutboxItem }) {
   </>;
 }
 
-function SignalReason({ id }: { id: string }) {
+export function SignalReason({ id }: { id: string }) {
   const { run } = useActions();
   const signal = useData(data => data.prospects.find(row => row.id === id)?.signal);
   const demo = useData(data => data.demo);
@@ -83,7 +83,7 @@ function AddressForm() {
   return <form className="stack" onSubmit={event => void save(event)}>
     <label>Your postal address<input name="address" autoComplete="street-address" required maxLength={200} value={value}
       placeholder="Street, city, country" onChange={event => addresses.hold("address", event.target.value || undefined)}/>
-      <small>Laws on sales email ask for it. It appears below your name in every email to a new client.</small></label>
+      <small>Laws on sales email ask for it. It appears below your name in every email to a new client. Until then, Kite prepares messages that you send yourself, and companies it could email wait.</small></label>
     <button className="button self" disabled={!!busy || !value.trim()}>Save address</button>
     {busy && <small>You can save when Kite finishes the current task. Your text stays here.</small>}
   </form>;

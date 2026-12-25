@@ -402,6 +402,7 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
       name: "candidate.pdf", mimeType: "application/pdf", buffer: samplePDF(),
     });
     await page.getByText("candidate.pdf", { exact: true }).waitFor();
+    await button(page, "Jobs").click();
     await button(page, "Scan now").click();
     await page.getByText("Scan finished", { exact: true }).waitFor();
     await openProject(page);
@@ -538,6 +539,40 @@ test("the approval works by keyboard, and what is typed during a save stays", as
   });
 });
 
+test("a message to send yourself is copied, marked as sent, taken back and dismissed on Today", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    page.on("dialog", dialog => void dialog.accept());
+    const client = () => page.evaluate(async () => (await window.kite.snapshot()).prospects.find(row => row.company === "Dune Ledger"));
+    const waiting = async () => Number(await page.locator("nav .badge").innerText());
+    await page.getByRole("heading", { name: "Ready to send yourself" }).waitFor();
+    const before = await waiting();
+    const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Dune Ledger" }) });
+    await card.getByText("duneledger.example.test/contact").waitFor();
+    // Exercise the copy action without changing the machine's clipboard.
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+      value: { writeText: async (value: string) => { document.body.dataset.copied = value; } },
+    }));
+    await button(card, "Copy message to Dune Ledger").click();
+    await page.getByText("Message copied").waitFor();
+    assert.equal(await page.evaluate(() => document.body.dataset.copied), (await client())?.draft?.body);
+
+    await button(card, "I sent it to Dune Ledger").press("Enter");
+    const undo = button(card, "Undo: I didn’t send it to Dune Ledger");
+    await undo.and(page.locator(":focus")).waitFor();
+    assert.equal((await client())?.stage, "contacted");
+    assert.equal(await waiting(), before - 1);
+    assert.equal(await page.evaluate(async () => (await window.kite.snapshot()).sentToday), 0);
+    await undo.press("Enter");
+    await button(card, "Copy message to Dune Ledger").and(page.locator(":focus")).waitFor();
+    assert.equal((await client())?.stage, "ready");
+    await button(card, "Not a fit: Dune Ledger").click();
+    await page.getByText("Marked as not a fit").waitFor();
+    assert.equal(await card.count(), 0);
+    assert.equal((await client())?.stage, "closed");
+  });
+});
+
 test("pause everything, keep unsaved instructions for the scout and speak to the recruiter", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
@@ -648,7 +683,8 @@ echo "Logged in using ChatGPT"
     await app.evaluate(({ powerMonitor }) => { powerMonitor.emit("resume"); });
     const pending = await page.evaluate(() => window.kite.snapshot());
     assert.deepEqual(pending.providers.map(p => [p.ready, p.checking]), [[false, true], [false, true]]);
-    await button(page, "Connections").click();
+    await page.getByText(/^Checking Codex…$/).waitFor({ timeout: 3000 });
+    await openYou(page, "Accounts and limits");
     await page.getByText("Checking…", { exact: true }).first().waitFor({ timeout: 3000 });
     for (const [width, height] of [[820, 620], [1320, 890]] as const) {
       await page.setViewportSize({ width, height });

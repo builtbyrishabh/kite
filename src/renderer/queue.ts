@@ -5,6 +5,7 @@ import type { JobTab, Page } from "./ui.tsx";
 import { counted } from "./words.ts";
 
 type Item = Snapshot["outbox"][number];
+export type Message = Prospect & Required<Pick<Prospect, "draft">>;
 export type Target = { job: Opportunity; tab?: JobTab } | { client: string } | { page: Page; view?: string };
 // Something only the user can do. The button opens the place where they do it.
 export type Task = { key: string; name: string; title: string; copy: string; at?: number; label: string; target: Target };
@@ -169,6 +170,13 @@ function byHand({ discovery, jobs, outbox, outreach }: Work, now: number): Task[
   return tasks;
 }
 
+export const hasMessage = (prospect: Prospect): prospect is Message => !!prospect.draft;
+
+// Messages to companies that Kite may not email. The user sends these, oldest first.
+export function toSendYourself(prospects: Prospect[]) {
+  return prospects.filter(row => row.stage === "ready").filter(hasMessage).sort((a, b) => a.draft.at - b.draft.at);
+}
+
 // Everything that waits for the user, most urgent first.
 export function needsYou(work: Work, now: number) {
   const outbox = new Map(work.outbox.map(item => [item.id, item]));
@@ -178,7 +186,8 @@ export function needsYou(work: Work, now: number) {
   const emails = waiting.filter(item => item.kind !== "reply");
   const replies = people(work, outbox);
   const tasks = [...questions(work, now), ...byHand(work, now)];
+  const messages = toSendYourself(work.prospects);
   const setup = missing(work);
-  const count = waiting.length + replies.length + tasks.length + Number(setup.address || setup.mailbox);
-  return { answers, replies, emails, tasks, setup, count };
+  const count = waiting.length + messages.length + replies.length + tasks.length + Number(setup.address || setup.mailbox);
+  return { answers, replies, emails, messages, tasks, setup, count };
 }

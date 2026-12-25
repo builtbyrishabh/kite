@@ -66,6 +66,19 @@ test("a reply waits for the user until someone answers it", () => {
   assert.deepEqual(queue.answers.map(item => item.id), ["a1"]);
 });
 
+test("a message to send yourself waits after the emails until it is sent or dismissed", () => {
+  const draft = { subject: "Runs", body: "Hello", at: now };
+  const prospects = [
+    client("late", { draft }), client("early", { draft: { ...draft, at: now - hour } }), client("emailed", { outgoing: "e1" }),
+    client("sent", { stage: "contacted", draft }), client("dismissed", { stage: "closed", draft }),
+  ];
+  const outbox = [email("e1")];
+  const queue = needsYou(work({ prospects, outbox }), now);
+  assert.deepEqual(queue.messages.map(row => row.id), ["early", "late"]);
+  assert.equal(queue.count, 3);
+  assert.equal(progress({ activity: [], deliveries: [], jobs: [], outbox, prospects }, now).waiting, 3);
+});
+
 test("a writer's question stays during a scan and disappears while the writer works on it", () => {
   const request = { cv: false, letter: true, format: "standard" as const, brief: "", fact: "", questions: [] };
   const jobs = [job("Northstar", { hold: { request, question: "Which team did you lead?" } })];
