@@ -586,7 +586,7 @@ test("an unconfirmed send pauses new sends for one hour across restarts", async 
   assert.equal(f.sent.length, 1);
 });
 
-test("removing a skill referenced in approved copy returns the message for editing", async t => {
+for (const followUp of [false, true]) test(`claim checks removed skills before a ${followUp ? "follow-up" : "first email"}`, async t => {
   const f = setup(t);
   const settings = f.app.snapshot().settings;
   f.store.configure({ ...settings, profile: { ...settings.profile, skills: [...settings.profile.skills, "Tool.io"] } });
@@ -596,12 +596,18 @@ test("removing a skill referenced in approved copy returns the message for editi
     return { ...item, messages, review: { ...item.review!, fingerprint: outgoingFingerprint({ ...item, messages }, "emulator") } };
   });
   await f.approve({ id, fingerprint: f.app.snapshot().outbox[0]!.fingerprint });
-  await f.app.act({ type: "configure", settings });
-  const item = f.app.snapshot().outbox[0]!;
-  assert.equal(item.state, "waiting");
-  assert.match(item.problem ?? "", /Tool.io/);
+  if (followUp) {
+    await f.app.tick();
+    f.advance(4);
+  }
+  assert.deepEqual(await f.app.act({ type: "configure", settings }), {});
+  assert.equal(f.app.snapshot().outbox[0]?.state, followUp ? "active" : "approved");
   await f.app.tick();
-  assert.deepEqual(f.sent, []);
+  const item = f.app.snapshot().outbox[0]!;
+  assert.equal(item.state, followUp ? "stopped" : "waiting");
+  assert.match(item.problem ?? "", /Tool\.io/);
+  assert.equal(f.sent.length, followUp ? 1 : 0);
+  assert.equal(f.app.snapshot().deliveries.length, followUp ? 1 : 0);
 });
 
 test("consumer ISP mailboxes cannot suppress unrelated subscribers", () => {
@@ -631,4 +637,54 @@ test("HTTP refusals retain approval and release every claim until retry", async 
     await f.app.tick();
     assert.equal(f.sent.length, 2);
   }
+});
+
+test("repeated delivery delays log once per reason and still advance the retry time", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  let reason = "Offline";
+  let calls = 0;
+  f.mail.sendOutreach = async () => { calls++; throw new MailNotSent(reason, 900_000); };
+  for (let i = 0; i < 40; i++) {
+    await f.app.tick();
+    f.advance(1 / 96);
+  }
+  reason = "Rate limited";
+  await f.app.tick();
+  assert.equal(calls, 41);
+  const rows = f.app.snapshot().activity.filter(row => row.title === "Email delayed");
+  assert.equal(rows.length, 2);
+  assert.match(rows[0]!.detail, /Rate limited/);
+  assert.equal(f.app.snapshot().outbox[0]?.retryAt, 100 * day + 41 * 900_000);
+});
+
+test("the daily limit does not delay a follow-up scheduled days from now", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  for (let i = 0; i < 4; i++) f.store.claimOutreach("group-" + i, "Group", 100 * day, 5);
+  const item = f.app.snapshot().outbox[0]!;
+  assert.equal(item.state, "active");
+  assert.equal(item.problem, undefined);
+  assert.equal(item.retryAt, undefined);
+});
+
+test("closing aborts a thread read and prevents subsequent claims even on another tick", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  f.advance(4);
+  await f.approve(f.add("next@other.test"));
+  const started = Promise.withResolvers<AbortSignal>();
+  f.mail.readThread = async (_, signal) => {
+    started.resolve(signal);
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+  };
+  const tick = f.app.tick();
+  const signal = await started.promise;
+  await f.app.close();
+  assert.ok(signal.aborted);
+  await tick;
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
 });

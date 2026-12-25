@@ -65,3 +65,11 @@ test("contact-shaped text needs an exact source even in otherwise ordinary prose
   assert.ok(safeOutgoingText("I use ASP.NET and asyncio.TaskGroup."));
   assert.ok(safeOutgoingText("I maintain README.md, server.py, app.rs and deploy.sh."));
 });
+
+test("parenthesized dates, grouped counts, code references and decimals are not contacts", () => {
+  for (const text of ["(2024-2025)", "(2026-12-01)", "Node.js/Express", "Next.js:", "main.py:120",
+    "0.0000012", "(10.000.000 rows)"]) assert.ok(safeOutgoingText(text), text);
+  for (const text of ["+49 (0)30 1234567", "acme.io/contact", "https://example.js/demo", "test@acme.io",
+    "020 7946 0123", "(212) 555-0123"]) assert.equal(safeOutgoingText(text), false, text);
+  for (const skill of ["socket.io", "java.io"]) assert.ok(safeOutgoingText(skill, skill));
+});

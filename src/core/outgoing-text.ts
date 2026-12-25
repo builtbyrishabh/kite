@@ -19,8 +19,9 @@ const link = /(?:(?<![\w+.-])[a-z][\w+.-]*:\/\/|(?:mailto|tel|sms|data|javascrip
 const emailOrHandle = /(?<![\w.+-])[\w.+-]*@[\p{L}\p{N}_.+-]+/u;
 const domain = /(?<![\p{L}\p{N}.-])(?:[*`]{0,2}[\p{L}\p{N}-]+[*`]{0,2}\s*\.){1,12}(?:\p{L}{2,}|xn--[\w-]+)(?:[\/:?#][^\s<>]*)?/u;
 const webEnding = /\.(?:com|net|org|io|co|ai|app|dev|me|info|xyz|link|site|shop|ly|gg|us|uk|ca|au|in|de|fr|it|es|nl|br|mx|cn|jp|kr|ru|pl|se|ch|nz|sg|za|ie|eu)$/;
+const codeReference = /^[^\/:?#]+\.(?:[cm]?[jt]sx?|py|rs|sh|java|cpp|css|html)(?:\/\w+|:\d*)[.!?]?$/i;
 const ipv4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
-const phone = /(?:\+\d|\(\d|\b0)(?:[ ().\/\p{Pd}]*\d){6,}|\b\d{3}[ .\/\p{Pd}]\d{3}[ .\/\p{Pd}]\d{4}\b/u;
+const phone = /(?:\+\d|\(\d|(?<!\d\.)\b0(?=\d))(?:[ ().\/\p{Pd}]*\d){6,}|\b\d{3}[ .\/\p{Pd}]\d{3}[ .\/\p{Pd}]\d{4}\b/u;
 const contact = new RegExp([link.source, emailOrHandle.source, ipv4.source, phone.source,
   "(?<domain>" + domain.source + ")"].join("|"), "giu");
 const dateOrThousands = /^(?:\d{4}[-–/]\d{4}|\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{1,2}[-/.]\d{1,2}[-/.]\d{4}|\d{1,3}(?:[ .]\d{3})+)$/;
@@ -30,8 +31,8 @@ function contacts(text: string) {
   const tokens: string[] = [];
   for (const match of plain.matchAll(contact)) {
     const token = match[0].replace(/[.,!?;)]+$/, "");
-    if (match.groups?.domain && !/[\/:?#]/.test(token) && !webEnding.test(token)) continue;
-    if (ipv4.test(token) || !dateOrThousands.test(token)) tokens.push(token);
+    if (match.groups?.domain && (codeReference.test(token) || (!/[\/:?#]/.test(token) && !webEnding.test(token)))) continue;
+    if (ipv4.test(token) || !dateOrThousands.test(token.replace(/^\(/, ""))) tokens.push(token);
   }
   return tokens;
 }

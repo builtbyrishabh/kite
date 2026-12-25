@@ -649,3 +649,28 @@ test("a snapshot loads all openings once for twenty waiting applications", async
   assert.equal(result.outbox.filter(row => row.canApprove).length, 20);
   assert.equal(list.mock.calls.filter(call => call.arguments[0] === "opportunities").length, 1);
 });
+
+test("quitting waits for a dispatched application to save its receipt before restart", async t => {
+  const f = await setup(t);
+  await f.refresh();
+  await f.approve();
+  const started = Promise.withResolvers<void>();
+  const receipt = Promise.withResolvers<{ id: string; threadId: string }>();
+  f.mail.sendOutreach = async () => { started.resolve(); return receipt.promise; };
+  const tick = f.app.tick();
+  await started.promise;
+  let closed = false;
+  const closing = f.app.close().then(() => { closed = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(closed, false);
+  receipt.resolve({ id: "late", threadId: "abc" });
+  await closing;
+  f.restart();
+  await tick;
+  assert.equal(f.job().stage, "applied");
+  assert.equal(f.job().sentThread?.id, "abc");
+  const { outbox, deliveries } = f.app.snapshot();
+  assert.equal(outbox[0]?.state, "done");
+  assert.equal(outbox[0]?.sent[0]?.id, "late");
+  assert.deepEqual(deliveries.map(row => row.status), ["confirmed"]);
+});
