@@ -1,6 +1,6 @@
 import { readJson } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
-import type { JobSource, Listing } from "../../core/ports.ts";
+import { SourceError, type JobSource, type Listing } from "../../core/ports.ts";
 
 export type Transport = (url: string, options: RequestInit) => Promise<Response>;
 export type GetJson = (url: string) => Promise<unknown>;
@@ -19,6 +19,28 @@ export function retryAfter(headers: Headers, now: number) {
   const retry = headers.get("retry-after") ?? "";
   const date = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry);
   return Number.isFinite(date) && date > now ? date : now + 60_000;
+}
+
+// One request to a service that the user set up. Errors name the service and never repeat what it answered.
+// "inspect" sees every response first. It can note a pause and say what a failed status means.
+export async function ask(name: string, transport: Transport, url: string, options: RequestInit & { signal: AbortSignal },
+  inspect: (response: Response) => string | undefined): Promise<unknown> {
+  const { signal } = options;
+  const response = await transport(url, { ...options, credentials: "omit", redirect: "error", cache: "no-store" }).catch(() => {
+    signal.throwIfAborted();
+    throw new SourceError(`Could not reach ${name}. Check your connection.`);
+  });
+  const problem = inspect(response);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => {});
+    throw new SourceError(problem ?? `${name} returned HTTP ${response.status}.`);
+  }
+  const data = await readJson(response).catch(() => {
+    signal.throwIfAborted();
+    throw new SourceError(`Could not read ${name}’s response. Try again later.`);
+  });
+  signal.throwIfAborted();
+  return data;
 }
 
 // One instance per feed. A manual refresh reuses the most recent successful poll.

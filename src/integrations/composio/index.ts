@@ -219,6 +219,16 @@ export function createComposio(options?: Options): MailAdapter {
   const live = config.data;
   const { apiKey, userId, connectedAccountId } = live ?? account;
 
+  function post(url: string, body: object, signal: AbortSignal) {
+    return new Request(url, { method: "POST", redirect: "error", signal,
+      headers: { "content-type": "application/json", "x-api-key": apiKey }, body: JSON.stringify(body) });
+  }
+
+  function toolRequest(tool: string, args: object, signal: AbortSignal) {
+    return post(endpoint + tool, { version, user_id: userId, connected_account_id: connectedAccountId,
+      arguments: { ...args, user_id: "me" } }, signal);
+  }
+
   function requestData(request: Request): Promise<unknown> {
     return withDeadline(request.signal, async () => {
       const response = await (live ? fetch(request) : emulate(request)).catch(error => {
@@ -251,14 +261,10 @@ export function createComposio(options?: Options): MailAdapter {
   async function upload(file: MailPdf, tool: string, signal: AbortSignal) {
     const mimetype = "application/pdf";
     if (!live) return { name: file.name, mimetype, s3key: "demo-" + crypto.randomUUID() };
-    const data = await requestData(new Request("https://backend.composio.dev/api/v3/files/upload/request", {
-      method: "POST", redirect: "error", signal,
-      headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({
-        toolkit_slug: "gmail", tool_slug: tool, filename: file.name, mimetype,
-        md5: createHash("md5").update(file.bytes).digest("hex"),
-      }),
-    }));
+    const data = await requestData(post("https://backend.composio.dev/api/v3/files/upload/request", {
+      toolkit_slug: "gmail", tool_slug: tool, filename: file.name, mimetype,
+      md5: createHash("md5").update(file.bytes).digest("hex"),
+    }, signal));
     const slot = z.object({ key: content, new_presigned_url: z.url() }).parse(data);
     const target = new URL(slot.new_presigned_url);
     if (target.protocol !== "https:" || target.username || target.password || target.port ||
@@ -304,26 +310,15 @@ export function createComposio(options?: Options): MailAdapter {
       }
     }
 
-    const request = new Request(endpoint + tool, {
-      method: "POST",
-      redirect: "error",
-      signal: action === "outreach" || replying ? AbortSignal.timeout(20_000) : AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-      headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({
-        version,
-        user_id: userId,
-        connected_account_id: connectedAccountId,
-        arguments: {
-          user_id: "me",
-          recipient_email: mail.data.to,
-          ...(replying ? { thread_id: action.thread, message_body: mail.data.body }
-            : { subject: mail.data.subject, body: mail.data.body }),
-          ...(attachment.length ? { attachment } : {}),
-          is_html: false,
-          include_signature: false,
-        },
-      }),
-    });
+    const timeout = AbortSignal.timeout(20_000);
+    const request = toolRequest(tool, {
+      recipient_email: mail.data.to,
+      ...(replying ? { thread_id: action.thread, message_body: mail.data.body }
+        : { subject: mail.data.subject, body: mail.data.body }),
+      ...(attachment.length ? { attachment } : {}),
+      is_html: false,
+      include_signature: false,
+    }, action === "outreach" || replying ? timeout : AbortSignal.any([signal, timeout]));
 
     // Never retry a write. An interrupted request may already have reached Gmail.
     try {
@@ -339,13 +334,7 @@ export function createComposio(options?: Options): MailAdapter {
 
   async function query(action: string, args: Record<string, string | boolean | number>, signal: AbortSignal) {
     signal.throwIfAborted();
-    const request = new Request(endpoint + action, {
-      method: "POST", redirect: "error", signal,
-      headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({ version, user_id: userId, connected_account_id: connectedAccountId,
-        arguments: { ...args, user_id: "me" } }),
-    });
-    return toolData(await requestData(request));
+    return toolData(await requestData(toolRequest(action, args, signal)));
   }
 
   async function messages(action: typeof read | "GMAIL_FETCH_EMAILS",
