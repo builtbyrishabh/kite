@@ -69,6 +69,19 @@ test("existing workspaces inherit the writer subscription without expanding acce
   assert.equal(readSettings(settings).agents.cv.provider, cv.provider);
 });
 
+test("Team shows each writer in turn for a combined letter and CV", async t => {
+  const active: string[] = [];
+  const f = setup(t, { changed() {
+    const { writer, cv } = f.state.team;
+    if (writer.now) active.push("writer");
+    if (cv.now) active.push("cv");
+  } });
+  await f.act({ type: "scan" });
+  await f.act({ type: "prepareMaterials", id: f.state.jobs[0]!.id,
+    request: { letter: true, cv: true, brief: "", questions: [] } });
+  assert.deepEqual(active, ["writer", "cv"]);
+});
+
 test("a manual application persists independently of search, email and the base résumé", async t => {
   const outputs: string[] = [];
   const f = setup(t, {

@@ -725,10 +725,8 @@ export class Kite {
       const prepareIntro = cmd.type === "prepareMaterials" && cmd.includeIntro && !job.introduction && approach(job).directAllowed;
       if (cmd.type === "prepareMaterials") {
         const writing = cmd.request.letter || cmd.request.questions.length > 0;
-        // Combined requests report progress as text without identifying the active writer.
-        const role = !cmd.request.cv ? "writer" : writing ? undefined : "cv";
         try {
-          job.materials = await prepareMaterials(job, cmd.request, settings, agents, signal, text => this.#progress(text, role), cmd.keep);
+          job.materials = await prepareMaterials(job, cmd.request, settings, agents, signal, (text, role) => this.#progress(text, role), cmd.keep);
           delete job.hold;
           if (prepareIntro) job.introPending = true;
         } catch (error) {
