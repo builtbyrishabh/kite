@@ -1,26 +1,28 @@
+import { useMemo } from "react";
 import { CirclePause, CirclePlay, RefreshCw, TriangleAlert } from "lucide-react";
-import { roles, type Role } from "../core/model.ts";
-import { dailySends, nextSend } from "./queue.ts";
+import { roles } from "../core/model.ts";
+import { dailySends, nextSend, signedOut } from "./queue.ts";
 import { moment, useActions } from "./ui.tsx";
 import { useData } from "./workspace.ts";
 import "./status.css";
 
 const signIn: Record<string, string> = { claude: "claude auth login", codex: "codex login" };
 
+export function useSignedOut() {
+  const providers = useData(data => data.providers);
+  const settings = useData(data => data.settings);
+  return useMemo(() => signedOut({ providers, settings }), [providers, settings]);
+}
+
 // Stays until the CLI works again. A toast is gone before anyone can act on it.
 function MissingAgents() {
   const { run } = useActions();
-  const agents = useData(data => data.settings.agents);
-  const providers = useData(data => data.providers);
   const busy = useData(data => data.busy);
-  const names = Object.keys(roles) as Role[];
-  return providers.map(provider => {
-    const waiting = names.filter(role => agents[role].provider === provider.id && agents[role].autonomy !== "off");
-    if (provider.ready || !waiting.length) return null;
-    const command = signIn[provider.id];
-    return <div className="missing-agent" key={provider.id}>
+  return useSignedOut().map(({ id, message, waiting }) => {
+    const command = signIn[id];
+    return <div className="missing-agent" key={id}>
       <TriangleAlert size={17} aria-hidden/>
-      <div className="grow"><p><strong>{provider.message}</strong></p>
+      <div className="grow"><p><strong>{message}</strong></p>
         <p>{command && <>To sign in, run <code>{command}</code> in a terminal. </>}Until then these can’t work: {waiting.map(role => roles[role].name).join(", ")}.</p></div>
       <button className="button" disabled={!!busy} onClick={() => void run({ type: "providers" })}><RefreshCw size={14} aria-hidden/>Check again</button>
     </div>;

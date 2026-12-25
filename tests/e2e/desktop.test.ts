@@ -37,7 +37,7 @@ function workspace(t: TestContext) {
       page.on("request", request => {
         if (/^https?:/.test(request.url())) errors.push("Unexpected network request");
       });
-      await page.getByRole("heading", { name: "Needs you" }).waitFor();
+      await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
       const archive = join(directory, "application.zip");
       await app.evaluate(({ session }, path) => {
         session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path));
@@ -254,7 +254,7 @@ test("resume a paused brief after relaunch and keep the clarification out of Pro
     await page.getByText("Documents reviewed", { exact: true }).waitFor();
     assert.ok((await page.getByLabel("Letter body").inputValue()).includes(fact));
     await page.getByRole("button", { name: /^Today/ }).click();
-    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
     assert.equal(await question.count(), 0);
     await button(page, "Alex").click();
     assert.equal(await page.evaluate(() => [...document.querySelectorAll("textarea")].some(row => row.value.includes("missing exception"))), false);
@@ -437,15 +437,17 @@ test("pause everything, keep unsaved instructions for the scout and speak to the
     await button(page, "Pause everything").waitFor();
     assert.equal((await state()).paused, false);
 
+    const scout = page.getByRole("article").filter({ has: page.getByRole("heading", { name: "Scout" }) });
+    const instructions = scout.getByLabel("Custom instructions");
     await page.getByRole("button", { name: /Scout found/ }).click();
-    await page.getByLabel("Custom instructions").fill("Check for timezone overlap.");
-    await page.getByLabel("Autonomy").selectOption("manual");
+    await instructions.fill("Check for timezone overlap.");
+    await scout.getByLabel("Autonomy").selectOption("manual");
     await page.getByRole("button", { name: /^Today/ }).click();
-    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
     assert.notEqual((await state()).nextScan, null);
     await button(page, "Team").click();
-    await page.getByText("Scout settings").click();
-    assert.equal(await page.getByLabel("Custom instructions").inputValue(), "Check for timezone overlap.");
+    await scout.getByText("Scout settings").click();
+    assert.equal(await instructions.inputValue(), "Check for timezone overlap.");
     await button(page, "Save Scout").click();
     await page.getByText("Scout updated").waitFor();
     const saved = await state();
@@ -522,7 +524,7 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     assert.equal(await page.getByLabel("How you describe your work").inputValue(), "User Experience Designer");
     assert.equal(await skills.inputValue(), "Design systems, Figma, UX research");
     await button(page, "Explore with sample data").click();
-    await page.getByRole("heading", { name: "Needs you" }).waitFor();
+    await page.getByRole("heading", { name: "Needs you", exact: true }).waitFor();
     await openJob(page, "Cirrus Studio");
     await button(page, "Save opportunity").click();
     await button(page, "Remove from saved").waitFor();
