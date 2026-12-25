@@ -183,7 +183,6 @@ function createProvider(cli: Cli, timeout: number, checkTimeout: number): AgentP
       if (refused) throw refused; // Without waiting for the other check, which may hang
       return output;
     };
-    // Kite waits for this at launch, so both run at once.
     const checks = [check(cli.loginArgs), cli.helpArgs && check(cli.helpArgs)] as const;
     const [login, help] = await Promise.all(checks).catch(async (error: unknown) => {
       stop.abort();
@@ -198,9 +197,9 @@ function createProvider(cli: Cli, timeout: number, checkTimeout: number): AgentP
   return {
     id,
     name,
-    async status() {
+    async status(signal) {
       try {
-        await inWorkspace(name, authenticate);
+        await inWorkspace(name, cwd => authenticate(cwd, signal));
         return { ready: true, message: `${name} · Subscription connected` };
       } catch (error) {
         return { ready: false, message: error instanceof AgentError ? error.message : `${name} unavailable` };

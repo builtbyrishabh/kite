@@ -5,16 +5,16 @@ import type { Settings } from "../model.ts";
 import type { Prospect } from "./model.ts";
 
 export const day = 86_400_000;
-const signalDays = 45;
+export const signalDays = 45;
 
-export function siteHost(url: string) {
-  return new URL(url).hostname.replace(/^www\./, "").replace(/\.$/, "");
-}
+// Usual parts of one company's website. Any other subdomain can belong to a customer of the domain above it.
+const section = /^(?:www\d?|about|app|blog|careers?|demo|docs?|get|help|hire|hiring|home|info|jobs|news|shop|store|support|try|cs|da|de|en|es|fi|fr|it|ja|ko|nb|nl|no|pl|pt|sv|zh|ca|eu|uk|us)\.(?!(?:ac|co|com|edu|gov|ltd|net|or|org|plc)\.[a-z]{2}$)(?=[^.]+\.)/;
 
-// Kite has no public suffix list. These shared endings never belong to one company.
-export function siteDomains(host: string) {
-  const parent = host.slice(host.indexOf(".") + 1);
-  return !parent.includes(".") || /^(?:ac|co|com|edu|gov|ltd|net|or|org|plc)\.[a-z]{2}$/.test(parent) ? [host] : [host, parent];
+// The company's own domain. It identifies the company, and only a mailbox on it counts.
+export function companyDomain(url: string) {
+  let host = new URL(url).hostname.replace(/\.$/, "");
+  while (section.test(host)) host = host.replace(section, "");
+  return host;
 }
 
 const generalWords = new Set(["about", "build", "business", "companies", "company", "create", "services", "teams", "their", "tools", "with", "work"]);
@@ -49,7 +49,7 @@ const isTopic = (topic: RegExp, text: string, url: string) =>
 
 export function pagesToRead(home: SitePage) {
   const chosen = new Set<string>();
-  const links = home.links.filter(link => siteHost(link.url) === siteHost(home.url)).map(({ text, url }) => ({ text, url: url.split("#")[0]! }))
+  const links = home.links.filter(link => companyDomain(link.url) === companyDomain(home.url)).map(({ text, url }) => ({ text, url: url.split("#")[0]! }))
     .filter(({ url }) => new URL(url).pathname !== new URL(home.url).pathname)
     .sort((a, b) => a.url.length - b.url.length);
   for (const topic of topics) {
@@ -59,56 +59,82 @@ export function pagesToRead(home: SitePage) {
   return [...chosen].slice(0, 4);
 }
 
-// A privacy policy promises customers "we never send unsolicited email". Only a notice to senders counts.
+// Only a notice to senders counts. Many companies promise their own customers "we never send marketing emails".
+const salesMessage = String.raw`(?:(?:unsolicited|cold|commercial|marketing|promotional|sales|advertising)[ -](?:\w+ )?(?:approaches|e-?mails?|enquiries|inquiries|mail|messages?|offers?|outreach|pitch(?:es)?|proposals?|solicitations?)|cold[ -]call(?:s|ing)?|unsolicited)`;
 const refusals = [
-  /\bno (?:soliciting|solicitors?|(?:sales )?solicitations?|cold (?:calls?|calling|e-?mails?|outreach|pitches)|sales (?:e-?mails?|pitches|inquiries|enquiries))\b/i,
-  /(?<!\bsend(?: you)?(?: any)? )\bunsolicited (?:commercial |sales |marketing |business )*(?:e-?mails?|mail|messages?|offers?|proposals?|pitches|inquiries|enquiries|solicitations?|sales|marketing|advertising|communications?|contact|approaches)\b/i,
-  /(?<!\bwe )\b(?:do not|don['’]t|please avoid) (?:solicit|pitch|cold[- ](?:call|e-?mail)|sell to|market to|send (?:us )?(?:any )?unsolicited)\b/i,
-  /\bnot for (?:sales|marketing|solicitations?|advertising)\b/i,
-  // France, Finland and Norway
+  new RegExp(String.raw`(?<!\b(?:we|you)(?:['’]ll| will)? )\b(?:no|not|don['’]t|never|avoid|refrain)\b(?! hesitate)[^\n.!?]{0,60}?\b` + salesMessage + String.raw`\b`, "i"),
+  new RegExp(String.raw`\b(?:not|don['’]t|never|cannot|can['’]t) (?:accept|answer|consider|read|reply to|respond to|want|welcome)\b[^\n.!?]{0,40}?\b(?:` + salesMessage + String.raw`|solicitations?)\b`, "i"),
+  new RegExp(String.raw`\b(?:` + salesMessage + String.raw`|solicitations?)\b[^\n.!?]{0,40}\b(?:(?:not|never) (?:be )?(?:accepted|answered|considered|permitted|read|welcome)|deleted|ignored|prohibited|unwelcome)\b`, "i"),
+  /(?<!\bwe )\b(?:do not|don['’]t|never) (?:solicit|cold[- ](?:call|e-?mail)|(?:pitch|spam) us|(?:market|sell) to)\b|\bno (?:\w+ )?(?:soliciting|solicitors?|solicitations?)\b|\bnot for (?:advertising|marketing|sales|solicitations?)\b/i,
+  // France and Norway
   /\b(?:pas de|aucune?) (?:d[ée]marchage|prospection|sollicitations?)\b|\bd[ée]marchage (?:commercial )?(?:interdit|refus[ée])/i,
-  /\bei (?:suora)?(?:markkinointia|mainoksia)\b|\bsuoramarkkinointi(?:kielto| kielletty)/i,
   /\b(?:ikke|ingen) (?:u[øo]nsket |uoppfordret )?(?:reklame|markedsf[øo]ring|salgshenvendelser)\b/i,
 ];
 
 export function refusesSales(text: string) {
-  const line = text.replace(/\s+/g, " ");
-  return refusals.some(pattern => pattern.test(line));
+  return refusals.some(pattern => pattern.test(text));
 }
 
 function escaped(text: string) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const legalForm = /(?:[,\s]+\(?(?:inc|incorporated|corp|corporation|llc|llp|ltd|limited|plc|pvt|private|gmbh|oyj?|asa?|sas|sarl)\b\.?\)?)+$/i;
+const form = String.raw`(?:[,\s]+\(?(?:inc|incorporated|corp|corporation|co|llc|llp|ltd|limited|plc|pvt|private|gmbh|oyj?|asa?|sas|sarl)\b\.?\)?)`;
+const legalForm = new RegExp(form + "+$", "i");
 
-function plainLetters(text: string) {
-  return text.normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("&", " and ").toLowerCase();
+function plain(text: string) {
+  return text.replace(/[™®℠]/g, "").normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("&", " and ").toLowerCase();
 }
 
-// A post can link to a stranger with a similar name, and the stranger's address looks just as similar.
-// So the pages must write the full name on one line, somewhere other than in an address.
-export function namesCompany({ id, company }: Pick<Prospect, "id" | "company">, pages: SitePage[]) {
-  if (company.toLowerCase() === id) return true; // The post gave no name besides the website itself
-  const letters = plainLetters(company.replace(legalForm, "")).match(/[\p{L}\p{N}]/gu);
-  if (!letters) return false;
-  const name = new RegExp(`(?<![\\p{L}\\p{N}])${letters.join("[^\\p{L}\\p{N}\\n]{0,5}")}(?![\\p{L}\\p{N}])`, "u");
-  const address = new RegExp(`(?<!\\S)\\S{1,64}@\\S+|\\bhttps?://\\S+|(?:www\\.)?${escaped(id)}`, "g");
-  return pages.some(page => name.test(plainLetters(page.title + "\n" + page.text).replace(address, "\n")));
+function letters(text: string) {
+  return plain(text).replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+// Matches the company's name in plain text, however it is spaced.
+function namePattern(company: string) {
+  return [...letters(company.replace(legalForm, ""))].join("[^\\p{L}\\p{N}\\n]{0,5}") + form + "*";
+}
+
+// A page can mention any company. It belongs to this one if the domain is the name, or if the name stands alone,
+// not as part of a longer one, in the title or where a website says who runs it.
+export function ownsWebsite({ id, company }: Pick<Prospect, "id" | "company">, pages: SitePage[]) {
+  const name = letters(company.replace(legalForm, ""));
+  if (!name) return false;
+  const label = letters(id.split(".")[0]!);
+  if (letters(id) === name || company.toLowerCase().endsWith("." + id) ||
+      [label, label.replace(/^(?:get|go|join|my|the|try|use)/, ""), label.replace(/(?:app|hq)$/, "")].includes(name)) return true;
+  const titles = pages[0]!.title.split(/\s*[|·•»:–—]\s*|\s+-\s+/).map(part => part.replace(/^welcome to /i, "").replace(legalForm, ""));
+  if (titles.some(part => letters(part) === name)) return true;
+  const mark = "(?:©|\\(c\\)|copyright)";
+  const own = new RegExp(`(?:(?:${mark}[\\s\\d.,|·•–-]{0,40}(?:present )?){1,3}(?:by )?|\\b(?:app|service|(?:web)?site) is (?:operated|owned|published|run) by )(?:the )?${namePattern(company)}\\s*(?=$|[.,;|·•–(-]|all rights)|^${namePattern(company)}\\s*${mark}`, "mu");
+  return pages.some(page => own.test(plain(page.text)));
+}
+
+const forSale = /\b(?:buy|purchase|acquire|make an offer (?:for|on)|interested in) this (?:domain|website)\b|\b(?:domain(?: name)?|[\w-]+\.[a-z]{2,}) (?:is|may be) (?:for sale|available for (?:purchase|sale)|parked)\b|\bdomain for sale\b|\bparked (?:domain|free|page)\b/i;
+
+export function isParked(pages: SitePage[]) {
+  return pages.some(({ title, text }) => forSale.test(title + "\n" + text));
 }
 
 const mailboxes = ["hello", "hi", "hey", "contact", "info", "sales", "team", "office", "mail", "founders", "partnerships", "business"];
 const departments = /^(?:abuse|accounts?|billing|careers?|help|hr|jobs|legal|media|no-?reply|press|privacy|security|support)$/;
 
+// Applicants write to an address on these pages.
+const hiring = /\b(?:careers?|hiring|jobs?|join[- ]us|vacanc(?:y|ies))\b/i;
+
+function isHiringPage({ url, title }: SitePage, id: string) {
+  const { hostname, pathname } = new URL(url);
+  return hiring.test(hostname.replace(id, "") + pathname.replaceAll("_", "-")) || (pathname !== "/" && hiring.test(title));
+}
+
 // Only an address that a page publishes, on the company's own domain, in a general mailbox. Everything else is for the user.
-export function chooseContact(host: string, pages: SitePage[]): { contact?: Prospect["contact"]; held?: string } {
-  const published = pages.flatMap(page => page.emails.map(to => ({ to, page: page.url })));
-  const domains = siteDomains(host);
+export function chooseContact(id: string, pages: SitePage[]): { contact?: Prospect["contact"]; held?: string } {
+  const published = pages.filter(page => !isHiringPage(page, id)).flatMap(page => page.emails.map(to => ({ to, page: page.url })));
   for (const box of mailboxes) {
-    const contact = published.find(({ to }) => domains.some(domain => to === box + "@" + domain));
+    const contact = published.find(({ to }) => to === box + "@" + id);
     if (contact) return { contact };
   }
-  const personal = published.find(({ to }) => domains.some(domain => to.endsWith("@" + domain)) && !departments.test(to.split("@")[0]!));
+  const personal = published.find(({ to }) => to.endsWith("@" + id) && !departments.test(to.split("@")[0]!));
   if (personal) {
     return { contact: { form: personal.page }, held: "This website only lists a person’s address. Open the page to write to them yourself." };
   }
@@ -125,12 +151,11 @@ const allowed = new Set([
   "NZ", // Unsolicited Electronic Messages Act 2007, s. 4, deemed consent
   "IE", // S.I. 336/2011, reg. 13(4), subscribers other than natural persons
   "FR", // CNIL guidance on commercial prospecting, general company addresses
-  "FI", // Act 917/2014, ss. 200 and 202, legal persons
   "NO", // Marketing Control Act, s. 15, which protects natural persons
   "GB", // PECR 2003, reg. 22, corporate subscribers only
 ]);
 
-const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+const alphabet = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 const english = new Intl.DisplayNames("en", { type: "region", fallback: "none" });
 // These names are also US places, people or everyday words.
 const ambiguous = new Set(["GE", "JE", "JO", "TD"]);
@@ -138,7 +163,7 @@ const ambiguous = new Set(["GE", "JE", "JO", "TD"]);
 // Every country by its English name and the name in its main language, such as Germany and Deutschland.
 let names: Map<string, string> | undefined;
 function countryNames() {
-  return names ??= new Map(letters.flatMap(a => letters.map(b => a + b)).flatMap(code => {
+  return names ??= new Map(alphabet.flatMap(a => alphabet.map(b => a + b)).flatMap(code => {
     const name = english.of(code);
     const locale = new Intl.Locale("und-" + code);
     if (!name || locale.region !== code || ambiguous.has(code)) return [];
@@ -149,48 +174,115 @@ function countryNames() {
 
 // Addresses and company registers often leave the country out.
 const countryMarks: [string, RegExp][] = [
-  ["US", /\bUSA\b|\bU\.S\.|(?:[,(]\s*|\b(?:the|in) )US\b|,\s*(?:CA|FL|NJ|NY|OH|OR|TX|UT)\b/],
+  ["US", /\bUSA\b|\bU\.S\.(?:A\.?)?|(?:[,(]\s*|\b(?:the|in) )US\b|,\s*(?:CA|FL|NJ|NY|OH|OR|TX|UT)\b/],
   // A German or Italian postcode can follow DE or IT, so a ZIP code needs a state that fits it.
   ["US", /,\s*(?:DE 19\d{3}|(?:A[KLRZ]|C[AOT]|DC|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|W[AIVY]) \d{5})(?:-\d{4})?\b/],
-  ["US", /\b(?:Arizona|California|Colorado|Delaware|Florida|Illinois|Massachusetts|Michigan|Minnesota|New Jersey|New York|North Carolina|Ohio|Oregon|Pennsylvania|Tennessee|Texas|Utah|Virginia|Washington)\b/],
+  ["US", /\b(?:Arizona|California|Colorado|Delaware|Florida|Illinois|Massachusetts|Michigan|Minnesota|New Jersey|New York(?: City)?|North Carolina|Ohio|Oregon|Pennsylvania|Tennessee|Texas|Utah|Virginia|Washington)\b/],
   ["CA", /\b[A-Z]\d[A-Z] ?\d[A-Z]\d\b|,\s*(?:AB|BC|ON|QC)\b|\b(?:Alberta|British Columbia|Ontario|Qu[eé]bec)\b/],
-  ["GB", /\bU\.K\.|(?:[,(]\s*|\b(?:the|in) )UK\b|\b(?:England|Scotland|(?<!South )Wales|Northern Ireland)\b|\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b/],
+  ["GB", /\bU\.K\.|(?:[,(]\s*|\b(?:the|in) )UK\b|\b(?:England(?: (?:and|&) Wales)?|Scotland|(?<!South )Wales|Northern Ireland)\b|\b[A-Z]{1,2}\d[A-Z\d]? \d[A-Z]{2}\b/],
+  ["IE", /\b[AC-FHKNPRTV-Y]\d[\dW] [AC-FHKNPRTV-Y\d]{4}\b/],
   ["NZ", /\bNZBN\b|,\s*NZ\b/],
-  ["FR", /\b(?:SIREN|SIRET|SARL)\b|\bRCS [A-Z]/],
-  ["FI", /\bY-tunnus\b|\bOyj?\b/],
+  ["FR", /\b(?:SIREN|SIRET)\b|\bRCS (?!Lux)[A-Z]/],
   ["NO", /\bOrg\.? ?nr\b.{0,20}\bMVA\b/],
-  ["DE", /\bGmbH\b|\bImpressum\b|\bHandelsregister\b|\bUSt-Id|\bDE ?\d{9}\b/], // Also Austria and Switzerland, just as closed to Kite
-  ["AU", /\bPty\b|\bABN\b/],
-  ["IN", /\b(?:Pvt|Private Limited|GSTIN)\b/],
-  ["SG", /\bPte\b/],
-  ["NL", /\bB\.V\.|\bKvK\b/],
-  ["ES", /\bS\.L\.(?:U\.)?|\bAviso legal\b/],
-  ["IT", /\bS\.r\.l\.|\bP\. ?IVA\b/],
-  // Common names that differ from the standard ones
-  ["AE", /\bUAE\b/], ["CZ", /\bCzech Republic\b/], ["HK", /\bHong Kong\b/], ["TR", /\bTurkey\b/],
 ];
 
+// The legal form or register of a company in a country that Kite leaves alone. Written anywhere, it closes the company.
+const closedMarks: [string, RegExp][] = [
+  // Also Austria and Switzerland
+  ["DE", /\bGmbH\b|\bImpressum\b|\bHandelsregister\b|\bRegistergericht\b|\bAmtsgericht\b|\bSitz der Gesellschaft\b|\bHR[AB] ?\d|\bUSt-Id|\bDE ?\d{9}\b|\bUG \(haftungsbeschr|\bFirmenbuch|\bCHE-\d{3}/],
+  ["AU", /\bPty\b|\bA[BC]N:? ?\d/],
+  ["BE", /\bBE ?0\d{3}[. ]?\d{3}[. ]?\d{3}\b/],
+  ["BR", /\bCNPJ\b/],
+  ["CZ", /\bs\.\s?r\.\s?o\.|\bCzech Republic\b/], // Also Slovakia
+  ["DK", /\bApS\b|\bCVR\b/],
+  ["EE", /\bOÜ(?!\p{L})/u],
+  ["ES", /\bS\.L\.(?:U\.)?|\bAviso legal\b|\bRegistro Mercantil\b/],
+  ["FI", /\bY-tunnus\b|\bOyj?\b/],
+  ["IN", /\b(?:Pvt|Private Limited|GSTIN)\b/],
+  ["IT", /\bS\.r\.l\.|\bP\. ?IVA\b|\bPartita IVA\b|\bSede legale\b/],
+  ["JP", /株式会社/],
+  ["NL", /\bB\.V\.|\bKvK\b|\bBTW\b/],
+  ["PL", /\b[Ss]p\. ?z ?o\. ?o\.|\bKRS\b|\bREGON\b/],
+  ["PT", /\bLda\b|\bNIPC\b/],
+  ["SE", /\bOrg\.? ?nr\.?:? ?\d{6}-\d{4}\b|\b[Oo]rganisationsnummer\b/],
+  ["SG", /\bPte\b/],
+  // Common names that differ from the standard ones
+  ["AE", /\bUAE\b/], ["HK", /\bHong Kong\b/], ["TR", /\bTurkey\b/],
+];
+
+function markedCountries(marks: typeof countryMarks, text: string) {
+  return marks.filter(([, mark]) => mark.test(text)).map(([code]) => code);
+}
+
 function countriesIn(text: string) {
-  const found = new Set(countryMarks.filter(([, mark]) => mark.test(text)).map(([code]) => code));
+  const found = new Set(markedCountries([...countryMarks, ...closedMarks], text));
   const words = ` ${clean(text)} `.replace(/ (?:northern ireland|new mexico) /g, " ");
   for (const [name, code] of countryNames()) if (words.includes(` ${name} `)) found.add(code);
   return found;
 }
 
-const seat = /\b(?:address|based|headquarter(?:s|ed)|hq|incorporated|located|offices?|registered)\b/i;
-const postalLine = /\b\d{4,6},?(?:\s\p{Lu}[\p{L}.’'-]*,?)*$/u;
+// From one of these words on, a sentence is about somebody else.
+const others = /\b(?:across|clients?|customers?|for|helps?|helping|partners?|serv(?:e|es|ing)|ships?|shipping|supporting|supports|teams|trusted|users?|work(?:s|ing)? with)\b/i;
+const seat = /\b(?:based|headquartered|located|incorporated|registered(?: (?:business|company|office))?) (?:as|at|in|under)\b|\b(?:address|headquarters|hq|offices?)(?: (?:is|are))?(?::| at\b| in\b)/i;
+const itself = /^(?:we|our|the (?:company|studio|team)|company|founded|established|proudly|address|based|headquarter(?:s|ed)|hq|incorporated|located|offices?|(?:head|mailing|main|postal|registered) (?:address|company|in|office))\b/i;
+const street = /\b\d+\p{L}? (?:\S+ ){0,4}(?i:ave(?:nue)?|b(?:oulevard|lvd)|broadway|court|ct|dr(?:ive)?|floor|highway|hwy|lane|ln|parkway|pkwy|pl(?:ace|aza)?|quay|r(?:oa)?d|row|sq(?:uare)?|st(?:reet)?|suite|terrace|way|wharf|yard|all[ée]e|chemin|cours|quai|rue)\b|\p{L}(?:gata|gaten|gate|veien|vei|plass) \d|\bP\.? ?O\.? Box \d/u;
+const postcode = /\b[A-Z]{2} \d{5}\b|\b[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}\b|\b[A-Z]\d[A-Z] ?\d[A-Z]\d\b|\b[A-Z]\d[\dW] [A-Z\d]{4}\b|\b(?!(?:19|20)\d\d )\d{4,5} \p{Lu}\p{Ll}+/u;
 
-// Customers and markets name countries too. Only a line about the company's own seat, address or register counts.
-// The legal form of a company in a country that Kite leaves alone counts anywhere.
-function claimedCountries(pages: SitePage[]) {
-  const text = pages.map(page => page.text).join("\n");
-  const addresses = text.split(/\n+|(?<=[.!?]) (?=\p{Lu})/u).map(line => line.trim())
-    .filter(line => countryNames().has(clean(line)) || postalLine.test(line) || seat.test(line));
-  return [...countriesIn(addresses.join("\n")), ...countryMarks.filter(([code, mark]) => !allowed.has(code) && mark.test(text)).map(([code]) => code)];
+const wholeMark = new RegExp(`^(?:, )?(?:${[...countryMarks, ...closedMarks].map(([, mark]) => mark.source).join("|")})$`, "u");
+
+// The words that name a place start with a capital letter or a digit.
+const placeWords = /^(?:(?:[\p{Lu}\d(][^\s]*|of|and|the|&)(?:\s+|$))*/u;
+
+// The country at the end of an address, if nothing but the country, state or postcode stands there.
+function placeAtEnd(address: string) {
+  const last = address.replace(/(?:[\s.,&]|\b(?:and|of|the)\b)+$/, "").split(/,\s*/).at(-1)!.replace(/^the /i, "");
+  return countryNames().has(clean(last)) || wholeMark.test(", " + last) || postcode.test(last) ? countriesIn(", " + last) : new Set<string>();
+}
+
+const register = /\b(?:NZBN|SIREN|SIRET)\b|\bRCS (?!Lux)[A-Z]|\bOrg\.? ?nr\b.{0,20}\bMVA\b/;
+const hosting = /\b(?:hosted by|hosting|h[ée]berg)/i; // A legal notice also names the company that runs the server
+
+interface Place {
+  line: string;
+  countries: Iterable<string>;
+  own: boolean;
+}
+
+// Customers, markets and events name countries too. The company's own places are the lines in which it says where it is,
+// and its register and address, which can take up several lines. Other lines that only name a place are uncertain.
+const longest = 160; // Of a line in an address
+
+function placesIn(company: string, pages: SitePage[]): Place[] {
+  const name = new RegExp(`^(?:(?:©|\\(c\\)|copyright)[\\s\\d.,–-]*)*(?:the )?${namePattern(company)}`, "u");
+  return pages.flatMap(({ text }) => {
+    const lines = text.split(/[\n·|•]|(?<=[.!?]) (?=\p{Lu})/u).map(line => line.trim()).filter(Boolean);
+    return lines.flatMap((line, i): Place[] => {
+      if (hosting.test(lines.slice(Math.max(0, i - 3), i + 1).join("\n"))) return [];
+      if (register.test(line)) return [{ line, countries: countriesIn(line), own: true }];
+      const named = name.test(plain(line));
+      const about = line.split(others, 1)[0]!;
+      const phrase = seat.exec(about);
+      if (phrase && !line.endsWith("?") && (named || itself.test(about))) {
+        const [words] = placeWords.exec(about.slice(phrase.index + phrase[0].length).trimStart().slice(0, longest))!;
+        return [{ line, countries: placeAtEnd(words.split(/,? \(?(?:Company|No|Nr|Number|Reg)\b/)[0]!), own: true }];
+      }
+      const start = street.test(line) || postcode.test(line);
+      for (let end = i + 1; (start || named) && end <= Math.min(i + 4, lines.length) && lines[end - 1]!.length <= longest; end++) {
+        const address = lines.slice(i, end).join(", ");
+        if (others.test(address)) break;
+        const countries = placeAtEnd(address);
+        // Below a name, the next line is part of an address only if it names a place within the country.
+        if (countries.size && (street.test(address) || postcode.test(address) || (end <= i + 2 && /,/.test(line + lines[end - 1]!)))) {
+          return [{ line: address, countries, own: true }];
+        }
+      }
+      return line.length <= longest && placeWords.exec(line)![0] === line ? [{ line, countries: placeAtEnd(line), own: false }] : [];
+    });
+  });
 }
 
 // Country endings that companies anywhere use as a plain name. The others say where a company is.
-const plainEndings = new Set(["ai", "co", "fm", "io", "me", "tv"]);
+const plainEndings = new Set(["ac", "ai", "cc", "co", "fm", "gg", "gl", "im", "io", "la", "ly", "me", "sh", "so", "st", "to", "tv", "vc", "ws"]);
 
 function domainCountry(host: string) {
   const ending = host.slice(host.lastIndexOf(".") + 1);
@@ -200,7 +292,7 @@ function domainCountry(host: string) {
 // A sole trader in the UK counts as a person. The name must carry the form of a registered company.
 function isUkCompany(company: string, pages: SitePage[]) {
   const name = company.replace(legalForm, "").trim().split(/\s+/).map(escaped).join("\\s+");
-  const registered = new RegExp(`(?<![\\p{L}\\d])(?i:${name})(?:\\s+\\p{Lu}[\\p{L}&’'-]*){0,3},?\\s+(?:L(?:td|TD)|L(?:imited|IMITED)(?!\\s+(?:edition|offer|time))|(?:PLC|Plc|plc)|LLP)(?![\\p{L}\\d])`, "u");
+  const registered = new RegExp(`(?:Ltd|Limited|PLC|LLP),? (?:t/a|trading as) (?i:${name})|(?<![\\p{L}\\d])(?i:${name})(?:\\s+\\p{Lu}[\\p{L}&’'-]*){0,3},?\\s+(?:L(?:td|TD)|L(?:imited|IMITED)(?!\\s+(?:edition|offer|time))|(?:PLC|Plc|plc)|LLP)(?![\\p{L}\\d])`, "u");
   return pages.some(page => registered.test(page.text));
 }
 
@@ -212,16 +304,23 @@ export interface CountryClaim {
 
 // Returns why Kite may not write to this company. Without a claim it only reports what the pages already rule out.
 export function countryHold({ id, company }: Pick<Prospect, "id" | "company">, pages: SitePage[], claim?: CountryClaim) {
-  const named = new Set([...claimedCountries(pages), ...domainCountry(id), ...(claim ? [claim.code] : [])]);
+  const places = placesIn(company, pages);
+  const own = places.filter(place => place.own);
+  const named = new Set([...own.flatMap(({ countries }) => [...countries]), ...domainCountry(id),
+    ...markedCountries(closedMarks, pages.map(({ text }) => text).join("\n"))]);
   const closed = [...named].find(code => !allowed.has(code));
   if (closed) return `Kite doesn’t email companies in ${english.of(closed) ?? "this country"}. You can contact them yourself.`;
-  if (named.size > 1) return "This website names more than one country. Check where the company is based, then contact them yourself.";
+  const quote = claim && clean(claim.quote);
+  const lines = own.filter(({ line }) => quote === undefined || clean(line).includes(quote) || quote.includes(clean(line)));
+  const countries = new Set(lines.flatMap(place => [...place.countries]));
+  if (claim ? !countries.has(claim.code) : !countries.size) return unknownCountry;
+  // A line like "Berlin, Germany" is no proof of a seat, but it is a reason to doubt another country.
+  if (new Set([...named, ...places.flatMap(place => [...place.countries])]).size > 1) {
+    return "This website names more than one country. Check where the company is based, then contact them yourself.";
+  }
   if (named.has("GB") && !isUkCompany(company, pages)) {
     return "Kite only emails UK companies that show they are Ltd, PLC or LLP. You can contact them yourself.";
   }
-  if (!claim) return;
-  const quoted = countriesIn(claim.quote);
-  if (quoted.size !== 1 || !quoted.has(claim.code)) return unknownCountry;
 }
 
 export const unknownCountry = "Kite couldn’t confirm which country this company is in. Check their website, then contact them yourself.";

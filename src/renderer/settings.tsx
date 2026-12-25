@@ -34,7 +34,7 @@ export function Connections() {
     <Section title="Agent subscriptions" action={<button className="link" disabled={!!data.busy} onClick={() => void run({ type: "providers" }, "Connections checked")}><RefreshCw size={14}/>Check again</button>}>
       <div className="list">{data.providers.map(p => <div key={p.id} className="service">
         <Bot size={23}/><div className="grow"><strong>{p.name}</strong><p className="muted">{p.message}</p></div>
-        <span className={`state ${p.ready ? "good" : ""}`}>{data.demo ? "Simulated" : p.ready ? "Signed in" : "Unavailable"}</span>
+        <span className={`state ${p.ready ? "good" : ""}`}>{data.demo ? "Simulated" : p.checking ? "Checking…" : p.ready ? "Signed in" : "Unavailable"}</span>
       </div>)}</div>
       <p className="footnote">Use the official CLI to sign in. Kite does not collect model API keys or switch providers automatically. Account usage limits and settings apply.</p>
     </Section>

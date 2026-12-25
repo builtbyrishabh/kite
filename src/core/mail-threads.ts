@@ -2,11 +2,17 @@ import type { Store } from "../storage/store.ts";
 import type { MailAdapter, ThreadState } from "./ports.ts";
 import type { Outgoing, OutboxEvent } from "./outbox.ts";
 
-const publicMail = /^(?:(?:gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|proton|protonmail|gmx|aol|fastmail|mail|yandex|tutanota|tuta|hey)\.(?:[a-z]{2,4}|co\.[a-z]{2}|com\.[a-z]{2})|web\.de|pm\.me|qq\.com|163\.com)$/;
+const publicMail = /^(?:gmail|googlemail|outlook|hotmail|live|msn|yahoo|ymail|icloud|me|mac|proton|protonmail|gmx|aol|fastmail|mail|yandex|tutanota|tuta|hey)\.(?:[a-z]{2,4}|co\.[a-z]{2}|com\.[a-z]{2})$/;
+const regionalMail = new Set([
+  "orange.fr", "free.fr", "laposte.net", "wanadoo.fr", "sfr.fr", "web.de", "t-online.de", "freenet.de",
+  "comcast.net", "att.net", "verizon.net", "sbcglobal.net", "bellsouth.net", "cox.net", "earthlink.net",
+  "btinternet.com", "sky.com", "virginmedia.com", "zoho.com", "pm.me", "qq.com", "163.com",
+]);
+
 export function recipientKeys(to: string) {
   const address = to.toLowerCase().replace(/\+[^@]*(?=@)/, "");
   const domain = address.slice(address.lastIndexOf("@") + 1);
-  return [address, publicMail.test(domain) ? "" : domain] as const;
+  return [address, publicMail.test(domain) || regionalMail.has(domain) ? "" : domain] as const;
 }
 
 const hour = 3_600_000;
@@ -24,6 +30,7 @@ export function checks(items: Outgoing[], now: number, binding: string) {
   return items.filter(item => {
     const last = item.sent.at(-1);
     if (!last || !item.thread || (item.mailbox && item.mailbox !== binding) || now < last.at || now - last.at > 720 * hour) return false;
+    if (item.unreadableSince !== undefined) return now >= (item.retryAt ?? 0);
     return item.checkedAt === undefined || now - item.checkedAt >= Math.max(hour, (item.checkedAt - last.at) / 12);
   }).sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0)).slice(0, 10);
 }
@@ -46,11 +53,23 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
     const checked = { ...current, checkedAt: at };
     if (!result) {
       if (item.problem !== unavailable) store.put("activity", { at, error: true, title: "Reply check unavailable", detail: item.label + " · " + unavailable });
-      store.put("outbox", { ...checked, problem: unavailable });
-      return undefined;
+      const unreadableSince = item.unreadableSince ?? at;
+      if (at - unreadableSince >= 720 * hour && current.state !== "stopped") {
+        const stopped = "Kite could not read this conversation for 30 days. Check it in Gmail.";
+        const next: Outgoing = { ...checked, state: "stopped", stopped, problem: undefined, retryAt: undefined, unreadableSince: undefined };
+        store.put("outbox", next);
+        store.put("activity", { at, error: true, title: "Email stopped", detail: item.label + " · " + stopped });
+        event({ item: next, type: "stopped", at });
+      } else if (current.state === "stopped") store.put("outbox", { ...checked, problem: unavailable });
+      else store.put("outbox", { ...checked, problem: unavailable, unreadableSince, retryAt: at + hour });
+      return false;
     }
     const { status, latest } = result;
-    if (checked.problem === unavailable) delete checked.problem;
+    if (checked.problem === unavailable) {
+      delete checked.problem;
+      delete checked.unreadableSince;
+      delete checked.retryAt;
+    }
     const answering = item.kind === "reply" && !item.sent.length;
     const same = latest && latest.id === item.answering && latest.from === item.to.toLowerCase();
     // Gmail's latest excludes automatic messages. Only a matching human message can authorize an answer.
@@ -74,7 +93,7 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
     const type = status === "none" || (answering && status === "acknowledged") ? "stopped" : status;
     const stopped = type === "stopped" ? "The conversation changed, so check Gmail before answering." : reasons[type];
     const inbound = status + ":" + (latest?.id ?? "");
-    const next: Outgoing = { ...checked, state: "stopped", stopped, inbound };
+    const next: Outgoing = { ...checked, state: "stopped", stopped, retryAt: undefined, inbound };
     store.put("outbox", next);
     if (inbound !== current.inbound) {
       if (current.state !== "stopped") store.put("activity", { at, error: false, title: "Email stopped", detail: item.label + " · " + stopped });
