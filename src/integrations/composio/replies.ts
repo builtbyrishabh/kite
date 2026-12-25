@@ -1,62 +1,57 @@
 import { decodeHTML } from "entities";
+import { plainText } from "../sources/normalize.ts";
 
 export const messageLimit = 64_000;
 const attribution = /^(?:On .+ wrote|Am .+ schrieb .+|Le .+ a écrit|El .+ escribió)\s*:$/i;
-const outlook = /^(?:-{2,}\s*Original Message\s*-{2,}|(?:From|Sent|To|Cc|Subject):.*)$/i;
+const original = /^-{2,}\s*Original Message\s*-{2,}$/i;
+const from = /^\*?(?:From|Von|De) *:/i;
+const sent = /^\*?(?:Sent|Date|Gesendet|Envoyé) *:/i;
+
+function htmlText(html: string) {
+  // Drop closed quote blocks only. A bottom-posted answer can follow them.
+  let depth = 0;
+  const parts = html.split(/(<\/?(?:div|blockquote)\b[^<>]*>)/i);
+  const visible = parts.filter((part, i) => {
+    if (i % 2 === 0) return !depth;
+    if (depth) depth += part.startsWith("</") ? -1 : 1;
+    else if (!part.startsWith("</") && /^(?:<blockquote\b)|\b(?:gmail_quote|yahoo_quoted)\b/i.test(part)) depth++;
+    else return true;
+    return false;
+  });
+  return plainText(depth ? html : visible.join(""));
+}
 
 export function replyText(raw: string) {
-  const lines = decodeHTML(raw.slice(0, messageLimit)).split(/\r?\n/);
+  const body = raw.slice(0, messageLimit);
+  const text = /<(?:html|body|div|p|br|blockquote|span|table)\b/i.test(body) ? htmlText(body) : decodeHTML(body);
+  const lines = text.split(/\r?\n/);
   const result: string[] = [];
-  let headerEnd = 0;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!.trim();
-    if (line.startsWith(">")) continue;
-    if (line.length <= 500 && /\d/.test(line) && attribution.test(line) && /^\s*(?:>|$)/.test(lines[i + 1] ?? "")) continue;
-    if (i >= headerEnd && /^(?:-{2,}\s*Original Message|From:)/i.test(line)) {
-      headerEnd = i;
-      while (headerEnd < lines.length && outlook.test(lines[headerEnd]!.trim())) headerEnd++;
-      if (headerEnd > i + 1 && /^\s*(?:>|$)/.test(lines[headerEnd] ?? "")) {
-        i = headerEnd - 1;
-        continue;
-      }
+    if (line.startsWith(">") || (!line && !result.length)) continue;
+    const next = lines[i + 1]?.trim() ?? "";
+    if (original.test(line) && from.test(next)) continue;
+    if (from.test(line) && sent.test(next) && /^\*?(?:To|An|À) *:/i.test(lines[i + 2]?.trim() ?? "")) {
+      i += 2;
+      if (/^\*?Cc *:/i.test(lines[i + 1]?.trim() ?? "")) i++;
+      if (/^\*?(?:Subject|Betreff|Objet) *:/i.test(lines[i + 1]?.trim() ?? "")) i++;
+    } else if (!(line.length <= 500 && /\d/.test(line) && attribution.test(line))) {
+      result.push(lines[i]!);
+      continue;
     }
-    result.push(lines[i]!);
+    while (lines[i + 1]?.trim() === "") i++;
+    if (!lines[i + 1]?.trim().startsWith(">") && result.length && (from.test(line) || /<[^<>]+@[^<>]+>/.test(line))) break;
   }
   return result.join("\n").trim();
 }
 
-const refusals = [
-  /^(?:no(?: thanks?| thank you| gracias)?|nope|stop|opt[- ]?out|unsubscribe)$/,
-  /^(?:nein(?: danke)?|stopp|abmelden|abbestellen|non(?: merci)?|désabonnez-moi|désinscription)$/,
-  /^(?:keine (?:weiteren )?e-mails?(?: mehr)?|nicht mehr kontaktieren|ne (?:me|nous) contactez plus)$/,
-  /^(?:no (?:me|nos) contact(?:e|en|es) más|älä ota yhteyttä|ei enää sähköpostia|ikke kontakt (?:meg|oss))$/,
-  /^(?:dar de baja|dame de baja|baja|ei(?: kiitos)?|lopeta|peruuta|nei(?: takk)?|meld meg av)$/,
-];
+const refusal = /^(?:please )?(?:no(?: thanks?| thank you)?|nope|stop|opt[- ]?out|unsubscribe|nein danke|non merci|no gracias)$/;
+const removal = /^(?:please )?(?:unsubscribe (?:me|us)|remove (?:me|us)|stop (?:emailing|contacting|messaging) (?:me|us)|(?:do not|don't|never) (?:contact|email|write to) (?:me|us)(?: again)?|(?:bitte )?keine (?:werbung|e-mails) mehr(?: an uns)?)$/;
 
-const requests = [
-  /^(?:unsubscribe (?:me|us)|remove (?:me|us))\b/,
-  /\b(?:please )?remove (?:me|us)(?: from (?:your|the|this) (?:mailing )?list)?[.!]*$/,
-  /\b(?:do not|don't|never) (?:contact|email|message|reach out to) (?:me|us)(?: again| anymore)?(?: please)?[.!]*$/,
-  /^(?:stop (?:emailing|contacting|messaging|sending)|no more (?:emails?|messages?)|leave (?:me|us) alone)\b/,
-];
-
-function asksToStop(value: string) {
-  const line = value.trim().replace(/[’‘]/g, "'").replace(/[“”"]/g, "")
-    .replace(/^(?:hi|hello|hey|dear)(?: [\p{L}-]+){0,3}[:,!]\s*/iu, "")
-    .replace(/^(?:please|bitte)\s+/i, "").replace(/\s+/g, " ");
-  const lower = line.toLowerCase();
-  const short = lower.replace(/[,!.?]+/g, "").replace(/^'|'$/g, "").trim();
-  if (refusals.some(rule => rule.test(short)) || requests.some(rule => rule.test(lower))) return true;
-  // Allow a sign-off without treating "No problem" or "Stop by" as a refusal.
-  const signed = /^(?:no|nope|stop)(?:\s*[,/–—-]\s*|\s+)(.+)$/i.exec(line);
-  return !!signed && /^(?:\p{Lu}[\p{L}-]*(?: \p{Lu}[\p{L}-]*)?|Sent from my iPhone)[.!]*$/u.test(signed[1]!);
-}
-
-export function optedOut(subject: string, text: string) {
-  if (asksToStop(subject.replace(/^(?:(?:re|aw|sv):\s*)+/i, ""))) return true;
-  const body = text.replace(/^(?:hi|hello|hey|dear)(?: [\p{L}-]+){0,3}[,!:]?\s*\n/iu, "").trim();
-  const [first = "", ...rest] = body.split("\n");
-  if (asksToStop(first)) return true;
-  // A standalone unsubscribe link below the message is often a mailing-list footer.
-  return rest.some(line => !/^\s*unsubscribe[.!]?\s*$/i.test(line) && asksToStop(line.trim()));
+export function optedOut(text: string) {
+  const answer = text.toLowerCase().replaceAll("’", "'").split(/\n(?:-- *\n|sent from my |(?:best regards|regards|sincerely),? *\n)/, 1)[0]!
+    .replace(/^(?:hi|hello|hey|dear)(?: [\p{L}-]+){0,3}[,!]\s*/u, "").replace(/[,“”"]/g, "").trim();
+  if (refusal.test(answer.replace(/[.!]+$/, ""))) return true;
+  return answer.split(/(?:[.!]|\n)+/).some(part => removal.test(part.trim()) ||
+    /^(?:please )?(?:remove|take) (?:me|us|(?:my|this) address) (?:from|off) (?:your|the|this) (?:mailing )?(?:list|records)\b/.test(part.trim()));
 }

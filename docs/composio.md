@@ -8,7 +8,11 @@ Client outreach can go without files. Core still requires both PDFs before sendi
 
 The [archived toolkit catalog](https://github.com/ComposioHQ/composio/blob/1ac8d8a66b81c34bafdbce6a00cee05ce04ab79b/docs/public/data/toolkits.json#L17-L244) lists both thread tools in `20261208_00`. The [published tool schemas](https://github.com/ComposioHQ/composio/blob/6ea400b8fea07a4c2d0d5fa0a26142d5eded975e/ts/packages/cli/test/__mocks__/tools.json#L204117) cover `20261125_00`, an earlier version than Kite’s pin. The [reply receipt](https://github.com/ComposioHQ/composio/blob/6ea400b8fea07a4c2d0d5fa0a26142d5eded975e/ts/packages/cli/test/__mocks__/tools.json#L208918) contains a Gmail message ID and thread ID. Kite requires both IDs and a matching thread. Anything else leaves the reply unconfirmed. Check Sent before trying again.
 
-Kite reads `messageText` from thread messages and requests `include_payload: true` for failure notices because metadata alone can omit the body. Missing inbound text makes the check unavailable. Kite skips sent messages and drafts, but still checks spam and trash. It examines the first 64,000 characters per message, removes marked quotations and returns up to 8,000 characters of the latest human reply. It checks all pages for stop requests, even when a newer message exists. Delivery failures take priority. In the job pipeline a stop request moves the application to declined.
+Kite reads `messageText` from thread messages and requests `include_payload: true` for failure notices because metadata alone can omit the body. Kite skips sent messages and drafts, but still checks spam and trash. A bounce sender signals delivery failure unless the notice reports a delay. Other messages need text. Kite removes marked quotations and returns up to 8,000 characters of the latest human answer.
+
+Only an automatic reply header, a known automatic subject or a receipt from a no-reply address allows another follow-up. A screening invitation or clear stop request takes precedence. A short refusal must stand alone. A direct removal request can appear later in the answer. Other replies stop follow-ups without blocking the company. A client opt-out is recorded as a reply in the job pipeline.
+
+Kite checks up to 64,000 characters per message and 512,000 across a thread. It stops with an unavailable result if it needs more text, more than 1,000 messages or more than 50 pages. An incomplete check cannot authorize a follow-up.
 
 ## Try it offline
 

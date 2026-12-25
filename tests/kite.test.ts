@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test, type TestContext } from "node:test";
-import { Kite, applicationWithPdfs, type Dependencies } from "../src/core/kite.ts";
+import { Kite, type Dependencies } from "../src/core/kite.ts";
 import { initialSettings, readSettings } from "../src/core/model.ts";
 import type { AgentProvider, JobSource, Listing, MailAdapter } from "../src/core/ports.ts";
 import { Store } from "../src/storage/store.ts";
@@ -565,7 +565,7 @@ test("only authorized, verified invitations send once and a thread response surv
   assert.equal(f.state.outreach.email, false);
 });
 
-test("automatic applications require both PDFs and a stop request ends polling as declined", async t => {
+test("automatic applications require both PDFs and a stop request is a reply, never a job rejection", async t => {
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
   const source: JobSource = { id: "hn-hiring", name: "Hiring", website: role.url,
     async fetch() { return [listing]; }, async verify() { return listing; } };
@@ -573,7 +573,7 @@ test("automatic applications require both PDFs and a stop request ends polling a
   let renders = 0;
   const f = setup(t, { sources: () => [source], mailboxId: "account", recipient: "me@example.test",
     mail: { ...createComposio(), mode: "live",
-      async sendOutreach() { sends++; return { id: "abc", threadId: "def" }; },
+      async sendOutreach(message) { assert.equal(message.attachments?.length, 2); sends++; return { id: "abc", threadId: "def" }; },
       async readThread() { return { status: "optout" }; },
       async deliveryFailures() { return new Set(); },
     },
@@ -582,6 +582,12 @@ test("automatic applications require both PDFs and a stop request ends polling a
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
   await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  const missing = t.mock.method(Store.prototype, "resumeBytes", () => undefined);
+  await f.act({ type: "scan" });
+  assert.equal(missing.mock.callCount(), 1);
+  assert.equal(sends, 0);
+  missing.mock.restore();
+  listing.externalId = "no-letter";
   await f.act({ type: "scan" });
   assert.equal(renders, 1);
   assert.equal(sends, 0);
@@ -589,7 +595,7 @@ test("automatic applications require both PDFs and a stop request ends polling a
   await f.act({ type: "scan" });
   assert.equal(sends, 1);
   await f.act({ type: "scan" });
-  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "declined");
+  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
 });
 
 test("a repost cannot trigger email for a role the candidate dismissed", async t => {
@@ -722,11 +728,6 @@ test("public posts use a selected fact once and wait 72 hours between publicatio
   f.advance(73);
   await f.act({ type: "scan" });
   assert.equal(new Set(posts).size, 2);
-});
-
-test("an application without both PDFs cannot reach the delivery claim", () => {
-  const mail = { to: "team@example.test", subject: "Role", body: "My application" };
-  assert.throws(() => applicationWithPdfs(mail), /Missing résumé and cover letter/);
 });
 
 test("a paused specialist leaves a public example unused, while a failed review spends it", async t => {

@@ -45,11 +45,6 @@ function timeOfNextScan(settings: Settings | undefined, last: number | undefined
   return last === undefined ? now : last + settings.intervalHours * 3_600_000;
 }
 
-export function applicationWithPdfs(message: Mail) {
-  if (message.attachments?.length !== 2) throw new Error("Missing résumé and cover letter.");
-  return { ...message, attachments: message.attachments };
-}
-
 class DeliveryUnknown extends Error {}
 
 function checkSearch(settings: Settings) {
@@ -776,7 +771,7 @@ export class Kite {
       if (!thread) continue;
       try {
         const status = thread.to && failures.has(thread.to) ? "bounced" : (await mail.readThread(thread.id, signal)).status;
-        const result = status === "optout" ? "declined" : status;
+        const result = status === "optout" ? "reply" : status;
         if (result === "none") continue;
         if (result === "acknowledged") {
           if (!thread.acknowledged) {
@@ -945,7 +940,8 @@ export class Kite {
         job.matches[0]?.bucket !== "strong" || job.stage !== "new" || !job.draft ||
         !hasCurrentPass(job, settings) || !(Date.parse(job.publishedAt ?? job.updatedAt ?? "") >= now() - 7 * 86_400_000)) return;
     const key = "email-" + fingerprint(to);
-    const message = applicationWithPdfs(await this.#application(job, settings, to, resumeId, signal));
+    const message = await this.#application(job, settings, to, resumeId, signal);
+    if (message.attachments?.length !== 2) throw new Error("Missing résumé and cover letter.");
     signal.throwIfAborted();
     const attemptedAt = now();
     const claimed = this.#db.atomic(() => {

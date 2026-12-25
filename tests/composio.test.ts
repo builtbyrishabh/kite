@@ -93,6 +93,10 @@ test("invalid settings, header injection, unauthorized recipients and cancellati
   await assert.rejects(adapter.sendDigest(digest, AbortSignal.abort()), /Cancelled/);
   await assert.rejects(adapter.reply!("abc", application, AbortSignal.abort()), /Cancelled/);
   await assert.rejects(adapter.reply!("demo-thread-1", application, signal));
+  const partial = structuredClone(packet);
+  partial.attachments!.pop();
+  await assert.rejects(adapter.sendOutreach!(partial, signal));
+  await assert.rejects(adapter.createDraft(partial, signal));
   await assert.rejects(adapter.reply!("abc", packet, signal));
   await assert.rejects(adapter.readThread!("abc", AbortSignal.abort()));
   assert.equal(network.mock.callCount(), 0);
@@ -154,7 +158,7 @@ test("outreach uses a separate send operation and can check the resulting thread
 
 test("a screening request supersedes an automatic receipt in either thread order", async t => {
   const adapter = createComposio(options);
-  const receipt = { labelIds: ["INBOX"], subject: "Thanks for applying to Example",
+  const receipt = { sender: "no-reply@example.test", labelIds: ["INBOX"], subject: "Thanks for applying to Example",
     messageText: "Your application was submitted successfully. We will contact you if selected for an interview." };
   const next = { labelIds: ["INBOX"], messageText: "Take the test", sender: "no-reply@example.test", subject: "One step left" };
   let messages: unknown[] = [receipt, { ...next, labelIds: ["SENT"] }];
@@ -294,7 +298,7 @@ test("opt-outs outrank declines and replies, but never bounces or our quoted foo
   const bounce = { ...message, sender: "postmaster@example.test", messageText: "Undeliverable" };
   messages.push(bounce);
   assert.equal((await read()).status, "bounced");
-  messages.splice(0, messages.length, { ...message, messageText: "x".repeat(9000) + " remove me" });
+  messages.splice(0, messages.length, { ...message, messageText: "x".repeat(9000) + ". Please remove me" });
   assert.deepEqual(await read(), { status: "optout",
     latest: { id: "ab", at: Date.parse(message.messageTimestamp), text: "x".repeat(8000) } });
 });
@@ -323,40 +327,63 @@ test("missing inbound text is unavailable even with a preview", async t => {
   await assert.rejects(createComposio(options).readThread!("abc", signal), /unavailable/);
 });
 
-for (const [status, examples] of Object.entries({
-  optout: ["No\nDana", "No, Dana", "No\n--\nDana", "No\nSent from my iPhone", "Hi Sam,\nNo, thank you.",
-    "“No”", "Nope", "STOP / Dana", "Please stop.", "Don't email us", "Do not contact us", "Remove us from your list",
-    "opt out", "Never contact me again", "No more emails", "Leave me alone", "Nein danke", "Non merci", "No, gracias",
-    "Ei kiitos", "Nei takk", "Bitte abmelden", "Désabonnez-moi", "Dar de baja", "Lopeta", "Stopp",
-    "Bitte keine weiteren E-Mails", "Ne me contactez plus", "No me contacten más", "Älä ota yhteyttä", "Ikke kontakt meg",
-    "Hi Dana, no thanks.", "No, Dana Smith", "Please unsubscribe.", "No — Dana", "Hello Sam,\nPlease stop contacting us."],
-  reply: ["No, but Dana might be interested", "No problem, let's talk Tuesday", "Stop by our office",
-    "We need help with our unsubscribe page", "Our app won't stop sending duplicate notifications",
-    "Don't email me the deck, bring it to the call", "Please schedule an interview.\nUnsubscribe", "No problem", "No worries", "No rush",
-    "Click here to unsubscribe", "Interview tomorrow\nManage preferences | Unsubscribe"],
-  screening: ["Please complete the assessment.\nUnsubscribe"],
-  acknowledged: ["We received your application.\nUnsubscribe", "I am out of the office until Monday."],
-})) {
-  test("new message text classified as " + status, async t => {
-    let messageText = "";
-    t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
-    for (messageText of examples) {
-      assert.equal((await createComposio(options).readThread!("abc", signal)).status, status, messageText);
-    }
-  });
-}
-
-test("subject and automatic removal requests count, including spam and trash", async t => {
-  let message = { ...incoming, messageText: "Thanks", subject: "Re: Unsubscribe" };
+test("only proven automated messages allow follow-up and only clear stops block the company", async t => {
+  const cases: [string, string, Partial<typeof incoming>?, string?][] = [
+    ["reply", "I was out of office last week, sorry. Yes, send the sketch."],
+    ["optout", "Out of office today, typing on my phone. Take me off this list"],
+    ["reply", "Not interested", {}, "auto-generated"],
+    ["reply", "Can we talk?\n> We received your application."],
+    ["reply", "We received your application. When can you start?", { subject: "Thanks for applying" }],
+    ["reply", "Dana commented: yes", { sender: "no-reply@example.test" }],
+    ["acknowledged", "Recorded", { sender: "no-reply@example.test", subject: "Application received" }],
+    ["acknowledged", "Away", {}, "auto-replied"],
+    ["screening", "Please complete the assessment.", {}, "auto-replied"],
+    ["screening", "Pick a time", { subject: "Interview invitation" }, "auto-replied"],
+    ["reply", "Undeliverable", { subject: "Delivery failed" }],
+    ["bounced", "Non remis", { sender: "MicrosoftExchange123@example.test" }],
+    ["acknowledged", "Retrying", { sender: "postmaster@example.test", subject: "Delivery delayed" }],
+    ["none", "Unsubscribe", { labelIds: ["DRAFT"] }],
+    ["optout", "Hi Sam,\nNo, thanks.\n--\nDana"],
+    ["optout", "Stop"],
+    ["optout", "", { subject: "Unsubscribe" }],
+    ["reply", "", { subject: "Re: Unsubscribe" }],
+    ["acknowledged", "Action: delayed", { sender: "postmaster@example.test", subject: "Avis" }],
+    ["optout", "Do not write to us again.", {}, "auto-replied"],
+    ["optout", "Thanks.\nPlease remove us from your list."],
+    ["reply", "No Problem!"], ["reply", "No Worries"], ["reply", "No, Tuesday"],
+    ["reply", "No\nBut please send it to Dana."], ["reply", "Interested\nNo"],
+    ["reply", "No\n> Is it useful?\nYes!"], ["reply", "Remove me from the CC, Dana can help."],
+    ["reply", "Yes\nUnsubscribe"], ["reply", "Yes\n> Reply “no” and I won't write again."],
+    ["reply", "Yes", { subject: "Re: Unsubscribe" }], ["reply", "Yes", { subject: "AW: No" }],
+    ["reply", "Yes", { subject: "Fwd: Stop" }], ["reply", "Yes", { subject: "Auto-reply setup" }],
+  ];
+  let message: typeof incoming & { messageText: string };
   t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [message] } }));
   const read = () => createComposio(options).readThread!("abc", signal);
-  assert.equal((await read()).status, "optout");
-  message = { ...incoming, messageText: "Please remove me", subject: "Automatic reply" };
-  assert.equal((await read()).status, "optout");
+  for (const [status, messageText, fields, auto] of cases) {
+    message = { ...incoming, ...fields, messageText,
+      payload: { headers: auto ? [{ name: "Auto-Submitted", value: auto }] : [] } };
+    assert.equal((await read()).status, status, messageText);
+  }
   for (const label of ["SPAM", "TRASH"]) {
     message = { ...incoming, labelIds: [label], messageText: "Hello" };
     assert.equal((await read()).status, "reply");
   }
+});
+
+test("marked history is removed while unmarked and inline answers survive", async t => {
+  let messageText = "";
+  t.mock.method(globalThis, "fetch", async () => Response.json({ successful: true, data: { messages: [{ ...incoming, messageText }] } }));
+  for (messageText of [
+    "Yes\nFrom: Sam\nSent: Thursday\nTo: Dana\nSubject: Pitch\n\nOld",
+    "Yes\n-------- Original message --------\nFrom: Sam\nDate: Thursday\nTo: Dana\nSubject: Pitch\nOld",
+    "Yes\n    On Thursday, 24 Dec 2026, Sam <sam@example.test> wrote:\n\nOld",
+    "<div>Yes</div><blockquote type='cite'>No</blockquote>",
+    "<div>Yes</div><div class='gmail_quote'>Old</div>",
+    "<blockquote type='cite'>Old</blockquote><p>Yes</p>",
+  ]) assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, "Yes", messageText);
+  messageText = "From: Sam\nYes, send it";
+  assert.equal((await createComposio(options).readThread!("abc", signal)).latest?.text, messageText);
 });
 
 test("only marked history disappears, including localized attribution lines", async t => {
@@ -414,4 +441,21 @@ test("hostile text is bounded before quote and stop matching", async t => {
   const state = await createComposio(options).readThread!("abc", signal);
   assert.equal(state.status, "reply");
   assert.equal(state.latest?.text.length, 8000);
+});
+
+test("thread limits apply across pages and a known stop skips older bodies but still checks senders", async t => {
+  const old = { ...incoming, messageText: "a".repeat(64_000) };
+  const stop = { ...incoming, messageText: "Stop", messageTimestamp: "2026-05-01T00:00:00Z" };
+  let first = [old];
+  const rest = Array.from({ length: 8 }, () => old);
+  t.mock.method(globalThis, "fetch", async (request: Request) => {
+    const data = (await request.json()).arguments.page_token ? { messages: rest } : { messages: first, nextPageToken: "more" };
+    return Response.json({ successful: true, data });
+  });
+  const read = () => createComposio(options).readThread!("abc", signal);
+  await assert.rejects(read(), /unavailable/);
+  first = [stop];
+  assert.equal((await read()).status, "optout");
+  rest.push({ ...old, sender: "mailer-daemon@example.test" });
+  assert.equal((await read()).status, "bounced");
 });
