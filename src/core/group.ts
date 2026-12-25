@@ -1,6 +1,6 @@
 import type { Store } from "../storage/store.ts";
 import { contains } from "./match.ts";
-import type { Conversation, Outreach, Settings } from "./model.ts";
+import { dailySends, type Conversation, type Outreach, type Settings } from "./model.ts";
 import { clean } from "./opening-key.ts";
 import { SourceError, type GroupChat, type GroupMessage } from "./ports.ts";
 import { fingerprint } from "./review.ts";
@@ -120,7 +120,7 @@ export async function sendReply(chat: GroupChat, id: string, shown: string, db: 
   // The claim comes first, so a crash or a lost receipt never leads to a second reply.
   const key = "group-" + fingerprint(request.author);
   db.atomic(() => {
-    if (!db.claimOutreach(key, "WhatsApp · " + conversation.skill, now(), 5)) throw new Error("Kite has used its five sends in 24 hours. Send this one later.");
+    if (!db.claimOutreach(key, "WhatsApp · " + conversation.skill, now(), dailySends)) throw new Error("Kite has used its five sends in 24 hours. Send this one later.");
     db.put("conversations", { ...conversation, status: "unknown" });
   });
   try {

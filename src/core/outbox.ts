@@ -2,7 +2,7 @@ import { checks, readConversation, recipientKeys } from "./mail-threads.ts";
 import { textProblem } from "./outgoing-text.ts";
 import type { Store } from "../storage/store.ts";
 import { companyKey } from "./opening-key.ts";
-import type { Settings } from "./model.ts";
+import { dailySends, type Settings } from "./model.ts";
 import { MailNotSent, type ThreadState, type AgentProvider, type Mail, type MailAdapter, type MailReceipt } from "./ports.ts";
 import { required, withoutPrivate } from "./specialists.ts";
 import { fingerprint, reviewWork, type Review } from "./review.ts";
@@ -92,7 +92,6 @@ type Options = {
 
 const unknown = "Gmail didn't confirm this one. Check your Sent folder.";
 const day = 86_400_000;
-const dailySends = 5;
 
 // When the daily limit leaves room again. Sends: newest first.
 function nextSlot(sends: number[]) {

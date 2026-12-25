@@ -15,7 +15,7 @@ import { manualOpening } from "./manual.ts";
 import { existingOpening, mentionsCompany, namesPrivateOpening, publicOpeningUrl } from "./opening-key.ts";
 import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requireReviewedMaterials, reviewMaterials } from "./materials.ts";
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
-import { initialSettings, roles, type Conversation, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
+import { dailySends, initialSettings, roles, type Conversation, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
 import type { AgentProvider, CvDocument, JobSource, LeadSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher, SiteReader } from "./ports.ts";
 import { applicationFilesRule, automatic, listing, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
@@ -1063,7 +1063,7 @@ export class Kite {
       this.#activity("LinkedIn post held", "Writing or review did not pass. No post published.", true);
       return;
     }
-    if (!this.#db.claimOutreach(key, "Public LinkedIn post", now(), 5)) return;
+    if (!this.#db.claimOutreach(key, "Public LinkedIn post", now(), dailySends)) return;
     try {
       const id = await publisher.publish(text, signal);
       this.#db.recordDelivery("outreach-" + key, "confirmed", id);
