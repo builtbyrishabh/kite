@@ -4,6 +4,7 @@ import { request, type RequestOptions } from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
 import { PassThrough, pipeline } from "node:stream";
 import { createBrotliDecompress, createGunzip } from "node:zlib";
+import { Parser } from "htmlparser2";
 import { SourceError } from "../../core/ports.ts";
 import { link } from "../sources/normalize.ts";
 
@@ -128,22 +129,41 @@ function decompressor(encoding = "identity") {
   }
 }
 
+const marks = [["\xef\xbb\xbf", "utf-8"], ["\xfe\xff", "utf-16be"], ["\xff\xfe", "utf-16le"]] as const;
+
+// Browsers look for the declaration in the first 1024 bytes.
+function declaredCharset(bytes: Buffer) {
+  let found: string | undefined;
+  new Parser({
+    onopentag(tag, { charset, content = "", "http-equiv": header }) {
+      if (tag !== "meta") return;
+      const typed = header?.toLowerCase() === "content-type" ? /charset\s*=\s*["']?([^\s"';]+)/i.exec(content)?.[1] : undefined;
+      found ??= charset ?? typed;
+    },
+  }).end(bytes.toString("latin1", 0, 1024));
+  // The declaration was readable byte by byte, so the page is not UTF-16.
+  return found && new TextDecoder(found).encoding.startsWith("utf-16") ? "utf-8" : found;
+}
+
 async function readPage(response: IncomingMessage): Promise<Omit<PublicPage, "url">> {
   if (response.statusCode !== 200) throw new SourceError(`This website returned HTTP ${response.statusCode}.`);
   const [type, ...parameters] = (response.headers["content-type"] ?? "").toLowerCase().split(";").map(part => part.trim());
   if (type !== "text/html" && type !== "text/plain") throw new SourceError("This address is not a web page.");
   const charset = parameters.find(part => part.startsWith("charset="))?.slice(8).replaceAll('"', "");
-  const decoder = new TextDecoder(charset);
+  const chunks: Buffer[] = [];
   let size = 0;
-  let body = "";
   // A failed or cancelled response ends the loop with its error, so the callback has nothing to add.
-  const chunks: AsyncIterable<Buffer> = pipeline(response, decompressor(response.headers["content-encoding"]), () => {});
-  for await (const chunk of chunks) {
+  const stream: AsyncIterable<Buffer> = pipeline(response, decompressor(response.headers["content-encoding"]), () => {});
+  for await (const chunk of stream) {
     size += chunk.length;
     if (size > byteLimit) throw new SourceError("This page is too large to read.");
-    body += decoder.decode(chunk, { stream: true });
+    chunks.push(chunk);
   }
-  return { type, body: body + decoder.decode() };
+  const bytes = Buffer.concat(chunks);
+  const marked = marks.find(([mark]) => bytes.toString("latin1", 0, 3).startsWith(mark))?.[1];
+  const encoding = marked ?? charset ?? (type === "text/html" ? declaredCharset(bytes) : undefined);
+  // A replacement character could hide the start of an address, so the whole page has to decode.
+  return { type, body: new TextDecoder(encoding, { fatal: true }).decode(bytes) };
 }
 
 async function follow(network: Network, address: string, signal: AbortSignal): Promise<PublicPage> {
