@@ -41,6 +41,13 @@ export function suggestSkills(text: string): string[] {
 const contact = /@|https?:|www\.|\d{7}|(?:\d[\s().+-]*){10}/i;
 const roleEnding = /\b(?:engineer|designer|consultant|specialist|manager|analyst|developer|architect|scientist|writer|copywriter|marketer|editor|recruiter|accountant|illustrator|translator|researcher|artist|animator|videographer|representative|coordinator|strategist|producer|director)$/i;
 const introduction = /^(?:I(?: am|['’]m)|We(?: are|['’]re))\s+(?:an?\s+)?(.{3,80}?)(?=[.,;:]|\s+(?:who|that|with|for|in|based|helping|building|working)\b|$)/i;
+// "We are Fern & Loop, a small web studio": only capitalised words, followed by what they are.
+const introducedName = /^(?:I(?: am|['’]m)|We(?: are|['’]re)) (\p{Lu}[\p{L}\p{M}.'’-]*(?: (?:&|and|[\p{Lu}\d][\p{L}\p{M}\d.'’-]*))*), (?=an? )/u;
+
+function introduced(line: string) {
+  const name = introducedName.exec(line)?.[1];
+  return name && !roleEnding.test(name) ? name : undefined;
+}
 
 // Suggest a short role line. Never derive a public search from prose, links or contact information.
 export function suggestHeadline(text: string) {
@@ -48,14 +55,17 @@ export function suggestHeadline(text: string) {
   const role = lines.find(line => line.length <= 60 && line.split(/\s+/).length <= 6 &&
     /^[\p{L}\p{M} .+#&/-]+$/u.test(line) && roleEnding.test(line) &&
     !/https?|www\.|\b(?:seeking|hiring|looking|need|hire|about|for)\b/i.test(line));
-  const described = introduction.exec(lines[0] ?? "")?.[1];
+  const first = lines[0] ?? "", name = introduced(first);
+  const described = introduction.exec(name ? first.replace(name + ", ", "") : first)?.[1];
   return role ?? (described && !contact.test(described) ? described[0]!.toUpperCase() + described.slice(1) : undefined);
 }
 
 export function suggestName(text: string) {
   const line = text.split("\n", 1)[0]!.trim();
   const name = line.length <= 55 && /^(?:\p{Lu}[\p{L}\p{M}.'’-]* ){1,3}\p{Lu}[\p{L}\p{M}.'’-]*$/u.test(line);
-  return name && !roleEnding.test(line) && !/(?:^| )(?:résumé|resume|profile|cv|curriculum)(?: |$)/i.test(line) ? line : undefined;
+  if (name && !roleEnding.test(line) && !/(?:^| )(?:résumé|resume|profile|cv|curriculum)(?: |$)/i.test(line)) return line;
+  const other = introduced(line);
+  return other?.includes(" ") ? other : undefined; // One word can be anything, as in "I am German, a designer"
 }
 
 const sections = {

@@ -25,7 +25,7 @@ More to try:
 
 - **Find a job.** Ask `Find more jobs for my profile.` Choose **Find openings → Search the web → Follow board → Follow and scan**, then open Cedar Works. In **Application**, choose **Add employer questions** and tick **Also draft an introduction**. The introduction appears under **Contact**.
 - **Pitch a posted project.** Under **Clients → Projects**, choose **Plan pitch** for Cirrus Studio. Draft a pitch, edit it, save it and have the new version reviewed. **Mark pitch sent** only records what you did yourself. After six days without a new stage, Kite reminds you to follow up.
-- **Search by keyword.** Under **You → Searches and sources → Boards and feeds**, add `TypeScript` to **Jobicy keyword search**. Then choose **Scan now** on Jobs and look for Fieldstone Studio.
+- **Search by keyword.** Under **You → Searches and sources → Boards and feeds**, add `TypeScript` to **Jobicy keyword search**. Then choose **Scan now** on Jobs. Fieldstone Studio offers contract work, so it appears under **Clients → Projects**.
 - **Bring in results.** Under **You → Searches and sources → Bring in results**, choose **Use sample results** to see how listings from [another agent](agent-workflow.md) are checked.
 
 Quit the sample and run `pnpm start` for your own workspace. From there you can open the sample again under **You**. While the sample is open, your own workspace does nothing.

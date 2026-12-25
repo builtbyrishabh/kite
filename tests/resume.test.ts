@@ -87,6 +87,19 @@ test("a short business description fills the offer and leaves out what it does n
   });
 });
 
+test("a name in the first sentence is no role, so an email is not signed with it twice", () => {
+  for (const [line, headline, name] of [
+    ["We are Fern & Loop, a small web studio in Leeds. We build shops.", "Small web studio", "Fern & Loop"],
+    ["I’m Taylor Lake, a product designer for clinics.", "Product designer", "Taylor Lake"],
+    ["We're Studio 12 and Sons, an animation team.", "Animation team", "Studio 12 and Sons"],
+    ["I am German, a copywriter.", "Copywriter", undefined], // One word can be anything
+    ["I am a designer.", "Designer", undefined],
+    ["I am a designer, a teacher and a father.", "Designer", undefined],
+    ["I am Senior Designer, a teacher at heart.", "Senior Designer", undefined],
+    ["We are Webflow experts, a team of three.", "Webflow experts", undefined],
+  ] as const) assert.deepEqual([summarize(line).headline, suggestName(line)], [headline, name], line);
+});
+
 test("examples do not depend on the first word and never carry contact details or lists", () => {
   assert.deepEqual(suggestExamples([
     "Northwind Labs 2022–present", "Search answers now link to the page they came from.",
