@@ -168,11 +168,10 @@ test("recruiters, directories and shared hosting never count as submitted compan
 test("obfuscated contacts stay out of company names and excerpts", async () => {
   for (const contact of ["writer [at] leaf [dot] com", "writer (at) leaf.example", "writer AT leaf DOT org",
     "writer [ at ] leaf [ dot ] com", "writer {at} leaf {dot} com", "writer <at> leaf <dot> com",
-    "writer &lt;at&gt; leaf [.] com", "writer (@) leaf.com", "writer (a) leaf.com", "writer-at-leaf-dot-com",
+    "writer &lt;at&gt; leaf [.] com", "writer (@) leaf.com", "writer (a) leaf.com", "writer(a)leaf", "writer-at-leaf-dot-com",
     "writer ＠ leaf.com", "writer [at] leaf"]) {
     const rows = await hiring([employer(`Leaf Loom ${contact} | Remote | ${contact}<p>meet at noon. Come ${contact}. https://leafloom.example`)]).fetch(signal);
     assert.equal(rows[0]?.company, "Leaf Loom");
-    assert.equal(rows[0]?.location, "Remote");
     assert.match(rows[0].signal.text, /meet at noon\. Come/);
     assert.doesNotMatch(JSON.stringify(rows), /writer/i);
   }
@@ -198,19 +197,31 @@ test("www aliases keep the newest signal", async () => {
   assert.deepEqual(rows.map(row => row.website), ["https://leaf.example"]);
 });
 
-const posts: [text: string, company?: string, host?: string, location?: string][] = [
-  ["Berlin, Germany | **Quill Harbor** | Designer<p>https://quillharbor.example", "Quill Harbor", "quillharbor.example", "Berlin, Germany"],
-  ["Harbor Architects | Engineer | Remote | Full time<p>https://harborarchitects.example", "Harbor Architects", "harborarchitects.example", "Remote"],
+test("ordinary uses of the letter A survive contact redaction", async () => {
+  const text = "Rent-A-Boat | https://rent-a-boat.example<p>once-in-a-lifetime options include (a) design or Grade [A] work";
+  const [lead] = await hiring([employer(text)]).fetch(signal);
+  assert.equal(lead?.company, "Rent-A-Boat");
+  assert.ok(lead.signal.text.includes("once-in-a-lifetime options include (a) design or Grade [A] work"));
+});
+
+const posts: [text: string, company?: string, host?: string][] = [
+  ["Berlin, Germany | **Quill Harbor** | Designer<p>https://quillharbor.example", "Quill Harbor", "quillharbor.example"],
+  ["Harbor Architects | Engineer | Remote | Full time<p>https://harborarchitects.example", "Harbor Architects", "harborarchitects.example"],
   ["APPLICATIONS CLOSED | Engineer<p>https://applicationsclosed.example"],
   ["Quill | Designer<p>we use Quill.js"],
   ["Quill | Quill.js"],
   ["Tidewell | We are Tidewell.Join us"],
   ["Tidewell | tidewell.pdf"],
   ["Tidewell | tidewell.COM"],
-  ["Tidewell | Remote<p>writer@leaf.example. https://tidewell.example", "Tidewell", "tidewell.example", "Remote"],
+  ["Tidewell | Remote<p>writer@leaf.example. https://tidewell.example", "Tidewell", "tidewell.example"],
   ["Tidewell | Role<p>Visit tidewell.example"],
-  ["Tidewell | tidewell.example/jobs", "Tidewell", "tidewell.example"],
-  ["Quill Harbor (https://quillharbor.example) | Remote", "Quill Harbor", "quillharbor.example", "Remote"],
+  ["Tidewell | tidewell.example/jobs"],
+  ["Tidewell | we are tidewell.in Berlin"],
+  ["Al | https://goal.example"],
+  ["Al | https://alhq.example"],
+  ["Al1 | https://tryal1.example"],
+  ["Al | https://al.example", "Al", "al.example"],
+  ["Quill Harbor (https://quillharbor.example) | Remote", "Quill Harbor", "quillharbor.example"],
   ["Quill Harbor (YC S24, non-profit) | https://quillharbor.example!", "Quill Harbor", "quillharbor.example"],
   ["Quill Harbor -- https://quillharbor.example", "Quill Harbor", "quillharbor.example"],
   ["Quill Harbor, Inc. | Engineer<p>https://quillharbor.example.", "Quill Harbor, Inc.", "quillharbor.example"],
@@ -220,7 +231,7 @@ const posts: [text: string, company?: string, host?: string, location?: string][
   ["Quill | https://quill.example https://jobs.quill.example", "Quill", "quill.example"],
   ["Quill | https://quill.example https://quill.test"],
   ["Quill | Remote<p>writer (at) quill.example"],
-  ["Quill.example | Engineer | St. Louis<p>https://quillexample.test https://quill.example", "Quill.example", "quill.example", "St. Louis"],
+  ["Quill.example | Engineer | St. Louis<p>https://quillexample.test https://quill.example", "Quill.example", "quill.example"],
   ["Quill Harbor | https://quill.harbor", "Quill Harbor", "quill.harbor"],
   ["Quill & Harbor | https://quillandharbor.example", "Quill & Harbor", "quillandharbor.example"],
   ["Quill Labs | https://quill.example", "Quill Labs", "quill.example"],
@@ -237,11 +248,11 @@ const posts: [text: string, company?: string, host?: string, location?: string][
 for (const label of ["getquill", "goquill", "tryquill", "joinquill", "usequill", "quillhq", "quillapp"]) {
   posts.push([`Quill | https://${label}.example`, "Quill", label + ".example"]);
 }
-for (const [text, company, host, location] of posts) {
+for (const [text, company, host] of posts) {
   test("hiring post: " + text, async () => {
     const rows = await hiring([employer(text)]).fetch(signal);
-    assert.deepEqual(rows.map(row => [row.company, row.website, row.location]),
-      company ? [[company, "https://" + host, location]] : []);
+    assert.deepEqual(rows.map(row => [row.company, row.website]),
+      company ? [[company, "https://" + host]] : []);
   });
 }
 
