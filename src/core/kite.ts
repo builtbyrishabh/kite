@@ -103,7 +103,7 @@ export class Kite {
   #outbox: Outbox;
   #closing = false;
   #account?: string | null;
-  #lookup?: { stop: AbortController; done: Promise<string | undefined> };
+  #lookup?: AbortController;
   #nextLookup = 0;
   #active?: Role;
   #providers: Snapshot["providers"];
@@ -281,7 +281,7 @@ export class Kite {
     this.#deps.mailboxId = mailboxId;
     this.#deps.mail = mail;
     this.#deps.recipient = recipient;
-    this.#lookup?.stop.abort();
+    this.#lookup?.abort();
     this.#account = undefined;
     this.#nextLookup = 0;
     this.#deps.changed();
@@ -293,19 +293,20 @@ export class Kite {
     const { mail, now, changed } = this.#deps;
     if (this.#account || !mail || !this.#sender() || now() < this.#nextLookup) return;
     this.#nextLookup = now() + 900_000;
-    const stop = new AbortController();
-    const done = mail.account(stop.signal).catch(() => undefined);
-    this.#lookup = { stop, done };
-    const account = await done;
-    if (stop.signal.aborted) return;
-    this.#account = account ?? null;
-    changed();
+    await this.#task(async stop => {
+      this.#lookup = stop;
+      const account = await mail.account(stop.signal).catch(() => undefined);
+      if (stop.signal.aborted) return;
+      this.#account = account ?? null;
+      changed();
+    });
   }
 
-  async checkProviders() {
+  checkProviders() { return this.#task(check => this.#checkProviders(check)); }
+
+  async #checkProviders(check: AbortController) {
     void this.#findAccount();
-    for (const check of this.#checks.keys()) check.abort();
-    const check = new AbortController();
+    for (const running of this.#checks.keys()) running.abort();
     const results = Promise.all(this.#deps.agents.map(async provider =>
       ({ id: provider.id, name: provider.name, checking: false, ...await provider.status(check.signal) })));
     this.#checks.set(check, results);
@@ -327,15 +328,12 @@ export class Kite {
   async close() {
     this.#closing = true;
     this.cancel();
-    this.#lookup?.stop.abort();
-    for (const check of this.#checks.keys()) check.abort();
     // Everything stops here, except a message that is already leaving. It keeps its receipt.
     // The user can still undo, stop or open something meanwhile, so look again.
     while (this.#tasks.size) {
       for (const stop of this.#tasks.keys()) stop.abort();
       await Promise.all(this.#tasks.values());
     }
-    await Promise.allSettled([this.#lookup?.done, ...this.#checks.values()]);
   }
 
   async #task<T>(work: (stop: AbortController) => Promise<T>) {

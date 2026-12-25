@@ -923,16 +923,27 @@ test("closing stops whatever runs and waits until nothing uses the store any mor
     assert.deepEqual(await work, command && { error: "Task stopped." }, name);
     assert.equal(f.state.activity[0]?.title, "Stopped", name);
   }
-  // The user opens a company's website while Kite is closing already.
-  const f = setup(t, { sources: () => [board], open: never });
-  f.store.put("prospects", { id: "example.test", company: "Example", website: "https://example.test", firstSeen: 1, lastSeen: 1, stage: "found",
-    signal: { kind: "launch", text: "Launch", url: "https://news.example", at: new Date(1).toISOString() }, source: { id: "news", name: "News" }, score: 0, reasons: [] });
-  const scanning = f.app.act(scan);
-  const closing = f.app.close();
-  const opening = f.app.act({ type: "openProspect", id: "example.test", target: "website" });
-  await closing;
-  f.restart();
-  assert.deepEqual([await scanning, await opening], [{ error: "Task stopped." }, { error: "Task stopped." }]);
+  // The user opens a company's website while Kite is closing already, whatever it still waits for.
+  const waits: Record<string, [Partial<Dependencies>, (app: Kite) => Promise<unknown>]> = {
+    "a scan": [{ sources: () => [board] }, app => app.act(scan)],
+    "a provider check": [{ agents: [{ ...demoAgent(), status: hang }] }, app => app.checkProviders().catch(() => {})],
+    "the account lookup": [{ mail: { ...createComposio(), mode: "live", account: hang }, mailboxId: "mailbox", recipient: "owner@example.test" }, app => app.checkProviders()],
+  };
+  for (const [name, [changes, start]] of Object.entries(waits)) {
+    started = Promise.withResolvers();
+    const f = setup(t, { ...changes, open: never });
+    f.store.put("prospects", { id: "example.test", company: "Example", website: "https://example.test", firstSeen: 1, lastSeen: 1, stage: "found",
+      signal: { kind: "launch", text: "Launch", url: "https://news.example", at: new Date(1).toISOString() }, source: { id: "news", name: "News" }, score: 0, reasons: [] });
+    const running = start(f.app);
+    await started.promise;
+    const closing = f.app.close();
+    await new Promise(resolve => setImmediate(resolve));
+    const opening = f.app.act({ type: "openProspect", id: "example.test", target: "website" });
+    await closing;
+    f.restart();
+    assert.deepEqual(await opening, { error: "Task stopped." }, name);
+    await running;
+  }
 });
 
 test("a digest and a scan cannot start while closing waits for a provider", async t => {
