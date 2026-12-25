@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { initialSettings } from "../src/core/model.ts";
-import { defaultClients } from "../src/core/clients/model.ts";
+import { initialSettings, profileSchema } from "../src/core/model.ts";
+import { clientsSchema, defaultClients } from "../src/core/clients/model.ts";
 import {
-  addReading, blank, changeExample, check, fromReading, fromSettings, jobsOnly, merge, startSettings, type Business, type Example,
+  addReading, blank, changeExample, check, fromReading, fromSettings, jobsOnly, merge, startSettings, whatIsNew, type Business, type Example,
 } from "../src/renderer/business-draft.ts";
 import { countries } from "../src/renderer/countries.ts";
 import { summarize } from "../src/renderer/resume.ts";
@@ -145,7 +145,6 @@ test("a reading added to a saved profile only fills gaps and adds what is new", 
   assert.equal(merged.resumeName, "taylor.pdf");
   assert.deepEqual(merged.examples.slice(0, 2), saved.examples);
   assert.equal(merged.examples.length, 4);
-  assert.deepEqual(merged.news, []);
   // The text stays beside the unsaved form and is not part of what Kite saves.
   assert.deepEqual(merged.sources.map(source => source.text), [resume]);
   assert.doesNotMatch(JSON.stringify(check(merged).confirmed), /I design checkout flows for small online shops/);
@@ -164,16 +163,83 @@ test("an update offers new examples unticked, adds new lines to a known role and
   assert.deepEqual(next.examples.map(row => [row.text, row.use]),
     [[tests, true], [errors, false], ["Moved 40 shops to a faster checkout page.", false]]);
   assert.deepEqual(history(next), [[tests, long]]);
-  assert.deepEqual(next.news, [
-    "2 new examples. Tick what Kite may show.",
-    `New under ${role.heading}: “${long}”`,
-    "New skills: Sketching",
-    "New words that show a company may need you: Sketching",
+  assert.deepEqual(whatIsNew(saved, next), [
+    { text: "2 new examples, 0 ticked. Kite shows only the ones you tick." },
+    { text: "New under " + role.heading, lines: [long] },
+    { text: `New under ${role.heading} (only if you tick the examples)`, lines: [errors, "Moved 40 shops to a faster checkout page."] },
+    { text: "New skills: Sketching" },
+    { text: "New words that show a company may need you: Sketching" },
   ]);
   assert.deepEqual(history(edited(edited(next, "Moved 40 shops to a faster checkout page.", { use: true }), errors, { use: true })),
     [[tests, errors, "Moved 40 shops to a faster checkout page.", long]]);
-  assert.doesNotMatch(JSON.stringify(check(next).confirmed), /new example/);
-  assert.deepEqual(addReading(saved, fromReading(summarize(""), [])).news, ["Kite found nothing new in this text."]);
+  assert.deepEqual(whatIsNew(saved, addReading(saved, fromReading(summarize(""), []))), []);
+  // The same text once more, before the person saves: the list stays the same.
+  assert.deepEqual(whatIsNew(saved, addReading(next, { ...reading, jobs: [role] })), whatIsNew(saved, next));
+});
+
+test("each line of a new role is listed before an update saves it", () => {
+  const saved = fromSettings(check({ ...read(), country: "GB", offer: "I redesign checkouts." }).confirmed!);
+  const facts = Array.from({ length: 7 }, (_, i) => `Moved shop number ${i + 1} to a faster checkout page.`);
+  const deals = "Handled confidential deals for two investors.";
+  const heading = "Designer · Elm Shop · 2019–2021";
+  const reading: Business = { ...read(), jobs: [{ id: heading, heading, bullets: [...facts, deals].join("\n") }],
+    examples: facts.map(text => ({ id: text, text, use: true })) };
+  const form = addReading(saved, reading);
+  assert.deepEqual(whatIsNew(saved, form).filter(row => row.lines), [
+    { text: "New role: " + heading, lines: [deals] }, { text: `New role: ${heading} (only if you tick the examples)`, lines: facts },
+  ]);
+  // Whatever the CV would use is confirmed already or stands in the list, also when a tick brings a line back.
+  for (const card of [form, edited(form, facts[2]!, { use: true })]) {
+    const shown = whatIsNew(saved, card).flatMap(row => row.lines ?? []);
+    for (const line of history(card)!.flat()) assert.ok([errors, tests, ...shown].includes(line), line);
+  }
+});
+
+test("a line that stands twice leaves the CV as a whole and returns once", () => {
+  const card = read();
+  const twice = { ...card, jobs: [{ ...card.jobs[0]!, bullets: [errors, tests, errors + " "].join("\n") }] };
+  const without = edited(twice, errors, { use: false });
+  assert.equal(without.jobs[0]!.bullets, tests);
+  assert.deepEqual(history(without), [[tests]]);
+  assert.deepEqual(history(edited(without, errors, { use: true })), [[errors, tests]]);
+  // Even a line typed again does not carry the sentence of an unticked example into the CV.
+  const again = { ...without, jobs: [{ ...without.jobs[0]!, bullets: tests + "\n" + errors }] };
+  assert.deepEqual(history(again), [[tests]]);
+});
+
+test("what the person took out stays out when the same résumé is read again under another heading", () => {
+  const before = read(), first = merge(blank, blank, before), renamed = resume.replace("Birch Works", "Birch Works Ltd");
+  const inHistory = { ...first, examples: first.examples.slice(1), jobs: [{ ...first.jobs[0]!, bullets: tests }] };
+  for (const card of [edited(first, errors), inHistory]) {
+    const once = merge(card, before, read(renamed));
+    const next = merge(once, read(renamed), before);
+    for (const { examples, jobs } of [once, next]) {
+      assert.doesNotMatch(JSON.stringify([examples, jobs]), /Cut checkout errors/);
+    }
+    assert.doesNotMatch(JSON.stringify(addReading(card, read(renamed)).jobs), /Cut checkout errors/);
+  }
+  // Another résumé takes the place of the first one. That is no removal, so the first one can come back.
+  const other = read("Taylor Lake\nProduct Designer\n\nExperience\nDesigner · Elm Shop · 2019–2024\n- Rebuilt the size guide for 40 shoes and boots.");
+  assert.deepEqual(history(merge(merge(first, before, other), other, before)), [[errors, tests]]);
+});
+
+test("each part the settings can refuse has a message under the name of its field", () => {
+  const refused: Partial<Record<keyof Business, string>> = {
+    name: "", country: "", years: "90", headline: "", skills: "", excludedCompanies: "x".repeat(141), offer: "x".repeat(601),
+    keywords: "x".repeat(141), perDay: "9", address: "y".repeat(201), education: "x".repeat(201), contact: "x".repeat(321),
+    resumeName: "x".repeat(300),
+  };
+  const good = { ...read(), country: "GB", offer: "I redesign checkouts." };
+  assert.ok(check(good).confirmed);
+  for (const [field, text] of Object.entries(refused)) {
+    const { problems, confirmed } = check({ ...good, [field]: text });
+    assert.deepEqual(Object.keys(problems), [field]);
+    assert.ok(problems[field]);
+    assert.equal(confirmed, undefined);
+  }
+  assert.match(check({ ...good, years: "90" }).problems.years!, /0 to 80/);
+  const named = new Set(["evidence", "cv", "enabled", "clients", ...Object.keys(refused)]);
+  for (const field of [...Object.keys(profileSchema.shape), ...Object.keys(clientsSchema.shape)]) assert.ok(named.has(field), field);
 });
 
 test("an update keeps confirmed work history and an unsaved correction", () => {

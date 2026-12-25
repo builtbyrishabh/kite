@@ -8,6 +8,7 @@ import { createComposio } from "../src/integrations/composio/index.ts";
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { commands } from "../src/core/commands.ts";
+import { briefLimit } from "../src/core/contacts.ts";
 import { initialSettings, readSettings } from "../src/core/model.ts";
 import { outgoingFingerprint, type Outgoing } from "../src/core/outbox.ts";
 import { Store } from "../src/storage/store.ts";
@@ -58,7 +59,7 @@ test("only bounded messages, approvals and briefs cross the command boundary", (
   const edit = { type: "editOutgoing", id, version, messages };
   const approval = { id, fingerprint: outgoingFingerprint(item, "account") };
   const approve = { type: "approve", items: [approval] };
-  const brief = { type: "readBrief", provider: "demo", text: "a".repeat(60_000) };
+  const brief = { type: "readBrief", provider: "demo", text: "a".repeat(briefLimit) };
   for (const value of [edit, approve, brief, { type: "prospect", id: "example.test", stage: "won" }]) {
     assert.deepEqual(commands.parse(value), value);
     assert.ok(!commands.safeParse({ ...value, extra: true }).success);

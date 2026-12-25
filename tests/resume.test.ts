@@ -13,8 +13,8 @@ test("plain résumé import preserves Unicode, line structure and inert text", a
 
 test("unsupported, binary, blank and oversized files return actionable errors", async () => {
   await assert.rejects(readResume(new File(["old"], "old.doc")), /PDF, DOCX/);
-  await assert.rejects(readResume(new File(["\0binary"], "binary.txt")), /UTF-8/);
-  await assert.rejects(readResume(new File(["\n\n"], "empty.txt")), /No selectable text/);
+  await assert.rejects(readResume(new File(["\0binary"], "binary.txt")), /Save it as PDF again/);
+  await assert.rejects(readResume(new File(["\n\n"], "empty.txt")), /no text in this file/);
   await assert.rejects(readResume(new File(["x".repeat(30_001)], "long.txt")), /30,000/);
   await assert.rejects(readResume(new File([new Uint8Array(5 * 1024 * 1024 + 1)], "big.pdf")), /5 MiB/);
 });

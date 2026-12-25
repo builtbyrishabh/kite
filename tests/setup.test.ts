@@ -5,7 +5,7 @@ import { initialSettings } from "../src/core/model.ts";
 import type { AgentProvider, AgentRequest } from "../src/core/ports.ts";
 import { proposalSchema, readBrief } from "../src/core/setup.ts";
 import { historyYears } from "../src/core/work-years.ts";
-import { withoutContacts } from "../src/core/contacts.ts";
+import { briefLimit, textLimit, withoutContacts } from "../src/core/contacts.ts";
 import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { Store } from "../src/storage/store.ts";
 
@@ -197,8 +197,39 @@ test("contact filtering preserves facts and removes whole addresses, phone numbe
   }
 });
 
+test("a label says that the rest of its entry is a contact, and work after the same word stays", () => {
+  const contacts = ["Mobile: 9876543210", "Mobile No.: 98765 43210", "Phone 9876543210", "WhatsApp: 9876543210 any time", "Tel: 612 345 678 (evenings)",
+    "M: 98765-43210", "Email: ada (at) example (dot) test", "Email: ada at example dot test", "LinkedIn: ada-lake", "LinkedIn: Ada Lake", "LinkedIn: ada-dev for work",
+    "GitHub: @ada_dev", "GitHub: ada_dev (open source)", "Portfolio: example.test", "Website: EXAMPLE.TEST", "Website: HTTPS://EXAMPLE.TEST/ada",
+    "Address: 12 Paper Street, Leeds LS1 4AB", "Home address: Flat 5B, 17 Paper Street", "Adresse : 14 rue du Cerf, 75000 Ville"];
+  for (const contact of contacts) {
+    const text = withoutContacts(contact + " | Leeds"), label = /^[^:\d]*:?/.exec(contact)![0].trim();
+    assert.equal(text.replace(/ +/g, " "), `${label} [contact omitted] | Leeds`.replace(/ +/g, " "), contact);
+  }
+  assert.equal(withoutContacts("HTTPS://EXAMPLE.TEST/ada"), "[contact omitted]");
+  assert.equal(withoutContacts("Address:\n17 Paper Street,\nCloud City, WA 98101\nDesigner"), "Address:\n[contact omitted]\n[contact omitted]\nDesigner");
+  const facts = ["Mobile: React Native, Flutter", "Mobile: 30% faster checkout", "Mobile: 1 200 000 downloads", "Mobile: 2018 - 2022", "Head of Mobile 2018 – 2022",
+    "LinkedIn: doubled readership.", "GitHub: Actions, Copilot", "Website: Next.js", "Web: ASP.NET, React", "Portfolio: 12 client sites",
+    "Email: Mailchimp, Klaviyo", "Email marketing for 40 shops", "WhatsApp: 12 000 messages a day", "Call center: 40 agents", "Addressed 40 bugs"];
+  for (const fact of facts) assert.equal(withoutContacts(fact), fact);
+});
+
+test("a mobile number without a label goes from the first lines, and amounts stay", () => {
+  assert.equal(withoutContacts("Ada Lake\nDesigner, Pune 9876543210"), "Ada Lake\nDesigner, Pune [contact omitted]");
+  for (const fact of ["Budget ₹9876543210", "Raised 8000000000 rupees", "\n".repeat(12) + "Handled order 9876543210"]) assert.equal(withoutContacts(fact), fact);
+});
+
+test("a full description and a full résumé fit into one reading", async t => {
+  const app = workspace(t, { ...demoAgent(), async run() { return business; } });
+  const text = ["a".repeat(textLimit), "b".repeat(textLimit)].join("\n\n");
+  assert.equal(text.length, briefLimit);
+  assert.ok((await app.act({ type: "readBrief", provider: "demo", text })).proposal);
+  assert.ok((await app.act({ type: "readBrief", provider: "demo", text: text + "c" })).error);
+});
+
 test("maximum hostile inputs finish in under three seconds each", () => {
-  for (const chunk of ["a", " ", "-", "a-", "1 ", "1 000 ", "1 a a a a a a ", "a.", "2019-", "a@", "(1) "]) {
+  for (const chunk of ["a", " ", "-", "a-", "1 ", "1 000 ", "1 a a a a a a ", "a.", "2019-", "a@", "(1) ",
+    "Email: ", "Phone ", "Mobile: 1 ", "GitHub: a ", "Portfolio: a.", "Address: ,\n", "9876 "]) {
     const text = chunk.repeat(Math.ceil(60_000 / chunk.length)).slice(0, 60_000);
     const start = performance.now();
     withoutContacts(text);

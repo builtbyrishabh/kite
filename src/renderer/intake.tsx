@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Clipboard, FileText, FileUp, LoaderCircle, RefreshCw, Square } from "lucide-react";
-import { briefLimit, withoutContacts } from "../core/contacts.ts";
+import { briefLimit, textLimit, withoutContacts } from "../core/contacts.ts";
 import type { Provider } from "../core/model.ts";
 import type { Proposal } from "../core/setup.ts";
 import { fromReading, type Business, type Source } from "./business-draft.ts";
-import { Field, TextArea } from "./fields.tsx";
+import { Field, focusProblem, TextArea } from "./fields.tsx";
 import { account } from "./providers.ts";
 import { summarize } from "./resume.ts";
 import { useKite } from "./ui.tsx";
@@ -42,7 +42,7 @@ export function useIntake(place: "first run" | "update") {
       const { readResume } = await import("./files.ts");
       keep({ file: { name: chosen.name, text: await readResume(chosen), file: true } });
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : "Choose another résumé.");
+      setProblem(`${error instanceof Error ? error.message : "Choose another file."} You can also paste the text below.`);
     } finally { setOpening(false); }
   }
   return {
@@ -53,6 +53,16 @@ export function useIntake(place: "first run" | "update") {
     clear: () => texts.hold(place, undefined),
     sources: [about, ...file ? [file] : []].filter(({ text }) => text.trim()),
   };
+}
+
+const figure = (count: number) => count.toLocaleString("en-GB");
+
+export function Continue({ intake, next, children }: { intake: Intake; next: () => void; children?: ReactNode }) {
+  return <button className="primary self" disabled={intake.opening} onClick={event => {
+    if (!intake.sources.length) intake.setProblem("Add a résumé or write a few sentences first.");
+    else if (intake.about.length > textLimit) focusProblem(event.currentTarget.closest("main, dialog"));
+    else next();
+  }}>Continue{children}</button>;
 }
 
 export function Describe({ intake }: { intake: Intake }) {
@@ -71,8 +81,8 @@ export function Describe({ intake }: { intake: Intake }) {
     </label>
     {problem && <p role="alert" className="danger-text">{problem}</p>}
     {file && <button type="button" className="link self" onClick={remove}>Remove {file.name}</button>}
-    <Field label="Describe your business" hint="What you do, for whom, and what came of it. A résumé, a description or both are fine.">
-      <TextArea rows={4} maxLength={30_000} value={about} onChange={event => describe(event.target.value)}
+    <Field label="Describe your business" problem={about.length > textLimit ? `This text has ${figure(about.length)} characters. Shorten it to ${figure(textLimit)}.` : undefined} hint="What you do, for whom, and what came of it. A résumé, a description or both are fine.">
+      <TextArea rows={4} value={about} onChange={event => describe(event.target.value)}
         placeholder="e.g. I redesign checkouts for small online shops. Last year I cut failed payments by 30% for a bike shop."/>
     </Field>
   </div>;
@@ -139,8 +149,9 @@ export function Read({ intake, done, children }: { intake: Intake; done: (readin
   }
 
   return <div className="stack reader">
-    {provider && sources.map((source, i) => <Field key={i} label={source.file ? "Text from " + source.name : source.name}>
-      <TextArea className="source" maxLength={30_000} readOnly={reading} value={outgoing[i]} onChange={event => correct(source, event.target.value)}/></Field>)}
+    {provider && sources.map((source, i) => <Field key={i} label={source.file ? "Text from " + source.name : source.name}
+      hint={i === sources.length - 1 && "Kite removes phone numbers, email addresses and links. Check that your street address isn’t in the text."}>
+      <TextArea className="source" readOnly={reading} value={outgoing[i]} onChange={event => correct(source, event.target.value)}/></Field>)}
     {ready.length > 1 && <fieldset className="choices"><legend>Which subscription should read it?</legend>
       {ready.map(row => <label className="check choice" key={row.id}>
         <input type="radio" name="reader" checked={row === provider} disabled={reading} onChange={() => choose(row.id)}/>{row.name}</label>)}
@@ -148,10 +159,10 @@ export function Read({ intake, done, children }: { intake: Intake; done: (readin
     {!provider && <SignIn providers={readers}/>}
     <div className="step-actions">
       {problem && <p role="alert" className="warning">{problem}</p>}
-      {provider && text.length > briefLimit && <p role="alert" className="warning">{provider.name} can read up to {briefLimit.toLocaleString("en-GB")} characters
-        at once. This is {text.length.toLocaleString("en-GB")}. Shorten it above, or read on this device.</p>}
+      {provider && text.length > briefLimit && <p role="alert" className="warning">This is {figure(text.length - briefLimit)} characters
+        more than Kite can send at once. Shorten it above, or read on this device.</p>}
       {provider && <small>{data.demo ? "This sample simulates the reading. Nothing leaves this device." :
-        `Exactly the text above goes to ${provider.name}${company ? `, on your ${company} subscription,` : ""} when you press the button. Kite already took out the email addresses, phone numbers and links it recognised. Delete anything else you don’t want ${provider.name} to read.`}</small>}
+        `Exactly the text above goes to ${provider.name}${company ? `, on your ${company} subscription,` : ""} when you press the button. Delete anything you don’t want ${provider.name} to read.`}</small>}
       <div className="inline wrap">
         {children}
         {reading ? <button type="button" className="primary" onClick={() => void window.kite.act({ type: "cancel" })}>

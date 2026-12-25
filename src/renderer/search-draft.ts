@@ -2,9 +2,9 @@ import { searchSchema, type Search } from "../core/model.ts";
 import { values } from "./business-draft.ts";
 import type { Problems } from "./fields.tsx";
 
+export type Typed = Exclude<keyof Search, "id" | "kind" | "enabled" | "remoteOnly">;
 // A search as its form holds it. Lists and numbers are the text someone types.
-export type SearchDraft = Pick<Search, "name" | "publicQuery" | "kind" | "enabled" | "remoteOnly"> &
-  Record<"titles" | "keywords" | "coreSkills" | "exclude" | "minMonthly" | "minHourly" | "minScore", string>;
+export type SearchDraft = Pick<Search, "kind" | "enabled" | "remoteOnly"> & Record<Typed, string>;
 
 export function fromSearch({ id: _, ...search }: Search): SearchDraft {
   return {
@@ -19,7 +19,7 @@ export const newSearch: SearchDraft = {
 };
 
 const terms = "Use up to 60 terms of up to 140 characters each.";
-const wrong: Record<string, string> = {
+const wrong: Record<Typed, string> = {
   name: "Name this search.", publicQuery: "Use up to 60 characters without an email address.", titles: "Add at least one title.",
   keywords: terms, coreSkills: terms, exclude: terms,
   minMonthly: "Enter whole dollars, or 0 for any pay.", minHourly: "Enter whole dollars, or 0 for any pay.", minScore: "Enter 0 to 100.",
@@ -31,7 +31,7 @@ export function checkSearch(draft: SearchDraft, id: string) {
     ...draft, id, titles: values(draft.titles), keywords: values(draft.keywords), coreSkills: values(draft.coreSkills), exclude: values(draft.exclude),
     minMonthly: number(draft.minMonthly), minHourly: number(draft.minHourly), minScore: number(draft.minScore),
   });
-  const problems: Problems = {};
-  for (const { path } of error?.issues ?? []) problems[String(path[0])] = wrong[String(path[0])];
+  const refused = new Set(error?.issues.map(issue => issue.path[0]));
+  const problems: Problems = Object.fromEntries(Object.entries(wrong).filter(([field]) => refused.has(field)));
   return { problems, search: data };
 }

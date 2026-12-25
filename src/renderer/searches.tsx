@@ -5,7 +5,7 @@ import type { Search } from "../core/model.ts";
 import { searchPlan, type Goal } from "../core/search-plan.ts";
 import { edits } from "./edits.ts";
 import { Field, focusProblem, GoalChoice, Input, TextArea } from "./fields.tsx";
-import { checkSearch, fromSearch, newSearch, type SearchDraft } from "./search-draft.ts";
+import { checkSearch, fromSearch, newSearch, type SearchDraft, type Typed } from "./search-draft.ts";
 import { Section, Sheet, date, useKite } from "./ui.tsx";
 import { latest } from "./workspace.ts";
 
@@ -26,7 +26,7 @@ function SearchForm({ id, form, store, children }: {
   const [tried, setTried] = useState(false);
   const element = useRef<HTMLFormElement>(null);
   const { problems, search } = checkSearch(value, id);
-  const field = (name: Exclude<keyof SearchDraft, "kind" | "enabled" | "remoteOnly">) => ({
+  const field = (name: Typed) => ({
     problem: tried ? problems[name] : undefined,
     control: { value: value[name], onChange: (event: { target: { value: string } }) => edit({ [name]: event.target.value }) },
   });

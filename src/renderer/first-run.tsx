@@ -4,8 +4,8 @@ import { ArrowRight } from "lucide-react";
 import type { Goal } from "../core/search-plan.ts";
 import { About, BusinessForm, Examples, Keywords, Offer, PostalAddress, Skills, SourceText, WorkHistory } from "./business.tsx";
 import { blank, check, jobsOnly, merge, startSettings, type Business } from "./business-draft.ts";
-import { focusHere, focusProblem, GoalChoice } from "./fields.tsx";
-import { Describe, Read, useIntake, type Reading } from "./intake.tsx";
+import { FirstProblem, focusHere, focusProblem, GoalChoice } from "./fields.tsx";
+import { Continue, Describe, Read, useIntake, type Reading } from "./intake.tsx";
 import { Logo, useKite } from "./ui.tsx";
 import { latest } from "./workspace.ts";
 import "./first-run.css";
@@ -59,8 +59,7 @@ export function FirstRun() {
     copy="Drop a résumé, describe your business, or both. This step stays on your device.">
     <Describe intake={intake}/>
     <div className="step-actions"><div className="inline wrap">
-      <button className="primary" disabled={intake.opening} onClick={() => intake.sources.length ? setStep("read")
-        : intake.setProblem("Add a résumé or write a few sentences first.")}>Continue<ArrowRight size={15}/></button>
+      <Continue intake={intake} next={() => setStep("read")}><ArrowRight size={15}/></Continue>
       <button className="link" onClick={() => setStep("check")}>Type in the details myself</button>
       <div className="spacer"/>
       <button className="link" onClick={async () => {
@@ -92,8 +91,9 @@ export function FirstRun() {
         <WorkHistory/>
       </BusinessForm>
       <div className="step-actions">
+        {tried && <FirstProblem problems={problems}/>}
         <small>{specialist && `Your specialists use ${specialist.name}. When it works for you, it gets what you do, your country, years and skills${goal === "jobs" ? "" : ", your offer"} and the examples you ticked. `}
-          {specialist && goal !== "jobs" && "It also checks finished client emails, with your name in them. "}
+          {specialist && goal !== "jobs" && "It also checks client emails. "}
           Job boards see your country. No email leaves without your approval.</small>
         <div className="inline">
           <button type="button" className="button" onClick={() => setStep(intake.sources.length ? "read" : "describe")}>Back</button>

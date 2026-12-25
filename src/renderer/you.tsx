@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState, type FormEvent } from "react";
+import { Fragment, useMemo, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
 import { Check, FileUp } from "lucide-react";
 import { Accounts } from "./accounts.tsx";
@@ -6,10 +6,10 @@ import { AgentLeads } from "./agent-leads.tsx";
 import {
   About, BusinessForm, Examples, Keywords, Offer, PerDay, PostalAddress, SkippedCompanies, Skills, SourceText, WorkHistory,
 } from "./business.tsx";
-import { addReading, check, fromSettings, type Business } from "./business-draft.ts";
+import { addReading, check, fromSettings, whatIsNew, type Business } from "./business-draft.ts";
 import { edits } from "./edits.ts";
-import { focusHere, focusProblem } from "./fields.tsx";
-import { Describe, Read, useIntake, type Intake, type Reading } from "./intake.tsx";
+import { FirstProblem, focusHere, focusProblem } from "./fields.tsx";
+import { Continue, Describe, Read, useIntake, type Intake, type Reading } from "./intake.tsx";
 import { Reddit } from "./reddit.tsx";
 import { Searches } from "./searches.tsx";
 import { SourceSettings } from "./source-settings.tsx";
@@ -28,8 +28,7 @@ function UpdateSheet({ intake, close, done }: { intake: Intake; close: () => voi
       <h3 ref={focusHere} tabIndex={-1}>What is new?</h3>
       <p>Kite fills what is empty and adds new skills, examples and lines of work. What you confirmed before stays as it is, and you see what is new before you save.</p>
       <Describe intake={intake}/>
-      <button className="primary self" disabled={intake.opening} onClick={() => intake.sources.length ? setStep("read")
-        : intake.setProblem("Add a résumé or write a few sentences first.")}>Continue</button>
+      <Continue intake={intake} next={() => setStep("read")}/>
     </Fragment> : <Fragment key="read">
       <h3 ref={focusHere} tabIndex={-1}>Who should read it?</h3>
       <Read intake={intake} done={done}><button className="button" onClick={() => setStep("describe")}>Back</button></Read>
@@ -40,23 +39,26 @@ function UpdateSheet({ intake, close, done }: { intake: Intake; close: () => voi
 function BusinessDetails() {
   const { data, run, go } = useKite();
   const { settings, outbox, applicationResume, busy } = data;
-  const { value, changed, edit, discard, save } = useBusiness("business", fromSettings(settings));
+  const { profile, clients } = settings;
+  const saved = useMemo(() => fromSettings({ profile, clients }), [profile, clients]);
+  const { value, changed, edit, discard, save } = useBusiness("business", saved);
   const [tried, setTried] = useState(false);
   const intake = useIntake("update");
   const [updating, setUpdating] = useState(false);
   const [suggest, setSuggest] = useState(false);
   const form = useRef<HTMLFormElement>(null);
-  const news = useRef<HTMLDivElement>(null);
-  const { problems, confirmed } = check(value);
+  const update = useRef<HTMLDivElement>(null);
+  const { problems, confirmed } = useMemo(() => check(value), [value]);
+  const news = useMemo(() => value.sources.length ? whatIsNew(saved, value) : [], [saved, value]);
   const waiting = outbox.filter(item => !item.pending && ["approved", "waiting", "active"].includes(item.state)).length;
 
   function apply({ business, notes }: Reading) {
-    const next = addReading(value, business);
     flushSync(() => {
-      edit({ ...next, news: [...new Set([...next.news, notes])].filter(Boolean) });
+      edit({ ...addReading(value, business), note: notes });
       setUpdating(false);
     });
-    news.current?.focus();
+    update.current?.focus();
+    update.current?.scrollIntoView(); // The list can be longer than the window
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -76,8 +78,10 @@ function BusinessDetails() {
     <BusinessForm business={value} problems={tried ? problems : {}} edit={edit}>
       <Section title="About you" action={<button type="button" className="button" onClick={() => setUpdating(true)}><FileUp size={15}/>Update from a résumé</button>}>
         <div className="stack">
-          {value.news.length > 0 && <div ref={news} className="hint" tabIndex={-1}><div>
-            <strong>Check what is new, then save.</strong><ul>{value.news.map(line => <li key={line}>{line}</li>)}</ul></div></div>}
+          {value.sources.length > 0 && <div ref={update} className="hint" tabIndex={-1}><div>
+            <strong>{news.length ? "Check what is new, then save." : "Kite found nothing new in this text."}</strong> {value.note}
+            <ul>{news.map(({ text, lines }, i) => <li key={i}>{text}{lines && <ul>{lines.map(line => <li key={line}>{line}</li>)}</ul>}</li>)}</ul>
+          </div></div>}
           {suggest && <p className="hint" role="status"><span className="grow">Your work or skills changed. Your searches still use the old terms.</span>
             <button type="button" className="link" onClick={() => go("You", "suggest")}>Review suggested searches</button></p>}
           <About/><Skills/>
@@ -100,6 +104,7 @@ function BusinessDetails() {
         your postal address, client finding or an example they use. They were checked against your old details.</p>}
       {applicationResume && value.name.trim() !== settings.profile.name && <p className="warning">Changing your name removes {applicationResume.name}, the résumé for
         applications by email. Add it again under Accounts and limits.</p>}
+      {tried && <FirstProblem problems={problems}/>}
       <div className="inline wrap">
         <strong>Unsaved changes</strong><small>{busy ? `You can save when Kite has finished: ${busy}.` : ""}</small><div className="spacer"/>
         <button type="button" className="button" onClick={() => { if (confirm("Discard your unsaved changes?")) { discard(); setTried(false); } }}>Discard</button>

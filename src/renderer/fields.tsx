@@ -47,6 +47,12 @@ export function ListProblem({ children }: { children?: string }) {
 // As a ref: a new step takes the focus, so that the keyboard and a screen reader follow.
 export const focusHere = (node: HTMLElement | null) => node?.focus();
 
+// Stands beside the button. A problem that has no field on this page is said here, so nothing fails without a word.
+export function FirstProblem({ problems }: { problems: Problems }) {
+  const [first, ...more] = new Set(Object.values(problems));
+  return first && <p role="alert" className="danger-text">{first}{more.length > 0 && ` ${more.length} more to correct.`}</p>;
+}
+
 // Opens every folded part around the first problem and moves there.
 export function focusProblem(form: HTMLElement | null) {
   const control = form?.querySelector<HTMLElement>("[aria-invalid=true], [data-problem]");

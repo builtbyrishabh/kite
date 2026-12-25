@@ -1,12 +1,12 @@
 import type { TextContent } from "pdfjs-dist/types/src/display/api.js";
+import { textLimit } from "../core/contacts.ts";
 import type { MailPdf } from "../core/ports.ts";
 
-const maxText = 30_000;
 const maxXml = 2 * 1024 * 1024;
 class ResumeError extends Error {}
 
 function checkLength(text: string) {
-  if (text.length > maxText) throw new ResumeError("Choose a résumé under 30,000 characters.");
+  if (text.length > textLimit) throw new ResumeError("Choose a résumé under 30,000 characters.");
 }
 
 async function openPDF(data: Uint8Array) {
@@ -132,11 +132,11 @@ export async function readResume(file: File): Promise<string> {
       : new TextDecoder("utf-8", { fatal: true }).decode(data);
     checkLength(raw);
     const text = raw.split(/\r\n?|\n/).map(line => line.trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-    if (!text) throw new ResumeError("No selectable text found. Try a searchable PDF or a text file.");
-    if (text.includes("\0")) throw new ResumeError("Save the résumé as UTF-8 text and try again.");
+    if (!text) throw new ResumeError("Kite found no text in this file. Save it as PDF again.");
+    if (text.includes("\0")) throw new ResumeError("Kite can’t read this file. Save it as PDF again.");
     return text;
   } catch (error) {
     if (error instanceof ResumeError) throw error;
-    throw new ResumeError("Could not read that résumé. Try an unlocked document or UTF-8 text.");
+    throw new ResumeError("Kite can’t read this file. Save it as PDF again.");
   }
 }

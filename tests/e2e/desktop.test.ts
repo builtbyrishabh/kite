@@ -486,8 +486,10 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
     await button(page, "Continue").click();
     assert.match(await sheet.getByLabel("Text from sample.docx").inputValue(), /local-only fixture/);
     await button(page, "Read on this device").click();
-    await page.getByText("1 new example. Tick what Kite may show.").waitFor();
-    await page.getByText(/^New role: Engineer · Elm Works · 2019–2021\./).waitFor();
+    await page.getByText("1 new example, 0 ticked. Kite shows only the ones you tick.").waitFor();
+    // Each line of a new role is listed before the person saves it.
+    await page.getByRole("listitem").filter({ hasText: "New role: Engineer · Elm Works · 2019–2021 (only if you tick the examples)" })
+      .getByText("Moved 40 shops to a faster React checkout.", { exact: true }).waitFor();
     // What is new waits for the person, also after a look at another page.
     await page.getByRole("button", { name: /^Today/ }).click();
     await button(page, "Alex").click();
@@ -495,11 +497,22 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
     const example = page.getByLabel(/^Use this example: Moved 40 shops/);
     assert.equal(await example.isChecked(), false);
     await example.check();
+    await page.getByText("1 new example, 1 ticked. Kite shows only the ones you tick.").waitFor();
+    // A refused part in a closed fold is said beside Save, opened and focused.
+    await page.getByText(/^Companies to skip/).click();
+    const skipped = page.getByLabel("One company per line");
+    await skipped.fill("Elm ".repeat(40));
+    await page.getByText(/^Companies to skip/).click();
+    await button(page, "Save").click();
+    await page.getByRole("alert").getByText("Keep each company on its own line of up to 140 characters.").waitFor();
+    assert.equal(await skipped.evaluate(node => node === document.activeElement), true);
+    await skipped.fill("Elm Shop");
     await button(page, "Save").click();
     await page.getByText("Your details are saved", { exact: true }).waitFor();
     const snapshot = await page.evaluate(() => window.kite.snapshot());
     const { profile } = snapshot.settings;
     assert.equal(profile.headline, "Checkout engineer");
+    assert.deepEqual(profile.excludedCompanies, ["Elm Shop"]);
     assert.equal(profile.evidence.at(-1), "Moved 40 shops to a faster React checkout.");
     assert.equal(profile.cv?.experience.at(-1)?.heading, "Engineer · Elm Works · 2019–2021");
     assert.equal(profile.resumeName, "sample.docx");
@@ -631,7 +644,10 @@ if (process.argv.includes("auth")) {
     const about = page.getByLabel("Describe your business");
     await about.focus();
     await page.keyboard.insertText("x".repeat(31_000));
-    assert.equal((await about.inputValue()).length, 30_000);
+    await page.getByText("This text has 31,000 characters. Shorten it to 30,000.").waitFor();
+    await button(page, "Continue").click();
+    assert.equal((await about.inputValue()).length, 31_000); // Nothing is cut off
+    assert.equal(await about.evaluate(node => node === document.activeElement), true);
     await about.fill("I redesign checkouts. Write to shop@example.test.");
     await page.getByLabel("Résumé", { exact: true }).setInputFiles({ name: "taylor.md", mimeType: "text/markdown", buffer: Buffer.from([
       "Taylor Lake", "Product Designer", "taylor@example.test | +1 202 555 0123 | https://example.test/taylor", "", "Projects",
@@ -789,8 +805,8 @@ test("LinkedIn choices and a prepared résumé survive leaving the page, and the
     assert.equal(await about.inputValue(), "I redesign checkouts for small online shops.");
     await button(page, "Continue").click();
     await button(page, "Read on this device").click();
-    await page.getByText("Check what is new, then save.").waitFor();
-    assert.match(await focused() ?? "", /^Check what is new/);
+    await page.getByText("Kite found nothing new in this text.").waitFor();
+    assert.match(await focused() ?? "", /^Kite found nothing new/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   } finally { await app.close(); }
 });

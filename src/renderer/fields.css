@@ -1,7 +1,7 @@
 .field { display: grid; gap: 6px; align-content: start; }
 .field > label { font-size: 13px; font-weight: 540; }
 .field [aria-invalid="true"] { border-color: #c4574e; }
-.field textarea, .grows { field-sizing: content; max-height: 60vh; }
+.field textarea, .grows { field-sizing: content; max-height: 40vh; }
 .row-fields { display: flex; flex-wrap: wrap; gap: 15px; }
 .row-fields > * { flex: 1 1 150px; min-width: 0; }
 .row-fields > :first-child { flex-grow: 2; }

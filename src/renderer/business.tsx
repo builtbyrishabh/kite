@@ -1,7 +1,7 @@
-import { createContext, use, useId, type ReactNode } from "react";
+import { createContext, use, useId, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { ArrowUp, Plus, Trash2 } from "lucide-react";
-import { changeExample, type Business, type Example, type Job } from "./business-draft.ts";
+import { changeExample, lines, type Business, type Example, type Job } from "./business-draft.ts";
 import { CountrySelect, Field, Input, ListProblem, TextArea, type Problems } from "./fields.tsx";
 
 type Form = {
@@ -92,8 +92,8 @@ export function PostalAddress() {
 
 export function SkippedCompanies() {
   const { business } = useForm();
-  const { problem, control } = useText("skip");
-  const count = business.skip.split("\n").filter(line => line.trim()).length;
+  const { problem, control } = useText("excludedCompanies");
+  const count = lines(business.excludedCompanies).length;
   return <details><summary>Companies to skip <small>· {count || "None"}</small></summary>
     <Field label="One company per line" problem={problem} hint="Checked on this device. Your specialists never see this list.">
       <TextArea rows={4} {...control}/>
@@ -124,12 +124,13 @@ function ExampleRow({ row }: { row: Example }) {
 // A reading can stop where a line wraps, and an example names its line. This is the whole text, line by line.
 export function SourceText() {
   const { business: { sources } } = useForm();
-  return sources.length > 0 && <details><summary>Compare with your text</summary>
-    <div className="stack fold">
+  const [open, setOpen] = useState(false);
+  return sources.length > 0 && <details onToggle={event => setOpen(event.currentTarget.open)}><summary>Compare with your text</summary>
+    {open && <div className="stack fold">
       <small>An example or a role can miss the end of a line that wraps. Complete it before you save.</small>
       {sources.map(({ name, text }, i) => <div key={i}><strong>{name}</strong>
         <ol className="source-text" tabIndex={0} aria-label={name}>{text.split("\n").map((line, n) => <li key={n}>{line}</li>)}</ol></div>)}
-    </div>
+    </div>}
   </details>;
 }
 
@@ -157,8 +158,8 @@ function JobRow({ job, index }: { job: Job; index: number }) {
       <Input placeholder="Designer · Example Studio · 2023–2025" value={job.heading} onChange={e => change({ heading: e.target.value })}/>
     </Field>
     <Field label="What you did" problem={problems[`job ${job.id} bullets`]} hint={[
-      job.emptied ? "Kite leaves this role out until it has a line." : "One fact per line, up to eight lines.",
-      waiting > 0 && `${waiting} ${waiting === 1 ? "line returns" : "lines return"} when you tick ${waiting === 1 ? "its example" : "their examples"}.`,
+      job.emptied ? "This role has no text, so your CV leaves it out." : "One fact per line, up to eight lines.",
+      waiting > 0 && `Tick its ${waiting === 1 ? "example" : "examples"} above to bring back ${waiting === 1 ? "1 line" : waiting + " lines"}.`,
     ].filter(Boolean).join(" ")}>
       <TextArea rows={2} value={job.bullets} onChange={e => change({ bullets: e.target.value, emptied: undefined })}/>
     </Field>
@@ -176,7 +177,9 @@ function JobRow({ job, index }: { job: Job; index: number }) {
 }
 
 export function WorkHistory() {
-  const { business: { jobs }, problems, edit } = useForm();
+  const { business: { jobs, examples }, problems, edit, suggested } = useForm();
+  // On a first card, a line that stands nowhere else must not hide in a closed part.
+  const [open] = useState(() => !!suggested && jobs.some(job => lines(job.bullets).some(line => !examples.some(row => row.text === line))));
   const contact = useText("contact"), education = useText("education");
   const out = jobs.filter(job => job.emptied).length;
   function add() {
@@ -184,7 +187,7 @@ export function WorkHistory() {
     flushSync(() => edit({ jobs: [...jobs, { id, heading: "", bullets: "" }] }));
     document.getElementById("job " + id)?.querySelector("input")?.focus();
   }
-  return <details>
+  return <details open={open}>
     <summary>Work history for tailored CVs <small>· {jobs.length ? `${jobs.length} ${jobs.length === 1 ? "role" : "roles"}${out ? `, ${out} left out` : ""}` : "Optional"}</small></summary>
     <div className="stack fold">
       <small>Used only when you ask for a CV. Put your most recent role first.</small>

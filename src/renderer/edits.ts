@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { unsaved } from "./unsaved.ts";
 import { receive } from "./workspace.ts";
 
@@ -7,10 +8,10 @@ export function edits<T extends object>() {
   const held = unsaved<Partial<T>>();
   return function useEdits(key: string, saved: T) {
     const changes = held.useHeld(key);
-    const value: T = { ...saved, ...changes };
+    const value: T = useMemo(() => ({ ...saved, ...changes }), [saved, changes]);
+    const changed = useMemo(() => !!changes && JSON.stringify(value) !== JSON.stringify(saved), [value, saved, changes]);
     return {
-      value,
-      changed: !!changes && JSON.stringify(value) !== JSON.stringify(saved),
+      value, changed,
       edit: (change: Partial<T>) => held.hold(key, { ...held.peek(key), ...change }),
       discard: () => held.hold(key, undefined),
       async save(task: () => Promise<unknown>) {
