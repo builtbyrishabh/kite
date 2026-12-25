@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { publicListingText } from "../../core/opening-key.ts";
 import type { Lead, LeadSource } from "../../core/ports.ts";
-import { api, looksLikeLocation, threadComments, validRows, website } from "../sources/hacker-news.ts";
+import { api, threadComments, validRows, website } from "../sources/hacker-news.ts";
 import { publicSource, type PublicFeed, type Transport } from "../sources/http.ts";
 import { description, field } from "../sources/normalize.ts";
 import { demoTransport } from "./demo.ts";
@@ -74,7 +74,7 @@ function stories(show: boolean): PublicFeed<Lead> {
   };
 }
 
-function hiringHeader(text: string) {
+function hiringCompany(text: string) {
   const [header = "", body] = text.split("\n", 2);
   if (header.length > 500) return;
   const parts = header.split(/\||\s(?:--|[-–—])\s|\sis hiring\b/i).map(part => part.trim()).filter(Boolean);
@@ -83,9 +83,7 @@ function hiringHeader(text: string) {
   const reversed = /^[^,]+,\s+[^,]+$/.test(first) && !/,\s*(?:inc|llc|ltd|corp)\.?$/i.test(first);
   const company = companyName(reversed ? namePart(parts.shift() ?? "") : first);
   if (/^(?:seeking work|hiring|remote|onsite|full[- ]time|we are hiring|applications closed)\b/i.test(company)) return;
-  if (reversed) parts.unshift(first);
-  const location = parts.filter(part => excerpt(part) === part && looksLikeLocation(part)).join(" · ");
-  return { company, location: location || undefined };
+  return company;
 }
 
 const hiring: PublicFeed<Lead> = {
@@ -94,13 +92,12 @@ const hiring: PublicFeed<Lead> = {
     const rows = new Map<string, Lead>();
     for (const post of await threadComments(get, "leads")) {
       const text = postText(post.text);
-      const header = hiringHeader(text);
-      if (!header) continue;
-      const { company, location } = header;
+      const company = hiringCompany(text);
+      if (!company) continue;
       const site = companySite(company, post.text);
       if (!site) continue;
       add(rows, {
-        company, website: site, location,
+        company, website: site,
         signal: signal("hiring", text, post.id, new Date(post.created_at)),
       });
     }
