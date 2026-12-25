@@ -97,7 +97,8 @@ async function watch(t: TestContext, prepare: (file: string) => void = () => {})
           }
           f.reading();
           const page = args.includes("--sender") ? f.page.filter(m => m.author === option("sender") && m.at > Date.parse(option("after"))) : f.page;
-          return { success: true, data: { messages: page.slice(-option("limit")).map(m => listed(option("chat"), m)) } };
+          // wacli keeps the latest and lists them newest first.
+          return { success: true, data: { messages: page.slice(-option("limit")).map(m => listed(option("chat"), m)).toReversed() } };
         }),
       });
     },
@@ -160,7 +161,6 @@ const chatter = [
   "We are not hiring React developers anymore", "We hired a React dev last month, finally", "My old boss was hiring Node developers by the dozen",
   "Paid React internship at our office", "Looking for a React dev for an unpaid side project", "Can someone review my React homework for free?",
   "Need a paid TypeScript developer. Please do not reply here, my site has a form", "Hiring a React dev, no bots please",
-  "Hiring a React dev. No replies please, use the form", "Need a React dev. Please do not send any replies", "React devs get paid nothing here, leave me alone",
   "Looking for feedback on my RAG article", "Is Next.js still the best choice for a blog?", "Can someone share the link to the Next.js meetup?",
   "The React workshop costs $15 at the door",
 ];
@@ -215,54 +215,35 @@ test("a click sends only the card that was on screen", async t => {
   assert.match(f.sent[0]?.[2] ?? "", /for Robin\./);
 });
 
-test("Kite reads the group again after the click and drops a request that is gone or taken back", async t => {
-  const later = (text: string, changes: Partial<Message> = {}) => [message("ask"), message("later", { author: "ask", at: start + 1, text, ...changes })];
+test("Kite reads the group again after the click and drops a request that is gone or changed", async t => {
+  const later = (changes: Partial<Message>) => [message("ask"), message("later", { author: "ask", at: start + 1, text: "Filled", ...changes })];
   const again = message("again", { author: "ask", at: start + 2 });
-  const gone = /changed or deleted/, over = /need no answer any more/;
-  const cases: [string, Message[], RegExp?][] = [
-    ["deleted", [], gone],
-    ["edited", [message("ask", { text: "Need a paid TypeScript developer in the office" })], gone],
-    ["another sender", [message("ask", { author: "somebody" })], gone],
-    ["filled", later("Filled, thanks all"), over],
-    ["found", later("We found a great TypeScript dev"), over],
-    ["refused", later("Don’t contact me here"), over],
-    ["only stop", later("Stop!!"), over],
-    ["no replies", later("No replies please"), over],
-    ["please none", later("Please, no replies"), over],
-    ["no messages", later("Don’t send me messages"), over],
-    ["none yet", later("Still no replies? Don’t send a CV, a link is enough")],
-    ["any replies", later("Please do not\nsend any replies"), over],
-    ["alone", later("Leave me alone"), over],
-    ["not filled", later("Not filled yet, still looking. It hasn’t been taken")],
-    ["not found", later("We have not hired anyone and haven’t found a dev")],
-    ["another stop", later("Where is the bus stop?")],
-    ["more details", later("We found an issue in the old code, and don’t mind remote")],
-    ["somebody else", later("Filled? Do not reply!", { author: "reader" })],
-    ["written before", later("Filled", { at: start - 1000 })],
-    ["written while this clock is behind", later("Filled", { at: start + hour }), over],
-    ["long refusal", later("Do not reply. Job filled. " + "Thanks to everyone who wrote. ".repeat(150)), over],
-    ["long edit", [message("ask", { text: "Need a paid TypeScript developer " + "on site ".repeat(500) })], gone],
-    ["long and harmless", later("Some background. ".repeat(250))],
-    ["forwarded refusal", later("Job filled", { row: { IsForwarded: true } }), over],
-    ["taken back", later("Filled", { row: { Revoked: true, Text: "" } })],
-    ["the user’s own message", later("Filled", { row: { FromMe: true } })],
-    ["reaction", later("", { row: { ReactionToID: "ask", ReactionEmoji: "x" } })],
+  const cases: [string, Message[], gone?: true][] = [
+    ["deleted", [], true],
+    ["edited", [message("ask", { text: "Need a paid TypeScript developer in the office" })], true],
+    ["long edit", [message("ask", { text: "Need a paid TypeScript developer " + "on site ".repeat(500) })], true],
+    ["another sender", [message("ask", { author: "somebody" })], true],
+    ["somebody else", later({ author: "reader" })],
+    ["written before", later({ at: start - 1000 })],
+    ["taken back", later({ row: { Revoked: true, Text: "" } })],
+    ["the user’s own message", later({ row: { FromMe: true } })],
+    ["reaction", later({ row: { Text: "", ReactionToID: "ask", ReactionEmoji: "x" } })],
     ["request with a picture", [message("ask", { row: { MediaType: "image" } })]],
     ["a very busy group", [message("ask"), ...Array.from({ length: 3000 }, (_, i) => message("n" + i, { at: start + 1, text: "gm" }))]],
   ];
-  for (const [name, page, reason] of cases) {
+  for (const [name, page, gone] of cases) {
     const f = await watch(t);
     await f.poll([message("ask")]);
     f.now += 5;
     f.page = page;
     const { error } = await f.send("ask");
-    if (reason) assert.match(error ?? "", reason, name);
+    if (gone) assert.match(error ?? "", /changed or deleted.*sent nothing/, name);
     else assert.equal(error, undefined, name);
-    assert.deepEqual([f.sent.length, f.db.deliveries().length, f.waiting], [reason ? 0 : 1, reason ? 0 : 1, []], name);
+    assert.deepEqual([f.sent.length, f.db.deliveries().length, f.waiting], [gone ? 0 : 1, gone ? 0 : 1, []], name);
     assert.doesNotMatch(JSON.stringify(f.db.list("conversations")), /paid/);
-    // Nobody can refuse Kite before it wrote to them, so their next request is a new card.
+    // Kite never wrote to them, so their next request is a new card.
     await f.poll([...page, again]);
-    assert.deepEqual(f.waiting.map(c => c.id), reason ? [hashed("again")] : [], name);
+    assert.deepEqual(f.waiting.map(c => c.id), gone ? [hashed("again")] : [], name);
   }
   const f = await watch(t);
   await f.poll([message("ask")]);
@@ -273,11 +254,61 @@ test("Kite reads the group again after the click and drops a request that is gon
   assert.deepEqual(await f.send("ask"), {});
 });
 
+test("a reply leaves only when the user has seen everything the person wrote since the request", async t => {
+  const f = await watch(t);
+  await f.poll([message("ask")]);
+  const seen = () => f.waiting[0]?.request?.later?.map(m => m.text);
+  // Kite does not have to understand any of these.
+  const texts = ["No more replies please.", "Please stop replying.", "Do\nnot reply.", "Bitte keine Antworten mehr", "لا ترد من فضلك", "Filled, thanks all", "Remote is fine"];
+  for (const [i, text] of texts.entries()) {
+    const old = f.shown("ask");
+    f.page = [...f.page, message("later" + i, { author: "ask", at: start + 1000 * i, text, row: { IsForwarded: i === 1 } })];
+    assert.match((await f.send("ask")).error ?? "", /wrote something new, so nothing was sent/, text);
+    assert.deepEqual(seen(), texts.slice(0, i + 1));
+    assert.match((await f.send("ask", old)).error ?? "", /This request changed/, "Another window still shows the card without it");
+  }
+  // One is edited, one arrives late, and with this computer’s clock behind one is dated in the future.
+  f.page = [message("ask"), ...f.page.slice(1).map(m => m.id === "later6" ? { ...m, text: "On site only" } : m),
+    message("late", { author: "ask", at: start + 500, text: "Budget is $800" }), message("ahead", { author: "ask", at: start + hour, text: "Never mind" })];
+  assert.match((await f.send("ask")).error ?? "", /wrote something new/);
+  f.restart();
+  assert.deepEqual(seen(), [texts[0], "Budget is $800", ...texts.slice(1, 6), "On site only", "Never mind"]);
+  assert.deepEqual([f.sent, f.db.deliveries(), f.waiting.map(c => c.status), f.alerts.length], [[], [], ["open"], 1]);
+  assert.deepEqual(await f.send("ask"), {});
+  assert.deepEqual([f.sent.length, f.waiting], [1, []]);
+  assert.doesNotMatch(JSON.stringify(f.db.list("conversations")), /paid|Never mind/);
+});
+
+test("the group watch keeps an open card up to date, so one click is enough", async t => {
+  const f = await watch(t);
+  const later = (id: string, at: number, text = id) => message(id, { author: "ask", at: start + at, text });
+  await f.poll([message("ask")]);
+  const old = f.shown("ask");
+  await f.poll([later("before", -1), message("ask"), message("reader", { text: "Me!" }), { ...later("voice", 1), row: { Text: "[Audio]", MediaType: "audio" } }]);
+  assert.equal(f.shown("ask"), old, "Nothing from them that belongs on the card");
+  const page = [message("ask"), later("first", 1), later("second", 2, message("x").text)];
+  await f.poll([page[0]!, page[2]!]);
+  for (let i = 0; i < 2; i++) await f.poll(page);
+  assert.deepEqual([f.waiting.map(c => c.request?.later?.map(m => m.id)), f.alerts.length], [[["first", "second"]], 1]);
+  assert.match((await f.send("ask", old)).error ?? "", /This request changed/);
+  assert.deepEqual([await f.send("ask"), f.sent.length], [{}, 1]);
+  // The user has read the later messages of a card that is not relevant. Only a newer request makes another one.
+  f.now += 10;
+  const more = (id: string, at: number) => message(id, { author: "other", at: start + at });
+  await f.poll([more("one", 0), more("two", 5)]);
+  assert.deepEqual(await f.end("one"), {});
+  await f.poll([more("one", 0), more("between", 3), more("two", 5)]);
+  assert.deepEqual([f.waiting, f.db.list("conversations").some(c => c.request)], [[], false]);
+  await f.poll([more("one", 0), more("two", 5), more("three", 6)]);
+  assert.deepEqual([f.waiting.map(c => c.request?.id), f.alerts.length], [["three"], 3]);
+});
+
 test("a later message that Kite can’t read completely stops the reply and leaves the decision to the user", async t => {
   const f = await watch(t);
   await f.poll([message("ask")]);
   const rows: Record<string, object | undefined> = {
     "voice note": { Text: "[Audio]", MediaType: "audio" }, sticker: { Text: "", MediaType: "sticker" }, "picture with a caption": { Text: "See this", MediaType: "image" }, "no text": { Text: undefined },
+    "long text": { Text: "Some background. ".repeat(250) },
     "wrong type": { Text: 5 }, "unreadable time": { Timestamp: "yesterday" }, "deleted on this account": { DeletedForMe: true },
     "unknown state": { Revoked: undefined }, "unknown sender": { SenderJID: undefined }, "unknown chat": { ChatJID: undefined },
   };
@@ -518,7 +549,8 @@ test("one person’s repeated or renumbered messages make one request", async t 
   assert.deepEqual([f.waiting.length, f.alerts.length], [1, 1]);
   // Once it is not relevant, a different request from the same person may be. A second click changes nothing.
   assert.deepEqual([await f.end("ask"), await f.end("ask")], [{}, {}]);
-  await f.poll([message("ask"), message("next", { author: "ask" })]);
+  f.now++;
+  await f.poll([message("ask"), message("next", { author: "ask", at: f.now })]);
   assert.deepEqual(f.waiting.map(c => c.id), [hashed("next")]);
 });
 
@@ -610,7 +642,7 @@ test("group adapter reads people’s own messages of one group and hands the exa
     return { success: true, data: { sent: true, to: args.includes("bad") ? "other" : group, id: "confirmed" } };
   });
   const row = { id: "abc", author: "user@lid", at: Date.parse(at), text: "Need a paid engineer", quoted: undefined, chat: "Example Builders" };
-  assert.deepEqual(await adapter.read(group, signal), [row, { ...row, id: "edit", quoted: "first" }, { ...row, text: "" }, { ...row, text: "" }]);
+  assert.deepEqual(await adapter.read(group, signal), [{ ...row, text: "" }, { ...row, text: "" }, { ...row, id: "edit", quoted: "first" }, row]);
   await assert.rejects(adapter.read(group, signal, { id: "abc", author: "user@lid", at: Date.parse(at) + 1000 }), /can’t read completely/);
   const text = "Hi, I’m Kite.\n\"Quotes\" & --flags";
   assert.equal(await adapter.reply(group, "abc", text), "confirmed");

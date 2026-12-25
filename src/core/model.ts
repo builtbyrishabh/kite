@@ -246,8 +246,10 @@ export type Outreach = {
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
   status: "open" | "dismissed" | "unknown" | "answered" | "handoff" | "sending"; // "sending" is never stored.
-  // Kept only while the user decides. "chat" is the name of the group, "fingerprint" covers what the user reads.
-  request?: { id: string; author: string; account: string; chat?: string; text: string; reply: string; fingerprint: string };
+  // Kept only while the user decides. "chat" is the name of the group, "later" what the same person wrote since, oldest first.
+  // "fingerprint" covers what the user reads.
+  request?: { id: string; author: string; account: string; chat?: string; text: string; reply: string; fingerprint: string;
+    later?: { id: string; at: number; text: string }[] };
   lastReply?: string; // The ID of Kite's message
   heard?: string[]; // Messages that quoted it
 };

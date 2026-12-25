@@ -1,9 +1,9 @@
 import { Outbox, outgoingFingerprint, type Outgoing, type OutboxEvent } from "./outbox.ts";
 import { selectExample } from "./outgoing-text.ts";
-import { AccountChanged, requestLife, sendReply, waiting, watchGroup } from "./group.ts";
+import { requestLife, sendReply, waiting, watchGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { suppress } from "./mail-threads.ts";
-import { MailNotSent, type ThreadStatus } from "./ports.ts";
+import { MailNotSent, SourceError, type ThreadStatus } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
 import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, outdateDrafts, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
@@ -550,7 +550,9 @@ export class Kite {
     if (cmd.type === "endConversation") {
       const thread = waiting(this.#db).find(c => c.id === cmd.id);
       if (!thread) return; // A second click. The card is gone already.
-      this.#db.put("conversations", { ...thread, request: undefined, status: thread.status === "open" ? "dismissed" : "answered" });
+      // The user read the later messages too, so none of them comes back as a new request.
+      this.#db.put("conversations", { ...thread, at: thread.request?.later?.at(-1)?.at ?? thread.at, request: undefined,
+        status: thread.status === "open" ? "dismissed" : "answered" });
       return;
     }
     if (cmd.type === "sendReply") {
@@ -613,7 +615,7 @@ export class Kite {
           this.#notify(title, detail);
         });
       } catch (error) {
-        if (signal.aborted || error instanceof AccountChanged) throw error;
+        if (signal.aborted || error instanceof SourceError) throw error;
         // The group stays on and the next check tries again.
         const consent = this.#db.outreach();
         if (!consent.group || consent.group.warned) return;
