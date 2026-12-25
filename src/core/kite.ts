@@ -548,6 +548,7 @@ export class Kite {
     if (cmd.type === "endConversation") {
       const thread = waiting(this.#db).find(c => c.id === cmd.id);
       if (!thread) return; // A second click. The card is gone already.
+      if (thread.request?.fingerprint !== cmd.fingerprint) throw new Error("They wrote something new. Read it and decide again.");
       // The user read the later messages too, so none of them comes back as a new request.
       this.#db.put("conversations", { ...thread, at: thread.request?.later?.at(-1)?.at ?? thread.at, request: undefined,
         status: thread.status === "open" ? "dismissed" : "answered" });

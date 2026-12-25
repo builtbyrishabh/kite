@@ -66,7 +66,7 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("outreach"), email: z.boolean(), resumeId: z.uuid().optional(), group: z.string().regex(/^(?:\d{5,24}(?:-\d{5,18})?@g\.us)?$/) }),
   z.strictObject({ type: z.literal("pollGroup") }),
   z.strictObject({ type: z.literal("sendReply"), id, fingerprint }),
-  z.strictObject({ type: z.literal("endConversation"), id }),
+  z.strictObject({ type: z.literal("endConversation"), id, fingerprint: fingerprint.optional() }),
   z.strictObject({ type: z.literal("publicPosts"), examples: z.array(z.string().min(1).max(1200)).max(25) }),
   z.strictObject({ type: z.literal("cancel") }),
   z.strictObject({ type: z.literal("providers") }),

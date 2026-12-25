@@ -86,7 +86,7 @@ export function ChatCard({ item: { id, at, skill, status, request } }: { item: C
       {request && <button className="primary" aria-describedby={described} disabled={sending || paused}
         onClick={() => void run({ type: "sendReply", id, fingerprint: request.fingerprint }, "Reply sent")}>
         <Send size={15} aria-hidden/>{sending ? "Sending" : "Send reply"}</button>}
-      <button className="button" aria-describedby={described} disabled={sending} onClick={() => void run({ type: "endConversation", id })}>{request ? "Not relevant" : "Done"}</button>
+      <button className="button" aria-describedby={described} disabled={sending} onClick={() => void run({ type: "endConversation", id, fingerprint: request?.fingerprint })}>{request ? "Not relevant" : "Done"}</button>
       {request && paused && !sending && <small>Kite is paused. Resume to send.</small>}
     </div>
   </li>;
