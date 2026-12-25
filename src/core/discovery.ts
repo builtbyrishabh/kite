@@ -9,11 +9,13 @@ export function startScan(at: number): Scan {
   };
 }
 
-export function clearReviews(job: Opportunity) {
+export function withoutReviews(stored: Opportunity): Opportunity {
+  const job = structuredClone(stored);
   delete job.review;
   if (job.introduction) delete job.introduction.review;
   if (job.followUp) delete job.followUp.review;
   if (job.materials) delete job.materials.review;
+  return job;
 }
 
 export async function discover(sources: JobSource[], scan: Scan, settings: Settings, previous: Opportunity[], signal: AbortSignal) {
@@ -64,8 +66,7 @@ export async function discover(sources: JobSource[], scan: Scan, settings: Setti
         if (selected.delete(id)) exclude("Duplicate");
         if (existing) {
           const updated = mergeListing(listing, origin, [], existing, scan.at);
-          clearReviews(updated);
-          retired.set(id, { ...updated, insights: undefined });
+          retired.set(id, { ...withoutReviews(updated), insights: undefined });
         }
         exclude(matches);
         continue;
@@ -81,8 +82,7 @@ export async function discover(sources: JobSource[], scan: Scan, settings: Setti
   }
   for (const job of previous) {
     if (!selected.has(job.id) && !retired.has(job.id) && job.matches.length && stale(job, scan.at)) {
-      clearReviews(job);
-      retired.set(job.id, { ...job, matches: [], insights: undefined });
+      retired.set(job.id, { ...withoutReviews(job), matches: [], insights: undefined });
     }
   }
   // Confirm the next shortlist against the live detail endpoint when one exists.
@@ -155,19 +155,17 @@ export async function verifyOpening(job: Opportunity, sources: JobSource[], sett
     const listing = await source.verify(job.externalId, signal);
     signal.throwIfAborted();
     if (!listing) {
-      clearReviews(job);
-      return { ...job, withdrawn: true, verificationFailed: false, verifiedAt: undefined,
+      return { ...withoutReviews(job), withdrawn: true, verificationFailed: false, verifiedAt: undefined,
         matches: [], insights: undefined };
     }
     if (identity(listing) !== job.id) throw new Error("Different listing.");
     const matches = matcher(settings, now)(listing);
     const current = mergeListing(listing, job.source, typeof matches === "string" ? [] : matches, job, now);
-    if (!current.matches.length) clearReviews(current);
-    return { ...current, verifiedAt: now };
+    current.verifiedAt = now;
+    return current.matches.length ? current : withoutReviews(current);
   } catch {
     signal.throwIfAborted();
-    clearReviews(job);
-    const unconfirmed = { ...job, verificationFailed: true, verifiedAt: undefined };
+    const unconfirmed = { ...withoutReviews(job), verificationFailed: true, verifiedAt: undefined };
     const matches = matcher(settings, now)(unconfirmed);
     return { ...unconfirmed, matches: typeof matches === "string" ? [] : matches };
   }

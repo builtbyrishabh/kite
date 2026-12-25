@@ -7,7 +7,7 @@ import { MailNotSent, type ThreadStatus } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
 import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, outdateDrafts, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
-import { clearReviews, discover, startScan, verifyOpening } from "./discovery.ts";
+import { withoutReviews, discover, startScan, verifyOpening } from "./discovery.ts";
 import { canPrepare, followUpDue, stale } from "./freshness.ts";
 import { checkIntroduction, currentIntroduction, writeIntroduction } from "./introduction.ts";
 import { manualOpening } from "./manual.ts";
@@ -92,6 +92,24 @@ function teamActivity(activity: Snapshot["activity"], busy: string, active: Role
   };
   team.scout.next = Object.entries(plans).flatMap(([text, at]) => at === null ? [] : [{ text, at }]).sort((a, b) => a.at - b.at)[0];
   return team;
+}
+
+// A previous version of Kite may have reviewed the same text against different criteria.
+function withCurrentReviews(stored: Opportunity, settings: Settings) {
+  const job = { ...stored };
+  if (job.review?.verdict === "pass" && !hasCurrentPass(job, settings)) delete job.review;
+  for (const key of ["introduction", "followUp"] as const) {
+    const note = job[key];
+    if (note?.review?.verdict === "pass" && !currentIntroduction(job, note, settings)) {
+      job[key] = { ...note };
+      delete job[key].review;
+    }
+  }
+  if (job.materials && !currentMaterials(job, settings.profile)) {
+    job.materials = { ...job.materials, outdated: true };
+    delete job.materials.review;
+  }
+  return job;
 }
 
 export class Kite {
@@ -223,20 +241,9 @@ export class Kite {
     const outbox = this.#db.list("outbox").map(item => this.#outbox.snapshot(item, settings, history,
       message => message.owner.type === "opening" ? this.#validApplication(message, holds) : mayWrite(this.#db, message)));
     const activity = this.#db.list("activity", 100);
-    // A previous version of Kite may have reviewed the same text against different criteria.
-    if (settings) for (const job of jobs) {
-      if (job.review?.verdict === "pass" && !hasCurrentPass(job, settings)) delete job.review;
-      for (const note of [job.introduction, job.followUp]) {
-        if (note?.review?.verdict === "pass" && !currentIntroduction(job, note, settings)) delete note.review;
-      }
-      if (job.materials && !currentMaterials(job, settings.profile)) {
-        job.materials.outdated = true;
-        delete job.materials.review;
-      }
-    }
     return {
       demo, configured: Boolean(settings), settings: settings ?? initialSettings(this.#providers[0]!.id, false),
-      jobs, scans, inbox: this.#db.list("notices", 80), activity,
+      jobs: settings ? jobs.map(job => withCurrentReviews(job, settings)) : jobs, scans, inbox: this.#db.list("notices", 80), activity,
       team: teamActivity(activity, this.#busy, this.#active, { "Scan job boards": nextScan, "Look for clients": nextClientRun }), paused: !!permission.paused, sentToday: this.#db.sentToday(now()),
       prospects: this.#db.list("prospects"), outbox, clientRun: this.#db.list("client_runs", 1)[0],
       discovery: this.#session.snapshot(now()),
@@ -407,15 +414,16 @@ export class Kite {
       this.#db.configure(settings);
       if (previous && previous.profile.name !== settings.profile.name) this.#db.setApplicationResume(null);
       this.#db.setConsent(settings.email ? this.#binding() : undefined);
-      for (const job of this.#db.list("opportunities")) {
+      for (const stored of this.#db.list("opportunities")) {
+        let job = { ...stored };
         if (job.source.id === "application-record") continue;
         if (job.source.id !== "manual-opening") {
           const result = match(job);
           job.matches = typeof result === "string" ? [] : result;
         }
-        if (reviewChanged || (!job.matches.length && job.source.id !== "manual-opening")) clearReviews(job);
+        if (reviewChanged || (!job.matches.length && job.source.id !== "manual-opening")) job = withoutReviews(job);
         if (changed) delete job.insights;
-        if (changed && job.hold) job.hold.retry = true;
+        if (changed && job.hold) job.hold = { ...job.hold, retry: true };
         this.#db.put("opportunities", job);
       }
       this.#activity(previous ? "Preferences updated" : "Profile ready", "Your search criteria are saved on this device.");
