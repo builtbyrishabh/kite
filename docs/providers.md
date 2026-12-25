@@ -31,7 +31,7 @@ Each task checks the signed-in account before sending input. An API-key-only log
 - Claude Code runs in restricted, safe print mode with no built-in tools requested, no session persistence, strict MCP configuration and artifacts turned off. Hooks and policies that an administrator manages still apply, and no flag turns them off. With a `managed-mcp.json` on the computer, Claude Code refuses these flags, so tasks stop with a message about it. Only a successful [structured output](https://platform.claude.com/docs/en/agent-sdk/structured-outputs) is accepted.
 - These CLI settings limit available capabilities. They do not establish an OS-level sandbox around the provider, override managed policies or change provider retention.
 - Prompts over 256 KiB or output schemas over 32 KiB fail locally. Account checks time out after 10 seconds and a model invocation defaults to 120 seconds. The adapter reports short, fixed errors instead of forwarding logs, prompts or account details.
-- Stop and timeout kill the CLI and its process group. A process that moved to its own session can survive, but Kite closes its pipes after one second and ends the task.
+- Stop and timeout kill the CLI and its process group. This also covers the WhatsApp CLI, which gets at most 25 seconds. A process that moved to its own session can survive, but Kite closes its pipes after one second and ends the task.
 
 ## Verify or extend
 

@@ -1,15 +1,14 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import { z } from "zod";
 import { SourceError, type GroupChat } from "../core/ports.ts";
-import { environment } from "./agents/process.ts";
+import { execute } from "./agents/process.ts";
 
-const execute = promisify(execFile);
-async function cli(args: string[], signal?: AbortSignal): Promise<unknown> {
-  const { stdout } = await execute("wacli", ["--json", ...args], {
-    env: environment(), signal, timeout: 25_000, maxBuffer: 4_000_000,
-  });
-  return JSON.parse(stdout);
+// Quitting waits for a reply that is leaving. With the second it takes to end a stuck process, that is 25 s at most.
+export function wacli(timeout = 24_000) {
+  return async (args: string[], signal?: AbortSignal): Promise<unknown> => {
+    const { status, stdout } = await execute({ id: "wacli", name: "wacli", args: ["--json", ...args], signal, timeout, limit: 4_000_000 });
+    if (status !== 0) throw new Error("wacli failed.");
+    return JSON.parse(stdout);
+  };
 }
 
 const message = z.object({
@@ -23,7 +22,7 @@ const silent = [z.object({ Revoked: z.literal(true) }), z.object({ ReactionToID:
 const unread = "They wrote something new that Kite can’t read completely, so nothing was sent. Check the group.";
 const pageSize = 1000;
 
-export function whatsapp(run = cli): GroupChat {
+export function whatsapp(run = wacli()): GroupChat {
   async function data(args: string[], signal?: AbortSignal) {
     const result = await run(args, signal);
     return z.object({ success: z.literal(true), data: z.unknown() }).parse(result).data;
