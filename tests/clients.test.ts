@@ -9,6 +9,7 @@ import { demoAgent } from "../src/integrations/agents/demo.ts";
 import { createComposio } from "../src/integrations/composio/index.ts";
 import { createLeadSources } from "../src/integrations/leads/index.ts";
 import { demoSite } from "../src/integrations/web/demo.ts";
+import { siteReader } from "../src/integrations/web/site-reader.ts";
 import { Store } from "../src/storage/store.ts";
 
 const hour = 3_600_000;
@@ -1192,6 +1193,28 @@ test("a company without a general address gets one message that the user sends",
   assert.deepEqual([f.opened, f.sent], [[], []], "Kite neither opens a page nor sends anything by itself.");
   await f.app.act({ type: "openProspect", id: quill, target: "contact" });
   assert.deepEqual(f.opened, [form.url]);
+});
+
+test("an address that nobody may see on a website never gets an email", async t => {
+  const address = "hello@quillharbor.example";
+  const page = (section: string, rest = "") => `<title>Quill Harbor</title><p>${manual}</p><section style="opacity:0"><p>Quill Harbor, ${seat}</p>${section}</section>${rest}`;
+  const visit = async (body: string) => {
+    const f = setup(t);
+    f.site.read = siteReader(async url => ({ url, type: "text/html", body })).read;
+    await f.find();
+    return f;
+  };
+  for (const section of [`<p>${address}</p>`, `<a href="mailto:${address}">Write to us</a>`, `<a href="mailto:${address}">${address}</a>`]) {
+    const f = await visit(page(section));
+    const { stage, manual: reason, contact } = f.prospect()!;
+    assert.deepEqual([stage, reason, contact], ["ready", "This website lists no general address like hello@.", undefined], section);
+    assert.deepEqual(f.app.snapshot().outbox, []);
+    assert.ok(!JSON.stringify([f.app.snapshot(), f.calls.map(({ input }) => input)]).includes(address), section);
+  }
+  const seen = await visit(page(`<p>${address}</p>`, `<footer>${address}</footer>`));
+  assert.deepEqual(seen.app.snapshot().outbox.map(({ to }) => to), [address]);
+  const refused = await visit(page("<p>No solicitation.</p>", `<footer>${address}</footer>`));
+  assert.deepEqual([refused.prospect()?.stage, refused.prospect()?.held], ["held", "This company asks not to receive sales messages."]);
 });
 
 test("a public post that refuses sales messages counts like a page", async t => {

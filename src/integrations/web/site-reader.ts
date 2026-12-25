@@ -28,6 +28,8 @@ const blocks = new Set([
 const voids = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
 const concealed = /(?<![\w-])(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*(?:0+(?:\.0+)?|\.0+)(?:[a-z]+|%)?)(?![\w.%-])/i;
+// Many sites fade such a section in, so its text counts. An address in it can also be a trap that nobody sees.
+const transparent = /(?<![\w-])opacity\s*:\s*(?:0+(?:\.0+)?|\.0+)%?(?![\w.%-])/i;
 
 // Stands for an inline tag. The reader may or may not see a gap there.
 const seam = "\0";
@@ -70,6 +72,7 @@ function complete(html: string) {
 
 async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<Omit<SitePage, "url">> {
   const shown: string[] = [];
+  const faint = new Set<number>(); // Which of these parts have no opacity
   const emails = new Set<string | undefined>();
   const disputed = new Set<string | undefined>();
   const targets = new Map<string, string | undefined>(); // From a link as written to its address on this site
@@ -81,7 +84,8 @@ async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<O
   let link: { href: string; name: string; start: number; icon: boolean } | undefined;
   let depth = 0;
   let hidden = 0; // Depth of the outermost element that is left out
-  let doubt = Infinity; // From here on, text may belong to a hidden element without an end tag
+  let faded = 0; // Depth of the outermost element without opacity
+  let doubt = Infinity; // From here on, text may belong to a hidden or faded element without an end tag
 
   const resolve = (href: string) => {
     if (!targets.has(href)) {
@@ -96,7 +100,7 @@ async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<O
     link = undefined;
     const mailto = /^\s*mailto:([^?]*)/i.exec(href)?.[1];
     if (mailto !== undefined) {
-      const content = shown.slice(start).join("");
+      const content = shown.slice(start).filter((_, i) => !faint.has(start + i)).join("");
       const to = recipient(mailto);
       const written = mentions(content);
       for (const email of written) if (email && email !== to) disputed.add(email).add(to);
@@ -117,7 +121,8 @@ async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<O
     onopentag(tag, { hidden: attribute, popover, open, style = "", href, "aria-hidden": ariaHidden, "aria-label": name = "" }) {
       if (hidden) return;
       const unseen = attribute !== undefined || popover !== undefined || (tag === "dialog" && open === undefined) || concealed.test(style);
-      if (link && !unseen && (tag === "img" || tag === "svg")) link.icon = true;
+      if (!unseen && !faded && transparent.test(style)) faded = depth;
+      if (link && !unseen && !faded && (tag === "img" || tag === "svg")) link.icon = true;
       if (unseen || ariaHidden?.toLowerCase() === "true") {
         shown.push(seam);
         hidden = depth;
@@ -135,13 +140,16 @@ async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<O
     ontext(text) {
       if (hidden) return;
       if (inTitle) title += text;
-      else shown.push(text.replaceAll("\n", " ")); // Only a tag starts a new line
+      else {
+        if (faded) faint.add(shown.length);
+        shown.push(text.replaceAll("\n", " ")); // Only a tag starts a new line
+      }
     },
     onclosetag(tag, implied) {
-      if (hidden === depth) {
-        hidden = 0;
-        if (implied && !voids.has(tag)) doubt = Math.min(doubt, shown.length);
-      } else if (!hidden) {
+      if ((hidden === depth || faded === depth) && implied && !voids.has(tag)) doubt = Math.min(doubt, shown.length);
+      if (faded === depth) faded = 0;
+      if (hidden === depth) hidden = 0;
+      else if (!hidden) {
         if (tag === "a") endLink();
         else if (tag === "title") inTitle = false;
         shown.push(blocks.has(tag) ? "\n" : seam);
@@ -156,11 +164,10 @@ async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<O
     signal.throwIfAborted();
   }
   parser.end();
-  const rest = shown.splice(doubt).join("");
-  const text = shown.join("");
-  mentions(text + rest.replaceAll("@", "")).forEach(email => emails.add(email));
+  const certain = shown.map((part, i) => i >= doubt || faint.has(i) ? part.replaceAll("@", "") : part).join("");
+  mentions(certain).forEach(email => emails.add(email));
   return {
-    title: label(title), text: clean(text + rest),
+    title: label(title), text: clean(shown.join("")),
     emails: [...emails].filter(email => email !== undefined).filter(email => !disputed.has(email)).slice(0, listLimit),
     links: [...links].map(([url, text]) => ({ text, url })),
   };
