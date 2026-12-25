@@ -83,7 +83,7 @@ Kite stores your profile, optional application PDF, job history, notes, chat and
 | `pnpm --silent prepare-application demo` | Read one fictional [JSON brief](docs/agent-workflow.md) on stdin and return draft text and a simulated review |
 | `pnpm package` | Build a local desktop bundle under `release/` |
 
-[Desktop CI](.github/workflows/desktop.yml) typechecks, tests and builds on Linux and macOS. The macOS job exercises the desktop on pull requests and main. On main it also runs the sample workflows against the signed app before uploading a macOS arm64 zip for 14 days. To reproduce it locally, run `pnpm package` and then `KITE_TEST_APP="$PWD/release/Kite-darwin-arm64/Kite.app/Contents/MacOS/Kite" pnpm e2e`.
+[Desktop CI](.github/workflows/desktop.yml) typechecks, tests and builds on Linux and macOS. The macOS job exercises the desktop on pull requests and main. On main it also runs the sample workflows against the signed app before uploading a macOS arm64 zip for 14 days. To reproduce it locally, run `pnpm build && node tools/package.ts --inspectable` and then `KITE_TEST_APP="$PWD/release/Kite-darwin-arm64/Kite.app/Contents/MacOS/Kite" pnpm e2e`. Playwright cannot attach to a `pnpm package` build. To seal the tested bundle, run `pnpm exec electron-fuses write --app release/Kite-darwin-arm64/Kite.app EnableNodeCliInspectArguments=off` and sign it again with `codesign --sign - --force --deep --preserve-metadata=entitlements,requirements,flags,runtime release/Kite-darwin-arm64/Kite.app`.
 
 The local build uses an ad-hoc signature without an Apple Developer ID or notarization. Its signing settings let Electron load its bundled framework without a shared Apple team identifier. For development from a checkout use [the contributor guide](AGENTS.md).
 

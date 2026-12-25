@@ -1,9 +1,36 @@
 import { z } from "zod";
 import type { AgentProvider } from "../../core/ports.ts";
 import { mentionsCompany } from "../../core/opening-key.ts";
+import type { Proposal } from "../../core/setup.ts";
+
+function demoBrief(text: string) {
+  const lines = text.split("\n").map(line => line.trim().replace(/^[-*•]\s+/, ""))
+    .filter(line => line && !line.includes("[contact omitted]"));
+  const skills = [...new Set(text.match(/\b(?:SEO|TypeScript|Python|React|JavaScript|Figma|Excel|SQL)\b/gi))];
+  const evidence: string[] = [];
+  const experience: Proposal["cv"]["experience"] = [];
+  const education: string[] = [];
+  let role: (typeof experience)[number] | undefined;
+  for (const line of lines) {
+    if (line.length <= 200 && /\b(?:college|university|bsc|msc|phd)\b/i.test(line)) {
+      education.push(line);
+      role = undefined;
+    } else if (line.length <= 200 && /\b(?:engineer|developer|designer|manager|analyst|writer|consultant)\b/i.test(line) &&
+        /\b(?:19|20)\d\d\b/.test(line)) {
+      role = { heading: line, bullets: [] };
+      experience.push(role);
+    } else if (/^(?:Built|Led|Created|Designed|Reduced|Delivered|Managed|Improved) /i.test(line)) {
+      evidence.push(line);
+      role?.bullets.push(line);
+    }
+  }
+  const headline = lines[0]?.slice(0, 140) ?? "";
+  const offer = lines.find(line => /^(?:I|We) /i.test(line)) ?? evidence[0] ?? headline;
+  return { headline, skills, evidence, offer, keywords: skills, cv: { experience, education } };
+}
 
 const packet = z.object({
-  role: z.string().optional(), kind: z.string().optional(), question: z.string().optional(), brief: z.string().optional(),
+  text: z.string().optional(), role: z.string().optional(), kind: z.string().optional(), question: z.string().optional(), brief: z.string().optional(),
   listing: z.object({ company: z.string(), title: z.string(), description: z.string() }).optional(),
   profile: z.object({ skills: z.array(z.string()) }).optional(),
   experience: z.array(z.object({ bullets: z.array(z.string()) })).optional(),
@@ -32,7 +59,7 @@ export function demoAgent(): AgentProvider {
     async run(request, signal, onEvent) {
       signal.throwIfAborted();
       onEvent?.("started");
-      const { role, kind, listing, evidence, openings, work, question, letter, questions, profile, experience, brief } = packet.parse(request.input);
+      const { text, role, kind, listing, evidence, openings, work, question, letter, questions, profile, experience, brief } = packet.parse(request.input);
       const description = listing?.description ?? "";
       const firstLine = description.split(/(?<=[.?!])\s+/)[0]!;
       const quote = (firstLine.length >= 12 ? firstLine : description).slice(0, 250).trim();
@@ -86,6 +113,7 @@ export function demoAgent(): AgentProvider {
           experience: experience.map(role => role.bullets.slice(0, 3).map((_, i) => i)) } };
       }
       if (role === "recruiter") {
+        if (text) return demoBrief(text);
         const query = question?.toLowerCase() ?? "";
         const names = openings?.filter(j => mentionsCompany(query, j.company)) ?? [];
         const named = names.length === 1 ? openings!.indexOf(names[0]!) : -1;

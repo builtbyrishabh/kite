@@ -576,7 +576,7 @@ test("only authorized, verified invitations send once and a thread response surv
   assert.equal(f.state.outreach.email, false);
 });
 
-test("automatic applications require both PDFs and a stop request ends polling as declined", async t => {
+test("automatic applications require both PDFs and a stop request is a reply, never a job rejection", async t => {
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
   const source: JobSource = { id: "hn-hiring", name: "Hiring", website: role.url,
     async fetch() { return [listing]; }, async verify() { return listing; } };
@@ -584,7 +584,7 @@ test("automatic applications require both PDFs and a stop request ends polling a
   let renders = 0;
   const f = setup(t, { sources: () => [source], mailboxId: "account", recipient: "me@example.test",
     mail: { ...createComposio(), mode: "live",
-      async sendOutreach() { sends++; return { id: "abc", threadId: "def" }; },
+      async sendOutreach(message) { assert.equal(message.attachments?.length, 2); sends++; return { id: "abc", threadId: "def" }; },
       async readThread() { return { status: "optout" }; },
       async deliveryFailures() { return new Set(); },
     },
@@ -593,6 +593,13 @@ test("automatic applications require both PDFs and a stop request ends polling a
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
   await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  const missing = t.mock.method(Store.prototype, "resumeBytes", () => undefined);
+  await f.act({ type: "scan" });
+  await f.approveAndSend();
+  assert.equal(missing.mock.callCount(), 1);
+  assert.equal(sends, 0);
+  missing.mock.restore();
+  listing.externalId = "no-letter";
   await f.act({ type: "scan" });
   assert.equal(renders, 0);
   await f.approveAndSend();
@@ -603,7 +610,7 @@ test("automatic applications require both PDFs and a stop request ends polling a
   await f.approveAndSend();
   assert.equal(sends, 1);
   await f.act({ type: "scan" });
-  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "declined");
+  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
 });
 
 test("a repost cannot trigger email for a role the candidate dismissed", async t => {

@@ -17,6 +17,7 @@ import { applicationFilesRule, automatic, listing, socialPost, ask, checkDraft, 
 import { composeDigest, newMatches } from "./notifications.ts";
 import { fingerprint } from "./review.ts";
 import { SourceSession, type SourceConnections } from "./source-session.ts";
+import { readBrief } from "./setup.ts";
 import { sourcePlan } from "./search-plan.ts";
 import { webQuery } from "./sourcing.ts";
 
@@ -261,7 +262,7 @@ export class Kite {
     } catch (error) {
       const message = error instanceof DeliveryUnknown ? error.message
         : controller.signal.aborted ? "Task stopped." : error instanceof Error ? error.message : "Task failed.";
-      this.#activity(controller.signal.aborted ? "Stopped" : "Needs attention", message, true);
+      if (cmd.type !== "readBrief") this.#activity(controller.signal.aborted ? "Stopped" : "Needs attention", message, true);
       return { error: message };
     } finally {
       if (local) this.#deps.changed();
@@ -323,8 +324,13 @@ export class Kite {
       case "editOutgoing": return this.#outbox.edit(cmd.id, cmd.version, cmd.messages);
       case "reviewOutgoing": return this.#outbox.review(cmd.id, cmd.version, signal);
       case "stopOutgoing": return this.#outbox.stop(cmd.id);
-      case "findClients": case "prospect": case "openProspect": case "readBrief":
+      case "findClients": case "prospect": case "openProspect":
         throw new Error("Not available yet.");
+    }
+    if (cmd.type === "readBrief") {
+      this.#progress("Recruiter is reading your brief", "recruiter");
+      const settings = this.#db.settings() ?? initialSettings(cmd.provider, false);
+      return { proposal: await readBrief(cmd.text, settings, agents, signal) };
     }
     if (cmd.type === "configure") return this.#configure(cmd.settings);
     if (cmd.type === "providers") {
@@ -807,7 +813,7 @@ export class Kite {
           this.#db.suppress(address, status, now());
           if (status === "optout") this.#db.suppress(domain, status, now());
         }
-        const result = status === "optout" ? "declined" : status;
+        const result = status === "optout" ? "reply" : status;
         if (result === "none") continue;
         if (result === "acknowledged") {
           if (!thread.acknowledged) {
