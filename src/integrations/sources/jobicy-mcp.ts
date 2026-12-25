@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { JobSource } from "../../core/ports.ts";
 import { discoveryTerm } from "../../core/sourcing.ts";
-import { jobSource, readBoundedText, readJson, type Transport } from "./http.ts";
+import { readBoundedText, readJson } from "../body.ts";
+import { jobSource, type Transport } from "./http.ts";
 import { indiaRegion, parseJobicy } from "./jobicy.ts";
 
 const website = "https://jobicy.com";

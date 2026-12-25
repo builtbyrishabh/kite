@@ -1,3 +1,4 @@
+import { readJson, ResponseTooLarge } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
 import { optedOut } from "./optout.ts";
 import { messageLimit, replyText } from "./replies.ts";
@@ -228,6 +229,10 @@ export function createComposio(options?: Options): MailAdapter {
         }
         throw error;
       });
+      const accepted = request.url.startsWith(endpoint) ? response.status === 200 : response.ok;
+      if (accepted && request.method !== "PUT") return readJson(response);
+      await response.body?.cancel();
+      if (accepted) return;
       // Composio rejects these requests at its API boundary. A tool error in a 200 response is ambiguous.
       if (request.url.startsWith("https://backend.composio.dev/")) {
         if (response.status === 401 || response.status === 403) {
@@ -239,8 +244,7 @@ export function createComposio(options?: Options): MailAdapter {
           throw new MailNotSent("Composio reached its rate limit, so Kite will try again later.", delay);
         }
       }
-      if (!response.ok || (request.url.startsWith(endpoint) && response.status !== 200)) throw new Error();
-      return request.method === "PUT" ? response.body?.cancel() : response.json();
+      throw new Error();
     });
   }
 
@@ -348,7 +352,8 @@ export function createComposio(options?: Options): MailAdapter {
     args: Record<string, string | boolean | number>, signal: AbortSignal) {
     try {
       return messagePage.parse(await query(action, args, signal));
-    } catch {
+    } catch (error) {
+      if (error instanceof ResponseTooLarge) throw error;
       throw new Error("Thread unavailable.");
     }
   }
@@ -372,20 +377,25 @@ export function createComposio(options?: Options): MailAdapter {
       let count = 0;
       let empty = true;
       let token: string | null | undefined;
+      // A thread only grows, so trying again cannot help. The user reads the rest in Gmail.
+      const tooLong = (): ThreadState => ({ status: scan.state.status === "optout" ? "optout" : "reply" });
       do {
-        const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop);
+        const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop).catch(error => {
+          if (!(error instanceof ResponseTooLarge)) throw error;
+        });
+        if (!page) return tooLong();
         if (page.messages.length) empty = false;
         const incoming = page.messages.filter(message => !outgoing(message));
         count += incoming.length;
-        if (count > 1000) return { status: "reply" };
+        if (count > 1000) return tooLong();
         updateThread(scan, incoming);
-        if (scan.remaining < 0) return { status: "reply" };
+        if (scan.remaining < 0) return tooLong();
         if (scan.state.status === "bounced") return { status: "bounced" };
         token = page.nextPageToken;
         if (token && seen.has(token)) throw new Error("Thread unavailable.");
         if (token && seen.size >= 49) {
           if (!count) throw new Error("Thread unavailable.");
-          return { status: "reply" };
+          return tooLong();
         }
         if (token) seen.add(token);
       } while (token);

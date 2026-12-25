@@ -1,3 +1,4 @@
+import { readJson } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
 import type { JobSource, Listing } from "../../core/ports.ts";
 
@@ -13,44 +14,11 @@ export interface PublicFeed<Row> extends Pick<JobSource, "id" | "name" | "websit
 export interface Feed extends PublicFeed<Listing>, Pick<JobSource, "complete"> {}
 
 const hour = 60 * 60_000;
-const byteLimit = 8 * 1024 * 1024;
 
 export function retryAfter(headers: Headers, now: number) {
   const retry = headers.get("retry-after") ?? "";
   const date = /^\d+$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry);
   return Number.isFinite(date) && date > now ? date : now + 60_000;
-}
-
-// Count decoded bytes too, since Content-Length may refer to compressed data.
-export async function readBoundedText(body: NonNullable<Response["body"]>) {
-  const decoder = new TextDecoder();
-  const reader = body.getReader();
-  let size = 0;
-  let text = "";
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    size += value.length;
-    if (size > byteLimit) {
-      await reader.cancel();
-      throw new Error("Job feed exceeded the download limit.");
-    }
-    text += decoder.decode(value, { stream: true });
-  }
-  return text + decoder.decode();
-}
-
-export async function readJson(response: Response): Promise<unknown> {
-  if (!response.body || !response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
-    await response.body?.cancel();
-    throw new Error("Expected a JSON job feed.");
-  }
-  const text = await readBoundedText(response.body);
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new Error("The job feed contained malformed JSON.");
-  }
 }
 
 // One instance per feed. A manual refresh reuses the most recent successful poll.

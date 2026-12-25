@@ -159,6 +159,23 @@ test("an opt-out above a full signature blocks the address and the company for g
   for (const key of ["team@example.test", "example.test", "marta@harbour.test", "harbour.test"]) assert.ok(f.store.suppressed([key]), key);
 });
 
+test("a conversation over the size limit ends its own follow-ups at once and holds nothing else up", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  gmail(t, f, () => Response.json({ successful: true, data: { messages: [] }, padding: "x".repeat(8 * 1024 * 1024) }));
+  await f.approve(f.add("team@other.test"));
+  f.advance(4);
+  await f.app.tick();
+  assert.deepEqual(f.sent, ["Team+tag@Example.test", "team@other.test"]);
+  const item = f.app.snapshot().outbox.find(({ to }) => to === "Team+tag@Example.test");
+  assert.deepEqual([item?.state, item?.stopped, item?.retryAt],
+    ["stopped", "They replied, so check the conversation before writing again.", undefined]);
+  f.advance(9);
+  await f.app.tick();
+  assert.ok(!f.sent.some(body => body.startsWith("abcHelp?")));
+});
+
 test("five claims in a rolling day, including across clock rollback", async t => {
   const f = setup(t);
   await f.approve(...Array.from({ length: 6 }, (_, i) => f.add("team@company" + i + ".test")));

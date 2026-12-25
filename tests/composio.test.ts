@@ -136,7 +136,8 @@ test("unconfirmed actions never claim success, leak provider errors, or retry", 
     () => Response.json({ successful: false, data: { id: "abc" }, error: options.apiKey }),
     () => Response.json({ successful: true, data: { id: "abc" }, error: application.to }),
     () => Response.json({ successful: true, data: { message: { id: "abc" } } }),
-    () => new Response("not JSON"),
+    () => new Response("not JSON", { headers: { "content-type": "application/json" } }),
+    () => new Response('{"successful":true,"data":{"id":"abc","threadId":"abc","messages":[]}}', { headers: { "content-type": "text/plain" } }),
     () => { throw new Error(options.apiKey); },
   ];
   const adapter = createComposio(options);
@@ -597,7 +598,7 @@ test("read and write deadlines remain active while the response body stalls", as
       }, 500);
       t.after(() => clearTimeout(finish));
     },
-  })));
+  }), { headers: { "content-type": "application/json" } }));
   await assert.rejects(adapter.readThread!("abc", signal), /unavailable/);
   deadline = new AbortController();
   await assert.rejects(adapter.reply!("abc", application, signal), /unconfirmed/);
@@ -627,6 +628,78 @@ test("thread limits apply across pages and a known stop skips older bodies but s
   assert.equal((await read()).status, "optout");
   rest.push({ ...old, sender: "mailer-daemon@example.test", subject: "Failure notice" });
   assert.equal((await read()).status, "bounced");
+});
+
+// A valid 16 MiB response that counts what the adapter takes from it.
+function oversized(init: ResponseInit) {
+  const body = { bytes: 0, cancelled: false };
+  const encoder = new TextEncoder();
+  const response = new Response(new ReadableStream({
+    pull(stream) {
+      const chunk = encoder.encode(body.bytes ? "x".repeat(256 * 1024)
+        : '{"successful":true,"data":{"id":"abc","threadId":"abc","emailAddress":"owner@example.org","messages":[]},"padding":"');
+      body.bytes += chunk.length;
+      stream.enqueue(chunk);
+      if (body.bytes < 16 * 1024 * 1024) return;
+      stream.enqueue(encoder.encode('"}'));
+      stream.close();
+    },
+    cancel() { body.cancelled = true; },
+  }), init);
+  return { body, response };
+}
+
+test("a response over 8 MiB, of another type or with an error is not read to its end", async t => {
+  const adapter = createComposio(options);
+  const actions: [() => Promise<unknown>, string][] = [
+    [() => adapter.readThread("abc", signal), "Thread unavailable."],
+    [() => adapter.deliveryFailures([{ to: application.to, since: 1 }], signal), "Thread unavailable."],
+    [() => adapter.account(signal), "Account unavailable."],
+    [() => adapter.sendOutreach(application, signal), "Mail action unconfirmed. Check Gmail before trying again."],
+    [() => adapter.reply("abc", application, signal), "Mail action unconfirmed. Check Gmail before trying again."],
+    [() => adapter.sendOutreach(packet, signal), "Document upload failed. No request was sent to Gmail."],
+  ];
+  let current = oversized({});
+  t.mock.method(globalThis, "fetch", async () => current.response);
+  const json = { "content-type": "application/json" };
+  for (const [act, message] of actions) {
+    for (const init of [{ headers: { "content-type": "text/plain" } }, { status: 500, headers: json }]) {
+      current = oversized(init);
+      await assert.rejects(act(), { message });
+      assert.ok(current.body.cancelled && current.body.bytes < 1024 * 1024, message);
+    }
+    for (const status of [401, 429]) {
+      current = oversized({ status, headers: json });
+      await assert.rejects(act());
+      assert.ok(current.body.cancelled && current.body.bytes < 1024 * 1024, status + " " + message);
+    }
+    current = oversized({ headers: json });
+    await act().catch(() => {});
+    assert.ok(current.body.cancelled && current.body.bytes < 9 * 1024 * 1024, message);
+  }
+});
+
+test("a long thread with all its parts is read, a longer one ends the follow-ups for the user to read in Gmail", async t => {
+  // Every message quotes the ones before it and carries its text again as encoded plain text and HTML.
+  const messages = Array.from({ length: 28 }, (_, i) => {
+    const messageText = "Yes, we still need the search.\n" + "> An earlier line of this long conversation about the search\n".repeat(20 * i);
+    const part = (text: string) => ({ body: { data: Buffer.from(text).toString("base64url") } });
+    return { ...incoming, messageId: "a" + i, messageTimestamp: new Date(Date.parse("2026-04-01") + i * 86_400_000).toISOString(), messageText,
+      payload: { headers: [], parts: [part(messageText), part(messageText.replaceAll("\n", "<br>".padEnd(180, " ")))] } };
+  });
+  const long = JSON.stringify({ successful: true, data: { messages } });
+  assert.ok(long.length > 3 * 1024 * 1024 && long.length < 8 * 1024 * 1024, "Bytes: " + long.length);
+  const headers = { "content-type": "application/json; charset=utf-8" };
+  const optout = { ...incoming, messageText: "Please remove me from your list." };
+  let first = () => new Response(long, { headers });
+  t.mock.method(globalThis, "fetch", async (request: Request) =>
+    (await request.json()).arguments.page_token ? oversized({ headers }).response : first());
+  const read = () => createComposio(options).readThread("abc", signal);
+  assert.equal((await read()).latest?.id, "a27");
+  first = () => oversized({ headers }).response;
+  assert.deepEqual(await read(), { status: "reply" });
+  first = () => Response.json({ successful: true, data: { messages: [optout], nextPageToken: "more" } });
+  assert.deepEqual(await read(), { status: "optout" });
 });
 
 test("hostile mail at the size limit stays within a second of CPU time", async t => {

@@ -1,8 +1,9 @@
+import { readJson } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
 import { z } from "zod";
 import { SourceError, type CommunityPost, type CommunitySource } from "../../core/ports.ts";
 import { communityName } from "../../core/sourcing.ts";
-import { readJson, retryAfter, type Transport } from "./http.ts";
+import { retryAfter, type Transport } from "./http.ts";
 import { field, plainText } from "./normalize.ts";
 
 const oauth = z.object({

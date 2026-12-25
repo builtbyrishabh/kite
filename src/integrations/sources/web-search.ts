@@ -1,8 +1,9 @@
+import { readJson } from "../body.ts";
 import { withDeadline } from "../deadline.ts";
 import { z } from "zod";
 import { excludedSearchDomains, publicResult } from "../../core/sourcing.ts";
 import { SourceError, type WebHit, type WebSearch } from "../../core/ports.ts";
-import { readJson, retryAfter, type Transport } from "./http.ts";
+import { retryAfter, type Transport } from "./http.ts";
 import { field, plainText } from "./normalize.ts";
 
 const limit = 8;
