@@ -64,6 +64,10 @@ On macOS the data directory is `~/Library/Application Support/Kite`. A source la
 
 The [SQLite store](../src/storage/store.ts) uses WAL and full synchronous commits. Most rows contain an identifier and a typed JSON document. Indexed fields used for write reservations stay in dedicated SQL columns.
 
+The store shares deeply frozen openings and prospects between reads. A write replaces the saved record, and a rollback clears both lists. Review checks run again when an opening or the settings change.
+
+The window asks for one [update](../src/core/update.ts) at a time. If it has the last version, the desktop sends unchanged openings and prospects as IDs in their current order. Missing IDs drop out of the list. A reload, missed answer or workspace switch gets full records again. The window finishes assembling the snapshot before showing it.
+
 | Table | Purpose |
 | --- | --- |
 | `settings` | Confirmed profile, optional CV contact line, work history and education, searches, followed boards, optional Jobicy keyword and community names, specialist settings and alert preferences |
