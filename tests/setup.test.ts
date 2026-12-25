@@ -223,8 +223,14 @@ test("a label at the end of a column belongs to the next column, and work in col
     assert.doesNotMatch(withoutContacts(text), /555|[Ww]illow|Fiction|Leeds/, text);
     assert.match(withoutContacts(text), /Led 4 teams\.$/, text);
   }
+  // However the name is written: a single word after the label is the account.
+  for (const name of ["Willow-Fern", "WillowFern", "Willow", "WILLOW", "willow.fern", "Wíllow", "Willow99"]) {
+    for (const text of [`GitHub:\n${name}\nLed 4 teams.`, `LinkedIn:\t${name}\nLed 4 teams.`, `Behance :   ${name}   Leeds\nLed 4 teams.`]) {
+      assert.equal(withoutContacts(text), text.replace(name, "[contact omitted]"), text);
+    }
+  }
   const facts = ["GitHub\tGitLab\tDocker", "Email   Marketing   Analytics", "Mobile\tReact Native\tFlutter", "Mobile   2018 - 2022", "Web\tNext.js\tNode.js",
-    "Website   ASP.NET   C#", "GitHub:\nExperience\nDesigner", "LinkedIn:\tdoubled our readership", "GitHub: • Docker • Go", "Medium:\n- Wrote guides",
+    "Website   ASP.NET   C#", "GitHub:\n\nExperience\nDesigner", "GitHub\nExperience\nDesigner", "LinkedIn:\nDesigner in Leeds", "LinkedIn:\tdoubled our readership", "GitHub: • Docker • Go", "Medium:\n- Wrote guides",
     "Rebuilt the company website\nBooking.com integration for 40 hotels", "Portfolio\t12 client sites", "Address   Validation   Search"];
   for (const fact of facts) assert.equal(withoutContacts(fact), fact);
 });

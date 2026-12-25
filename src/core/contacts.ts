@@ -13,7 +13,8 @@ const dates = new RegExp(String.raw`^\(?(${date.source})(?: *[-–—] *(${date.
 
 // A label says what follows it, so the rest of its entry goes, or the next column when nothing follows. After a colon
 // each kind names what else may stand there: "Mobile: React Native", "LinkedIn: doubled our readership" and
-// "Website: Next.js" are work, not contact details. Without a colon only a clear shape counts.
+// "Website: Next.js" are work, not contact details. Without a colon only a clear shape counts. A social label with a
+// colon and nothing behind it takes any single word that follows, even a heading: a name can be written like one.
 const digits = /^[+(]{0,2}\d(?:[() ./\p{Pd}]{0,3}\d){6,14}(?!\d)/u;
 const amount = /^(?!(?:\D*\d){10})[1-9]\d{0,2}(?:[ .]?\d{3})*[ .]?000 \p{L}/u;
 const site = /^(?!(?:asp|vb|ado)\.net\b|socket\.io\b|[\w-]+\.js\b)(?:[@/]|(?:[\w-]{1,63}\.){1,5}[a-z]{2,}(?![\w.]))/i;
@@ -33,7 +34,7 @@ const kinds: Kind[] = [
   { name: /(?:e-?mail|mail|courriel)|e(?=:)/, clear: value => /^.{0,60}?(?:\S@|@\S|[([](?:dot|punkt)[)\]])/i.test(value),
     afterColon: value => /^.{0,60}? (?:dot|punkt) /i.test(value) || /^[\w-]*[._\d][\w.-]*$/.test(value) },
   { name: /linked ?in|github|gitlab|bitbucket|twitter|instagram|facebook|telegram|skype|discord|behance|dribbble|kaggle|medium|codepen/,
-    clear: (value, colon) => isSite(value) || (colon ? /^\p{Ll}[\w.-]*$/u : /^\p{Ll}[\w.-]*_[\w.-]+$/u).test(value), afterColon: value => site.test(value) || !prose.test(value) },
+    clear: (value, colon) => colon ? !/\s/.test(value) : isSite(value) || /^\p{Ll}[\w.-]*_[\w.-]+$/u.test(value), afterColon: value => site.test(value) || !prose.test(value) },
   { name: /portfolio|web ?site|web ?page|home ?page|web|site|blog|url|w(?=:)/, clear: isSite, afterColon: value => site.test(value) },
   addresses,
 ];
