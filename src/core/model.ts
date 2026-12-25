@@ -1,3 +1,5 @@
+import { clientsSchema, defaultClients, tags, type Prospect } from "./clients/model.ts";
+import type { Outgoing } from "./outbox.ts";
 import { z } from "zod";
 import type { Listing, ProviderStatus } from "./ports.ts";
 import type { Review } from "./review.ts";
@@ -7,8 +9,7 @@ import type { AgentReview } from "./agent-leads.ts";
 import type { Introduction } from "./introduction.ts";
 import { boardsSchema, channelsSchema, discoveryTerm, type CommunityReview, type WebReview } from "./sourcing.ts";
 
-const line = z.string().trim().min(1).max(140).regex(/^[^\r\n]+$/);
-const tags = z.array(line).max(60);
+const line = tags.element;
 const id = z.string().regex(/^[\w-]{1,80}$/);
 const cvLine = (length: number) => z.string().trim().min(1).max(length).regex(/^[^\p{Cc}]+$/u);
 export const cvSchema = z.strictObject({
@@ -76,6 +77,7 @@ const agentSchema = z.strictObject({
 
 export const settingsSchema = z.strictObject({
   profile: profileSchema,
+  clients: clientsSchema.default(defaultClients),
   boards: boardsSchema.default([]),
   communities: channelsSchema.default([]),
   jobicyQuery: discoveryTerm.optional(),
@@ -115,6 +117,10 @@ export function initialSettings(provider: string, sample: boolean): Settings {
   const common: Agent = { provider, skills: [], model: "", instructions: "", access: ["listing", "profile"], autonomy: "manual" };
   const writing: Agent = { ...common, access: ["listing", "profile", "evidence"], autonomy: "automatic" };
   return {
+    clients: sample ? {
+      ...defaultClients(), enabled: true, offer: "I build AI search tools and dashboards for software teams.",
+      keywords: ["TypeScript", "AI", "Next.js"], address: "42 Kite Lane, Example City, IN 000000",
+    } : defaultClients(),
     boards: [], communities: sample ? ["forhire", "remotejobs"] : [],
     profile: {
       name: sample ? "Alex" : "",
@@ -234,6 +240,7 @@ export type Chat = {
 export type Provider = ProviderStatus & { id: string; name: string };
 
 export type Outreach = {
+  paused?: true;
   social?: { member: string; proofs: string[] };
   email?: { binding: string; since: number; resumeId: string };
   group?: { id: string; account: string; since: number };
@@ -244,7 +251,19 @@ export type Conversation = {
   lastReply?: string;
 };
 
+export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sources" | "total" | "added"> {
+  id: string;
+  ready: number;
+  held: number;
+}
+
 export type Snapshot = {
+  prospects: Prospect[];
+  outbox: (Outgoing & { fingerprint: string; canApprove: boolean })[];
+  paused: boolean;
+  sentToday: number;
+  clientRun?: ClientRun;
+  team: Record<Role, { now?: string; last?: { text: string; at: number }; next?: string }>;
   discovery: {
     reddit: "off" | "configured" | "locked";
     web: "public" | "configured" | "locked";

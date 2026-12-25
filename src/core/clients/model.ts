@@ -1,0 +1,35 @@
+import { z } from "zod";
+import type { Lead } from "../ports.ts";
+
+export interface Prospect {
+  id: string;
+  company: string;
+  website: string;
+  signal: Lead["signal"];
+  source: { id: string; name: string };
+  firstSeen: number;
+  lastSeen: number;
+  score: number;
+  reasons: string[];
+  research?: { need: string; quote: string; page: string; at: number };
+  country?: { code: string; quote: string; page: string };
+  contact?: { to: string; page: string } | { form: string };
+  outgoing?: string;
+  answer?: string;
+  reply?: { at: number; text: string };
+  stage: "found" | "drafting" | "ready" | "contacted" | "replied" | "won" | "held" | "closed";
+  held?: string;
+}
+
+export const tags = z.array(z.string().trim().min(1).max(140).regex(/^[^\r\n]+$/)).max(60);
+export const clientsSchema = z.strictObject({
+  enabled: z.boolean(),
+  offer: z.string().trim().max(600),
+  keywords: tags,
+  address: z.string().trim().max(200),
+  perDay: z.int().min(1).max(5).default(3),
+});
+
+export function defaultClients(): z.output<typeof clientsSchema> {
+  return clientsSchema.parse({ enabled: false, offer: "", keywords: [], address: "" });
+}
