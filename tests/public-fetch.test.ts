@@ -214,13 +214,35 @@ test("redirects stay on the site, stop after three and check every hop again", a
   assert.equal(rebound.requests.length, 1);
 
   for (const location of [
-    "https://other.org/", "https://shop.example.org/", "https://org/", "https://example.org.evil.org/", "https://notexample.org/", "http://example.org/",
-    "https://example.org:8443/", "https://user@example.org/", "https://127.0.0.1/", "https://[::1]/", "https://localhost/", "//other.org/", "file:///etc/passwd", "https://",
+    "https://other.org/", "https://shop.example.org/", "https://org/", "https://example.org.evil.org/", "https://notexample.org/", "http://other.org/",
+    "http://localhost/", "http://example.org:8080/", "http://user@example.org/", "https://example.org:8443/",
+    "https://user@example.org/", "https://127.0.0.1/", "https://[::1]/", "https://localhost/", "//other.org/", "file:///etc/passwd", "https://",
   ]) {
     const page = site((_request, response) => response.writeHead(302, { location }).end());
     await assert.rejects(page.read(), { message: "This website redirects to an address Kite will not follow." }, location);
     assert.equal(page.requests.length, 1);
   }
+  await idle();
+});
+
+test("a redirect through plain http continues over https and is checked again", async () => {
+  const respond: RequestListener = (request, response) => {
+    if (request.headers.host!.startsWith("www.")) response.writeHead(301, { location: "http://example.org:80/about#team" }).end();
+    else response.writeHead(200, html).end("done");
+  };
+  const lookups: string[] = [];
+  const page = site(respond, { dns: () => ({ ...names(), resolve4: async host => { lookups.push(host); return [address]; } }) });
+  assert.deepEqual(await page.read("https://www.example.org/about"), { url: "https://example.org/about", type: "text/html", body: "done" });
+  assert.deepEqual(lookups, ["www.example.org", "example.org"]);
+  assert.deepEqual(page.requests.map(request => (request.socket as TLSSocket).encrypted), [true, true]);
+
+  let calls = 0;
+  const rebound = site(respond, { dns: () => names(calls++ ? "10.0.0.1" : address) });
+  await assert.rejects(rebound.read("https://www.example.org/"), { message: "This website is not on the public internet." });
+  assert.equal(rebound.requests.length, 1);
+
+  const insecure = site((_request, response) => response.writeHead(302, { location: "http://example.org/" }).end());
+  await assert.rejects(insecure.read(), { message: "This website redirects too many times." });
   await idle();
 });
 
@@ -302,6 +324,38 @@ test("only complete HTML and plain text pages are accepted", async () => {
   }
   await assert.rejects(reply({ "content-type": "text/html; charset=nonsense" }), { message: "This website could not be read." });
   for (const status of [204, 206, 304, 403, 404, 500]) await assert.rejects(reply(html, undefined, status), { message: `This website returned HTTP ${status}.` });
+  await idle();
+});
+
+test("the page is decoded with the charset a browser would use, or refused", async () => {
+  const reply = (body: string | Buffer, type = "text/html") => site((_request, response) => response.writeHead(200, { "content-type": type }).end(body)).read();
+  const latin = (html: string) => Buffer.from(html, "latin1");
+  const old = '<meta http-equiv=Content-Type content="text/html; charset=windows-1252">';
+  for (const [body, type, expected] of [
+    [latin("<meta charset=windows-1252>Müller"), "text/html", "Müller"],
+    [latin(old + "Müller"), "text/html", "Müller"],
+    [latin("<META CHARSET='ISO-8859-1'>Müller"), "text/html", "Müller"],
+    [Buffer.from("Müller"), "text/html", "Müller"],
+    [old + "Müller", "text/html; charset=utf-8", "Müller"],
+    ["\ufeff" + old + "Müller", "text/html; charset=windows-1252", "Müller"],
+    [Buffer.from("\ufeffMüller", "utf16le"), "text/html; charset=windows-1252", "Müller"],
+    [Buffer.from("\ufeffMüller", "utf16le").swap16(), "text/html; charset=utf-8", "Müller"],
+    ["<!-- <meta charset=windows-1252> --><script>'<meta charset=windows-1252>'</script>Müller", "text/html", "Müller"],
+    ["<meta name=description content='text/html; charset=windows-1252'>Müller", "text/html", "Müller"],
+    ["<meta charset=utf-16>Müller", "text/html", "Müller"],
+    ["<meta charset=windows-1252>Müller", "text/plain", "Müller"],
+  ] as const) assert.ok((await reply(body, type)).body.endsWith(expected), body.toString("latin1"));
+  for (const [body, type] of [
+    [latin("Müller"), "text/html"], [latin("Müller"), "text/html; charset=utf-8"], [latin("Müller"), "text/plain"],
+    [latin("<meta charset=utf-8>Müller"), "text/html"], [latin("<meta charset=nonsense>Müller"), "text/html"],
+    [latin(" ".repeat(1024) + "<meta charset=windows-1252>Müller"), "text/html"],
+  ] as const) await assert.rejects(reply(body, type), { message: "This website could not be read." }, body.toString("latin1").trim());
+  await idle();
+});
+
+test("a body longer than its declared length is cut there and closes the socket", async () => {
+  const page = site((_request, response) => response.writeHead(200, { ...html, "content-length": 3 }).end("hello"));
+  assert.equal((await page.read()).body, "hel");
   await idle();
 });
 

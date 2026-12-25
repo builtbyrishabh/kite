@@ -1,4 +1,13 @@
-import { fingerprint, type Review } from "./review.ts";
+import { checks, readConversation, recipientKeys } from "./mail-threads.ts";
+import { textProblem } from "./outgoing-text.ts";
+export { recipientKeys } from "./mail-threads.ts";
+export { safeOutgoingText, selectExample } from "./outgoing-text.ts";
+import type { Store } from "../storage/store.ts";
+import { companyKey } from "./opening-key.ts";
+import type { Settings } from "./model.ts";
+import { MailNotSent, type ThreadState, type AgentProvider, type Mail, type MailAdapter, type MailReceipt } from "./ports.ts";
+import { required } from "./specialists.ts";
+import { fingerprint, reviewWork, type Review } from "./review.ts";
 
 export interface Outgoing {
   id: string;
@@ -19,11 +28,362 @@ export interface Outgoing {
   thread?: string;
   stopped?: string;
   createdAt: number;
+  pending?: string;
+  title?: string;
+  listing?: string;
+  mailbox?: string;
+  answering?: string;
+  originalTo?: string;
+  inbound?: string;
+  checkedAt?: number;
+  problem?: string;
+  retryAt?: number;
+  invalidated?: string;
 }
 
-export function outgoingFingerprint(item: Outgoing, binding: string | undefined) {
-  return fingerprint([
-    item.to, item.messages.map(({ subject, body, after }) => [subject, body, after]),
-    item.attachments, item.resumeId, binding, item.thread, item.version,
+export interface OutboxEvent {
+  item: Outgoing; // As stored after the change
+  type: "sent" | "reply" | "optout" | "bounced" | "declined" | "stopped" | "outdated" | "finished" | "screening" | "acknowledged";
+  at: number;
+  latest?: ThreadState["latest"];
+}
+
+export function outgoingFingerprint(item: Outgoing & { warning?: string }, binding: string | undefined) {
+  const key = fingerprint([
+    item.kind, item.owner, item.proof, item.source, item.to,
+    item.messages.map(({ subject, body, after }) => [subject, body, after]),
+    item.attachments, item.resumeId, binding, item.thread, item.version, item.answering, item.originalTo, item.listing, item.title, item.label,
   ]);
+  return item.warning ? fingerprint([key, item.warning]) : key;
+}
+
+function warningFor(item: Outgoing, history: ReturnType<Store["mailHistory"]>) {
+  if (item.sent.length || !["waiting", "approved"].includes(item.state)) return;
+  if (item.kind === "reply") {
+    const first = item.originalTo;
+    if (!first || first.toLowerCase() === item.to.toLowerCase()) return;
+    const domain = recipientKeys(first)[1];
+    if (domain && domain === recipientKeys(item.to)[1]) return;
+    return `This reply came from ${item.to} instead of ${first}. Check that you know the sender.`;
+  }
+  const company = companyKey(item.label);
+  const keys = [item.to.toLowerCase(), recipientKeys(item.to)[0]].map(to => "outreach-email-" + fingerprint(to));
+  const prior = history.find(row => keys.includes(row.key) ||
+    (company && companyKey(row.label.replace(/^Application · /, "")) === company));
+  if (!prior) return;
+  const date = new Date(prior.at).toLocaleDateString("en-GB", { dateStyle: "long" });
+  const verb = prior.status === "unknown" ? "may already have emailed" : "already emailed";
+  const target = keys.includes(prior.key) ? "this address" : "this company";
+  return `Kite ${verb} ${target} on ${date}. Check your Sent folder before you approve.`;
+}
+
+type Options = {
+  store: Store;
+  now: () => number;
+  hold: number;
+  agents: AgentProvider[];
+  mailbox: () => { mail?: MailAdapter; binding?: string };
+  valid: (item: Outgoing) => boolean;
+  attachments: (item: Outgoing, signal: AbortSignal) => Promise<Mail["attachments"]>;
+  reviewContext: (item: Outgoing) => { task: string; evidence: string[] };
+  event: (event: OutboxEvent) => void;
+  changed: () => void;
+};
+
+const unknown = "Gmail didn't confirm this one. Check your Sent folder.";
+const day = 86_400_000;
+
+function due(item: Outgoing, now: number) {
+  if (item.pending || !item.approval || (item.retryAt !== undefined && now < item.retryAt)) return false;
+  if (item.state === "approved") return now >= item.approval.sendAt;
+  const last = item.sent.at(-1);
+  const next = item.messages[item.sent.length];
+  return item.state === "active" && last && next && now >= last.at + next.after * day;
+}
+
+export class Outbox {
+  #options: Options;
+  #db: Store;
+  #controller?: AbortController;
+  #limitNotice?: number;
+
+  constructor(options: Options) {
+    this.#db = options.store;
+    this.#options = options;
+    this.#db.atomic(() => {
+      for (const item of this.#db.list("outbox")) {
+        if (item.pending) this.#stop(item, unknown);
+      }
+    });
+  }
+
+  get busy() { return !!this.#controller; }
+  cancel() { this.#controller?.abort(); }
+
+  #get(id: string) {
+    const item = this.#db.get("outbox", id);
+    if (!item) throw new Error("This message is no longer available.");
+    return item;
+  }
+
+  #save(item: Outgoing, type?: OutboxEvent["type"]) {
+    this.#db.put("outbox", item);
+    if (type) this.#options.event({ item, type, at: this.#options.now() });
+  }
+
+  #log(item: Outgoing, title: string, reason: string, error = false) {
+    this.#db.put("activity", { at: this.#options.now(), title, detail: item.label + " · " + reason, error });
+  }
+
+  #stop(item: Outgoing, stopped: string, type: OutboxEvent["type"] = "stopped") {
+    this.#save({ ...item, state: "stopped", pending: undefined, problem: undefined, stopped,
+      invalidated: type === "outdated" ? stopped : undefined }, type);
+    this.#log(item, stopped === unknown ? "Delivery unconfirmed" : "Email stopped", stopped, stopped === unknown);
+  }
+
+  #withdraw(item: Outgoing, problem?: string) {
+    this.#save({ ...item, state: "waiting", retryAt: undefined, approval: undefined, problem });
+    if (item.approval) this.#log(item, "Approval withdrawn", problem ?? "Check the message before approving again.");
+  }
+
+  blocked(item: Pick<Outgoing, "to" | "kind" | "sent">) {
+    const [address, domain] = recipientKeys(item.to);
+    return this.#db.suppressed([address, domain].filter(Boolean)) || (!item.sent.length && item.kind !== "reply" &&
+      ((!!domain && this.#db.suppressed(["first:" + domain])) || this.#db.hasDelivery("outreach-email-" + fingerprint(address))));
+  }
+
+  #problem(item: Outgoing, settings?: Settings) {
+    const { binding, mail } = this.#options.mailbox();
+    if (!binding || !mail) return "Connect Gmail before approving this message.";
+    if (item.mailbox && item.mailbox !== binding) return "Reconnect the original Gmail account to use this conversation.";
+    if (this.blocked(item)) return "This address or company was already contacted or asked to stop, so skip this message.";
+    if (!settings || !this.#options.valid(item)) return item.kind === "application"
+      ? "The opening or application is no longer eligible, so check its current status."
+      : "Check your client settings and the company’s status before writing again.";
+    const problem = textProblem(item, settings);
+    if (problem) return problem;
+    if (item.review?.verdict !== "pass" || item.review.fingerprint !== outgoingFingerprint(item, binding)) {
+      return "Review the latest message before approving it.";
+    }
+  }
+
+  snapshot(item: Outgoing, settings?: Settings, history = this.#db.mailHistory()) {
+    const warning = warningFor(item, history);
+    const fingerprint = outgoingFingerprint({ ...item, warning }, this.#options.mailbox().binding);
+    const problem = item.state === "waiting" ? this.#problem(item, settings) : undefined;
+    return { ...item, warning, fingerprint, problem: problem ?? item.problem ?? item.stopped, canApprove: item.state === "waiting" && !problem };
+  }
+
+  approve(items: { id: string; fingerprint: string }[]) {
+    this.#db.atomic(() => {
+      const at = this.#options.now();
+      const settings = this.#db.settings();
+      const history = this.#db.mailHistory();
+      for (const { id, fingerprint } of items) {
+        const item = this.#get(id);
+        const current = this.snapshot(item, settings, history);
+        if (!current.canApprove || current.fingerprint !== fingerprint) throw new Error("Check the latest message and mailbox before approving.");
+        this.#save({ ...item, state: "approved", mailbox: this.#options.mailbox().binding, problem: undefined, approval: { fingerprint, at, sendAt: at + this.#options.hold } });
+      }
+    });
+  }
+
+  undo(id: string) {
+    this.#db.atomic(() => {
+      const item = this.#get(id);
+      if (item.state !== "approved" || item.pending) throw new Error("This message can no longer be undone.");
+      this.#withdraw(item);
+    });
+  }
+
+  invalidate(matches: (item: Outgoing) => boolean, reason: string) {
+    for (const item of this.#db.list("outbox")) {
+      if (!matches(item) || item.state === "stopped" || item.state === "done") continue;
+      if (item.pending) { this.#save({ ...item, invalidated: reason }); this.cancel(); }
+      else this.#stop(item, reason, "outdated");
+    }
+  }
+
+  stop(id: string, reason = "You stopped this message.") {
+    this.#db.atomic(() => {
+      const item = this.#get(id);
+      if (item.pending || item.state === "stopped" || item.state === "done") throw new Error("This message can no longer be stopped.");
+      this.#stop(item, reason);
+    });
+  }
+
+  edit(id: string, version: string, messages: Outgoing["messages"]) {
+    this.#db.atomic(() => {
+      const item = this.#get(id);
+      if (item.version !== version || item.pending || !["waiting", "approved"].includes(item.state) ||
+          (item.kind !== "pitch" && messages.length !== 1)) throw new Error("Reopen the latest message.");
+      this.#withdraw({ ...item, messages, version: crypto.randomUUID(), review: undefined });
+    });
+  }
+
+  async review(id: string, version: string, signal: AbortSignal) {
+    const item = this.#get(id);
+    const settings = this.#db.settings();
+    const { binding } = this.#options.mailbox();
+    if (!settings || item.version !== version || item.state !== "waiting") throw new Error("Reopen the latest message.");
+    const problem = textProblem(item, settings);
+    if (problem) throw new Error(problem);
+    const { provider, agent } = required(settings, "reviewer", this.#options.agents);
+    if (!agent.access.includes("evidence") || !agent.access.includes("listing") ||
+        !settings.profile.evidence.includes(item.proof)) throw new Error("Check the confirmed example and Reviewer access.");
+    const key = outgoingFingerprint(item, binding);
+    this.#db.update("outbox", id, current => ({ ...current, review: undefined }));
+    const context = this.#options.reviewContext(item);
+    const review = await reviewWork({
+      task: "Check the " + item.kind + " for unsupported claims, invented promises and inappropriate contact details. " + context.task,
+      work: JSON.stringify({ ...item.messages[0], followUps: item.messages.slice(1) }),
+      evidence: [item.label, item.proof, ...context.evidence],
+    }, provider, signal, agent);
+    this.#db.update("outbox", id, current => {
+      if (current.state !== "waiting" || outgoingFingerprint(current, this.#options.mailbox().binding) !== key) {
+        throw new Error("The message changed during review.");
+      }
+      return { ...current, review: { ...review, fingerprint: key } };
+    });
+  }
+
+  async sendDue() {
+    if (this.busy) return;
+    const { mail, binding } = this.#options.mailbox();
+    if (!mail || !binding) return;
+    const { now, changed, event } = this.#options;
+    const { signal } = this.#controller = new AbortController();
+    const stopped = () => signal.aborted || this.#db.outreach().paused;
+    try {
+      const items = this.#db.list("outbox").reverse();
+      const ready = items.filter(item => due(item, now())).sort((a, b) => Number(!!b.thread) - Number(!!a.thread));
+      const checked = new Set<string>();
+      for (const item of ready) {
+        if (stopped()) return;
+        const slot = this.#db.nextOutreachSlot(5);
+        if (slot && slot > now()) {
+          if (this.#limitNotice !== slot) {
+            this.#limitNotice = slot;
+            this.#log(item, "Daily outreach limit reached", "The next slot opens at " + new Date(slot).toLocaleString() + ".");
+            changed();
+          }
+          break;
+        }
+        if (item.mailbox && item.mailbox !== binding) {
+          this.#db.atomic(() => this.#stop(this.#get(item.id), "Your mailbox changed.", "outdated"));
+          changed();
+          continue;
+        }
+        if (item.thread) {
+          checked.add(item.id);
+          const clear = await readConversation(this.#db, item, mail, signal, now, event);
+          if (clear === undefined) { changed(); return; }
+          if (!clear) continue;
+        }
+        const proceed = await this.#send(item, mail, binding, signal);
+        changed();
+        if (!proceed) return;
+      }
+      for (const item of checks(items.filter(i => !checked.has(i.id)), now(), binding)) {
+        if (stopped()) return;
+        checked.add(item.id);
+        if (await readConversation(this.#db, item, mail, signal, now, event) === undefined) break;
+      }
+      if (checked.size) changed();
+    } finally {
+      this.#controller = undefined;
+    }
+  }
+
+  #claim(item: Outgoing, signal: AbortSignal) {
+    const current = this.#get(item.id);
+    const at = this.#options.now();
+    if (signal.aborted || this.#db.outreach().paused || !due(current, at) || current.version !== item.version) return;
+    const problem = this.#problem(current, this.#db.settings());
+    if (problem) return this.#stop(current, problem);
+    const warning = warningFor(current, this.#db.mailHistory());
+    if (current.approval?.fingerprint !== outgoingFingerprint({ ...current, warning }, this.#options.mailbox().binding)) {
+      return this.#withdraw(current, "Check the earlier delivery in your Sent folder before approving again.");
+    }
+    const [address, domain] = recipientKeys(current.to);
+    const first = !current.thread;
+    const key = first ? "email-" + fingerprint(address) : "reply-" + current.id + "-" + current.sent.length;
+    if (!this.#db.claimOutreach(key, current.label, at, 5)) {
+      if (this.#db.hasDelivery("outreach-" + key)) this.#stop(current, "This delivery has already been attempted.");
+      return;
+    }
+    if (first && domain) this.#db.suppress("first:" + domain, "First contact", at);
+    this.#save({ ...current, pending: "outreach-" + key, problem: undefined, retryAt: undefined });
+    return current;
+  }
+
+  #failed(item: Outgoing, error: unknown) {
+    const current = this.#get(item.id);
+    if (current.pending) {
+      if (!(error instanceof MailNotSent)) {
+        this.#db.recordDelivery(current.pending, "unknown");
+        return this.#stop(current, unknown);
+      }
+      this.#db.releaseDelivery(current.pending, current.thread ? undefined : recipientKeys(current.to)[1]);
+    } else if (current.version !== item.version || !due(current, this.#options.now())) return;
+    const released = { ...current, pending: undefined };
+    if (current.invalidated) return this.#stop(released, current.invalidated, "outdated");
+    if (error instanceof MailNotSent && error.retryAfter) {
+      this.#save({ ...released, retryAt: this.#options.now() + error.retryAfter, problem: error.message });
+      this.#log(item, "Email delayed", error.message);
+    } else {
+      this.#withdraw(released, error instanceof MailNotSent ? error.message : "Check both PDF files and approve again.");
+    }
+  }
+
+  #receipt(id: string, mail: MailAdapter, mailbox: string, receipt: MailReceipt) {
+    const saved = this.#get(id);
+    this.#db.recordDelivery(saved.pending!, mail.mode === "live" ? "confirmed" : "simulated", receipt.id);
+    const sent = [...saved.sent, { at: this.#options.now(), id: receipt.id }];
+    const done = sent.length === saved.messages.length;
+    const next: Outgoing = { ...saved, pending: undefined, sent, thread: saved.thread ?? receipt.threadId,
+      state: done ? "done" : "active", mailbox, checkedAt: undefined };
+    const key = outgoingFingerprint(next, mailbox);
+    next.approval = { ...saved.approval!, fingerprint: key };
+    next.review = { ...saved.review!, fingerprint: key };
+    this.#save(next, "sent");
+    if (done) this.#options.event({ item: next, type: "finished", at: this.#options.now() });
+    else if (saved.invalidated) this.#stop(next, saved.invalidated, "outdated");
+    else if (!next.thread) this.#stop(next, "Gmail did not return a thread for follow-ups.");
+  }
+
+  async #send(item: Outgoing, mail: MailAdapter, binding: string, signal: AbortSignal) {
+    let attachments: Mail["attachments"];
+    if (item.attachments) {
+      try {
+        attachments = await this.#options.attachments(item, signal);
+        if (attachments && attachments.length !== 2) throw new Error();
+      } catch (error) {
+        if (!signal.aborted) this.#db.atomic(() => this.#failed(item, error));
+        return false;
+      }
+      if (!attachments) {
+        if (!signal.aborted) this.#db.atomic(() => {
+          const current = this.#get(item.id);
+          if (current.version === item.version && due(current, this.#options.now())) this.#stop(current, "The opening changed or closed, so check the listing.");
+        });
+        return false;
+      }
+    }
+    const current = this.#db.atomic(() => this.#claim(item, signal));
+    if (!current) return true;
+    const { subject, body } = current.messages[current.sent.length]!;
+    const message = { subject, body, to: current.to, attachments };
+    let receipt: MailReceipt;
+    try {
+      // Only the upload can be cancelled. Once dispatched, wait for the provider’s receipt.
+      const uploadSignal = attachments ? signal : new AbortController().signal;
+      receipt = current.thread ? await mail.reply(current.thread, message, uploadSignal) : await mail.sendOutreach(message, uploadSignal);
+    } catch (error) {
+      this.#db.atomic(() => this.#failed(item, error));
+      return false;
+    }
+    this.#db.atomic(() => this.#receipt(item.id, mail, binding, receipt));
+    return true;
+  }
 }

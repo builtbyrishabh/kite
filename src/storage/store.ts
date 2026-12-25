@@ -1,15 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Prospect } from "../core/clients/model.ts";
 import type { Outgoing } from "../core/outbox.ts";
-import type { ClientRun, Conversation, Outreach, Activity, Chat, MailHold, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
+import type { ClientRun, Conversation, Outreach, Activity, Chat, Notice, Opportunity, Scan, Settings } from "../core/model.ts";
 import { readSettings, settingsSchema } from "../core/model.ts";
-import { fingerprint } from "../core/review.ts";
-
 type Records = {
   prospects: Prospect; outbox: Outgoing; client_runs: ClientRun;
-  conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat; mail_holds: MailHold;
+  conversations: Conversation; opportunities: Opportunity; scans: Scan; notices: Notice; activity: Activity; chat: Chat;
 };
 type Table = keyof Records;
+
+const outreachAttempts = `SELECT COUNT(*) AS count FROM deliveries WHERE key LIKE 'outreach-%' AND at > ? - 86400000`;
 
 const availableDraft = `NOT EXISTS (SELECT 1 FROM automatic_drafts WHERE id = ?)
   AND (SELECT COUNT(*) FROM automatic_drafts WHERE at > ?) < ?`;
@@ -22,13 +22,16 @@ export class Store {
     this.#db.exec(`
       PRAGMA journal_mode = WAL;
       PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS client_runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS suppressions (key TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS outreach (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS application_resume (id TEXT PRIMARY KEY, name TEXT NOT NULL, pdf BLOB NOT NULL);
       CREATE TABLE IF NOT EXISTS conversations (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS group_stops (id TEXT PRIMARY KEY);
       CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK (id = 1), data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS opportunities (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS mail_holds (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS scans (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS notices (id TEXT PRIMARY KEY, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS activity (id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -39,33 +42,9 @@ export class Store {
         key TEXT PRIMARY KEY, label TEXT NOT NULL, at INTEGER NOT NULL, status TEXT NOT NULL, receipt TEXT
       );
       UPDATE deliveries SET status='unknown' WHERE status='pending';
+      UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
       UPDATE scans SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running';
     `);
-    this.#holdEarlierMail();
-    if (Number(this.#db.prepare("PRAGMA user_version").get()?.user_version) < 2) {
-      this.atomic(() => this.#db.exec(`
-        CREATE TABLE IF NOT EXISTS prospects (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS client_runs (id TEXT PRIMARY KEY, data TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS suppressions (key TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
-        PRAGMA user_version = 2;
-      `));
-    }
-    this.#db.exec("UPDATE client_runs SET data=json_set(data, '$.state', 'cancelled') WHERE json_extract(data, '$.state')='running'");
-  }
-
-  // Earlier versions kept an unknown email without holding its opening. Run once, so a released hold stays released.
-  #holdEarlierMail() {
-    if (this.#db.prepare("PRAGMA user_version").get()?.user_version) return;
-    this.atomic(() => {
-      const unknown = new Set(this.#db.prepare("SELECT key FROM deliveries WHERE key LIKE 'outreach-email-%' AND status='unknown'")
-        .all().map(row => row.key));
-      for (const job of unknown.size ? this.list("opportunities") : []) {
-        // Openings can share an address. Any of them with a draft may be the one Kite emailed.
-        if (job.draft && job.invitation && unknown.has("outreach-email-" + fingerprint(job.invitation.toLowerCase()))) this.holdMail(job);
-      }
-      this.#db.exec("PRAGMA user_version = 1");
-    });
   }
 
   close() { this.#db.close(); }
@@ -119,10 +98,25 @@ export class Store {
     return keys.some(key => check.get(key));
   }
 
+  mailHistory() {
+    return this.#db.prepare(`SELECT key, label, at, status FROM deliveries
+      WHERE (key LIKE 'outreach-email-%' OR key LIKE 'outreach-reply-%')
+      AND status IN ('unknown','confirmed') ORDER BY at DESC, rowid DESC`).all().map(row =>
+      ({ key: String(row.key), label: String(row.label), at: Number(row.at), status: String(row.status) }));
+  }
+
+  releaseDelivery(key: string, domain?: string) {
+    this.#db.prepare("DELETE FROM deliveries WHERE key=? AND status='pending'").run(key);
+    if (!domain) return;
+    this.#db.prepare("DELETE FROM suppressions WHERE key=?").run("first:" + domain);
+  }
+
+  hasDelivery(key: string) {
+    return !!this.#db.prepare("SELECT 1 FROM deliveries WHERE key=? AND status!='failed'").get(key);
+  }
+
   sentToday(now: number) {
-    return Number(this.#db.prepare(`SELECT COUNT(*) AS count FROM deliveries
-      WHERE key LIKE 'outreach-%' AND key NOT LIKE 'outreach-social-%' AND key NOT LIKE 'outreach-group-%'
-      AND status IN ('confirmed','simulated') AND at > ?`).get(now - 86_400_000)?.count);
+    return Number(this.#db.prepare(outreachAttempts).get(now)?.count);
   }
 
   get<T extends Table>(table: T, id: string): Records[T] | undefined {
@@ -161,15 +155,6 @@ export class Store {
     this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
   }
 
-  // Keep the role as listed when Kite wrote. A later update can rename it.
-  holdMail({ id, company, title, url, applyUrl }: Opportunity) {
-    this.put("mail_holds", { id, company, title, url, applyUrl });
-  }
-
-  releaseMail(id: string) {
-    return this.#db.prepare("DELETE FROM mail_holds WHERE id=?").run(id).changes === 1;
-  }
-
   stopReplies(id: string) {
     this.#db.prepare("INSERT OR IGNORE INTO group_stops VALUES(?)").run(id);
   }
@@ -182,10 +167,19 @@ export class Store {
     return Number(this.#db.prepare("SELECT MAX(at) AS at FROM deliveries WHERE key LIKE ?").get(prefix + "%")?.at ?? 0);
   }
 
+  nextOutreachSlot(limit: number) {
+    const row = this.#db.prepare(`SELECT at FROM deliveries WHERE key LIKE 'outreach-%'
+      ORDER BY at DESC LIMIT 1 OFFSET ?`).get(limit - 1);
+    return row && Number(row.at) + 86_400_000;
+  }
+
   claimOutreach(key: string, label: string, at: number, limit: number) {
+    if (key.startsWith("email-") || key.startsWith("reply-")) {
+      this.#db.prepare("DELETE FROM deliveries WHERE key=? AND status='failed'").run("outreach-" + key);
+    }
     return this.#db.prepare(`INSERT OR IGNORE INTO deliveries(key,label,at,status)
-      SELECT ?,?,?,'pending' WHERE (SELECT COUNT(*) FROM deliveries
-      WHERE key LIKE 'outreach-%' AND at > ?) < ?`).run("outreach-" + key, label, at, at - 86_400_000, limit).changes === 1;
+      SELECT ?,?,?,'pending' WHERE (${outreachAttempts}) < ?`)
+      .run("outreach-" + key, label, at, at, limit).changes === 1;
   }
 
   consent(): string | undefined {

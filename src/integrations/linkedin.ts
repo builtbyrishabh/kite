@@ -1,3 +1,4 @@
+import { withDeadline } from "./deadline.ts";
 import type { Publisher } from "../core/ports.ts";
 
 export function linkedIn(member: string | undefined, token: string | undefined): Publisher | undefined {
@@ -5,8 +6,9 @@ export function linkedIn(member: string | undefined, token: string | undefined):
   return {
     member,
     async publish(text, signal) {
-      const response = await fetch("https://api.linkedin.com/v2/ugcPosts", {
-        method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+      const response = await withDeadline(timeout, () => fetch("https://api.linkedin.com/v2/ugcPosts", {
+        method: "POST", redirect: "error", signal: timeout,
         headers: { authorization: "Bearer " + token, "content-type": "application/json", "X-Restli-Protocol-Version": "2.0.0" },
         body: JSON.stringify({
           author: "urn:li:person:" + member, lifecycleState: "PUBLISHED",
@@ -15,7 +17,8 @@ export function linkedIn(member: string | undefined, token: string | undefined):
           } },
           visibility: { "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC" },
         }),
-      });
+      }));
+      void response.body?.cancel().catch(() => {});
       const id = response.headers.get("x-restli-id");
       if (response.status !== 201 || !id) throw new Error("LinkedIn publication unconfirmed.");
       return id;

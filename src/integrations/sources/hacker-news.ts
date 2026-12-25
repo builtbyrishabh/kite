@@ -61,7 +61,7 @@ function headerSalary(header: string, country: string) {
   return salary(currency, period, amount(lower), amount(upper ?? lower));
 }
 
-export function headerLocation(segments: string[], title = segments.find(part => role.test(part))) {
+function headerLocation(segments: string[], title = segments.find(part => role.test(part))) {
   return segments.filter(part => part !== title && (geography.test(part)
     || (!payType.test(part) && !part.includes("://") && !/[$£€₹]|USD|INR/i.test(part)))).join(" · ");
 }

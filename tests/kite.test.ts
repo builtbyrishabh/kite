@@ -36,6 +36,14 @@ function setup(t: TestContext, changes: Partial<Dependencies> = {}) {
   t.after(() => { deps.store.close(); rmSync(dir, { recursive: true, force: true }); });
   return {
     get app() { return kite; }, get alerts() { return alerts; },
+    async approveAndSend() {
+      const latest = kite.snapshot().outbox[0]!;
+      assert.ok(latest.canApprove);
+      const { id, fingerprint } = latest;
+      assert.deepEqual(await kite.act({ type: "approve", items: [{ id, fingerprint }] }), {});
+      clock += 600_000;
+      await kite.tick();
+    },
     advance(hours: number) { clock += hours * 3_600_000; },
     feed(jobs: Listing[]) { listings = jobs; },
     async act(input: unknown) { assert.deepEqual(await kite.act(input), {}); },
@@ -519,6 +527,7 @@ test("automated work spends no model calls when review lacks evidence access", a
 test("only authorized, verified invitations send once and a thread response survives rescans", async t => {
   let sent = 0;
   let replied = false;
+  let unavailable = true;
   const mail: MailAdapter = { ...createComposio(), mode: "live",
     async sendOutreach(message) {
       assert.equal(message.to, "jobs@example.test");
@@ -527,7 +536,11 @@ test("only authorized, verified invitations send once and a thread response surv
       sent++;
       return { id: "d1", threadId: "d2" };
     },
-    async readThread(id) { assert.equal(id, "d2"); return { status: replied ? "reply" : "acknowledged" }; },
+    async readThread(id) {
+      assert.equal(id, "d2");
+      if (unavailable) throw new Error("Offline");
+      return { status: replied ? "reply" : "acknowledged" };
+    },
     async deliveryFailures(targets) { assert.deepEqual(targets.map(t => t.to), ["jobs@example.test"]); return new Set(); },
   };
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
@@ -549,9 +562,24 @@ test("only authorized, verified invitations send once and a thread response surv
   await f.act({ ...enable, resumeId: f.state.applicationResume?.id });
   listing.externalId = "post-2";
   await f.act({ type: "scan" });
+  assert.equal(sent, 0);
+  assert.equal(f.state.outbox[0]?.source, listing.url);
+  await f.approveAndSend();
   assert.equal(sent, 1);
   f.restart();
   await f.act({ type: "scan" });
+  await f.app.tick();
+  f.restart();
+  await f.act({ type: "scan" });
+  f.advance(1);
+  await f.app.tick();
+  const warnings = f.state.activity.filter(entry => entry.title === "Reply check unavailable");
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0]!.detail.includes(listing.company));
+  unavailable = false;
+  await f.act({ type: "scan" });
+  f.advance(1);
+  await f.app.tick();
   const accepted = f.state.jobs.find(j => j.externalId === "post-2");
   assert.equal(accepted?.stage, "applied");
   assert.equal(accepted?.sentThread?.acknowledged, true);
@@ -560,12 +588,14 @@ test("only authorized, verified invitations send once and a thread response surv
   listing.externalId = "post-3";
   await f.act({ type: "scan" });
   assert.equal(sent, 1);
+  f.advance(1);
+  await f.app.tick();
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
   f.restart({ mailboxId: "different" });
   assert.equal(f.state.outreach.email, false);
 });
 
-test("automatic applications require both PDFs and a stop request ends polling as declined", async t => {
+test("automatic applications require both PDFs and a stop request is a reply, never a job rejection", async t => {
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
   const source: JobSource = { id: "hn-hiring", name: "Hiring", website: role.url,
     async fetch() { return [listing]; }, async verify() { return listing; } };
@@ -573,7 +603,7 @@ test("automatic applications require both PDFs and a stop request ends polling a
   let renders = 0;
   const f = setup(t, { sources: () => [source], mailboxId: "account", recipient: "me@example.test",
     mail: { ...createComposio(), mode: "live",
-      async sendOutreach() { sends++; return { id: "abc", threadId: "def" }; },
+      async sendOutreach(message) { assert.equal(message.attachments?.length, 2); sends++; return { id: "abc", threadId: "def" }; },
       async readThread() { return { status: "optout" }; },
       async deliveryFailures() { return new Set(); },
     },
@@ -582,14 +612,26 @@ test("automatic applications require both PDFs and a stop request ends polling a
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
   await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  const missing = t.mock.method(Store.prototype, "resumeBytes", () => undefined);
   await f.act({ type: "scan" });
+  await f.approveAndSend();
+  assert.equal(missing.mock.callCount(), 1);
+  assert.equal(sends, 0);
+  missing.mock.restore();
+  listing.externalId = "no-letter";
+  await f.act({ type: "scan" });
+  assert.equal(renders, 0);
+  await f.approveAndSend();
   assert.equal(renders, 1);
   assert.equal(sends, 0);
   listing.externalId = "post-2";
   await f.act({ type: "scan" });
+  await f.approveAndSend();
   assert.equal(sends, 1);
   await f.act({ type: "scan" });
-  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "declined");
+  f.advance(1);
+  await f.app.tick();
+  assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
 });
 
 test("a repost cannot trigger email for a role the candidate dismissed", async t => {
@@ -825,4 +867,33 @@ test("pause interrupts discovery and blocks scheduled and manual work until expl
   await f.act({ type: "pause", paused: false });
   await f.app.tick();
   assert.equal(f.state.jobs.length, 1);
+});
+
+test("a new provider check cancels the old one and ignores its late result", async t => {
+  const late = Promise.withResolvers<void>();
+  const signals: AbortSignal[] = [];
+  const agent: AgentProvider = { ...demoAgent(), async status(signal) {
+    assert.ok(signal);
+    signals.push(signal);
+    if (signals.length === 1) {
+      await late.promise;
+      return { ready: false, message: "Timed out" };
+    }
+    return { ready: true, message: "Connected" };
+  } };
+  const f = setup(t, { agents: [agent] });
+  const opening = f.app.checkProviders();
+  assert.equal(f.state.providers[0]?.checking, true);
+  await f.act({ type: "providers" });
+  assert.ok(signals[0]?.aborted);
+  assert.equal(signals[1]?.aborted, false);
+  const connected = f.state.providers;
+  assert.partialDeepStrictEqual(connected[0], { checking: false, ready: true, message: "Connected" });
+  late.resolve();
+  await opening;
+  assert.deepEqual(f.state.providers, connected);
+  const refresh = f.app.checkProviders();
+  assert.partialDeepStrictEqual(f.state.providers[0], { checking: true, ready: false });
+  await refresh;
+  assert.deepEqual(f.state.providers, connected);
 });

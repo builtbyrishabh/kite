@@ -3,6 +3,8 @@ import { homedir, tmpdir, userInfo } from "node:os";
 
 const errors = {
   unavailable: "CLI unavailable. Install the official CLI and restart Kite.",
+  outdated: "This version does not work with Kite. Update the official CLI.",
+  managed: "An administrator's MCP settings on this computer block Kite.",
   authentication: "Sign in with a subscription in the official CLI.",
   limited: "Usage limit reached. Try again after it resets.",
   timeout: "The request timed out. Try a smaller task.",
@@ -90,8 +92,10 @@ export function execute({ id, name, args, cwd, signal, timeout, input }: Command
       child[channel].setEncoding("utf8");
       child[channel].on("data", (text: string) => {
         if (error) return;
-        if (output[channel].length + text.length > 1_048_576) return stop("invalid_output");
-        output[channel] += text;
+        // An answer must be complete. For diagnostics, the start is enough.
+        const room = 1_048_576 - output[channel].length;
+        if (channel === "stdout" && text.length > room) return stop("invalid_output");
+        output[channel] += text.slice(0, room);
       });
       child[channel].on("error", () => stop("failed"));
     }

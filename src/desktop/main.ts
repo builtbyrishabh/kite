@@ -11,9 +11,12 @@ import { demoAgent } from "../integrations/agents/demo.ts";
 import { whatsapp } from "../integrations/whatsapp.ts";
 import { linkedIn } from "../integrations/linkedin.ts";
 import { createSources, exploration } from "../integrations/sources/index.ts";
+import { createLeadSources } from "../integrations/leads/index.ts";
+import { demoSite } from "../integrations/web/demo.ts";
+import { siteReader } from "../integrations/web/site-reader.ts";
 import { isManagedMail, loadMail, saveMail } from "./mail.ts";
 import { loadSources, saveSource } from "./sources.ts";
-import type { JobSource } from "../core/ports.ts";
+import type { JobSource, LeadSource } from "../core/ports.ts";
 
 process.umask(0o077);
 app.setName("Kite");
@@ -39,6 +42,8 @@ let engine: Kite;
 let database: Store;
 let demo = demoOnly;
 let switching = false;
+let quitting = false;
+let timer: NodeJS.Timeout | undefined;
 
 function show() {
   if (hiddenTest) return;
@@ -59,6 +64,7 @@ async function workspace(sample: boolean) {
   const [connection, connections] = await Promise.all([loadMail(vault, sample), loadSources(home, sample)]);
   const db = new Store(join(home, sample ? "sample.sqlite" : "kite.sqlite"));
   const boards = new Map<string, JobSource>();
+  const leads = new Map<string, LeadSource>();
   const next = new Kite({
     renderLetter, renderCv, connections,
     publisher: sample ? undefined : linkedIn(process.env.KITE_LINKEDIN_MEMBER, process.env.KITE_LINKEDIN_TOKEN),
@@ -69,6 +75,8 @@ async function workspace(sample: boolean) {
       return createSources({ ...plan, demo: sample, cache: boards,
         explore: sample ? [] : exploration(db.list("scans", 20), db.list("opportunities")) });
     },
+    leads: () => createLeadSources({ demo: sample, cache: leads }),
+    site: sample ? demoSite() : siteReader(),
     notify(title, body) {
       if (hiddenTest || sample || !Notification.isSupported()) return;
       const notification = new Notification({ title, body, silent: true });
@@ -76,10 +84,21 @@ async function workspace(sample: boolean) {
       notification.show();
     },
   });
+  await engine?.close();
+  clearInterval(timer);
+  timer = undefined;
   database?.close();
   database = db;
   engine = next;
   demo = sample;
+}
+
+async function startSchedule() {
+  if (quitting) return;
+  const current = engine;
+  await current.checkProviders();
+  if (quitting || engine !== current) return;
+  timer = setInterval(tick, demo ? 1_000 : 60_000).unref();
 }
 
 function trusted(event: IpcMainInvokeEvent) {
@@ -104,7 +123,8 @@ function bindIPC() {
     switching = true;
     try {
       await workspace(sample);
-      await engine.checkProviders();
+      await startSchedule();
+      if (quitting) return {};
       if (sample) await engine.tick();
       window?.reload();
       return {};
@@ -165,7 +185,7 @@ function createWindow() {
 }
 
 function tick() {
-  if (!switching) void engine.tick();
+  if (timer && !switching && !quitting) void engine.tick();
 }
 
 async function start() {
@@ -176,11 +196,15 @@ async function start() {
   createWindow();
   app.on("activate", () => window ? show() : createWindow());
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.on("before-quit", () => engine.cancel());
+  app.once("before-quit", event => {
+    event.preventDefault();
+    quitting = true;
+    clearInterval(timer);
+    void engine.close().then(() => app.quit());
+  });
   app.on("will-quit", () => database.close());
-  await engine.checkProviders();
   powerMonitor.on("resume", tick);
-  setInterval(tick, 60_000).unref();
+  await startSchedule();
   tick();
 }
 

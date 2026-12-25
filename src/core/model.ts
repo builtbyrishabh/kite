@@ -150,7 +150,7 @@ export function initialSettings(provider: string, sample: boolean): Settings {
       titles: [...search.titles, "TypeScript", "Next.js", "workflow", "automation", "web developer", "freelance", "AI", "LLM"],
     }],
     agents: {
-      recruiter: { ...common, skills: ["concise"] }, scout: { ...common, skills: ["constraints"], autonomy: "automatic" }, researcher: { ...common, skills: ["constraints"] },
+      recruiter: { ...common, skills: ["concise"] }, scout: { ...common, skills: ["constraints"], autonomy: "automatic" }, researcher: { ...common, skills: ["constraints"], autonomy: "automatic" },
       writer: { ...writing, skills: ["concise", "proof"] }, reviewer: { ...writing, skills: ["constraints"] },
       cv: { ...writing, autonomy: "manual", skills: ["concise"] },
     },
@@ -191,7 +191,7 @@ export interface Opportunity extends Listing {
   matches: Fit[];
   stage: Stage;
   stageAt: number;
-  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean };
+  sentThread?: { id: string; binding: string; to?: string; acknowledged?: boolean; checkWarned?: boolean };
   saved: boolean;
   notes: string;
   contact?: { name: string; role: string; url: string; confirmedAt: number };
@@ -207,9 +207,6 @@ export interface Opportunity extends Listing {
   review?: Review;
   insights?: Partial<Record<"scout" | "researcher", { summary: string; quote: string; questions: string[] }>>;
 }
-
-// An automatic email that may have been sent, with the role as it was listed then.
-export type MailHold = Pick<Opportunity, "id" | "company" | "title" | "url" | "applyUrl">;
 
 export interface Scan {
   id: string;
@@ -231,13 +228,13 @@ export interface Notice {
   read: boolean;
 }
 
-export type Activity = { at: number; title: string; detail: string; error?: boolean };
+export type Activity = { at: number; role?: Role; title: string; detail: string; error?: boolean };
 export type Chat = {
   context: string; jobId?: string; question: string; answer: string; at: number;
   suggestion?: { id: string; request: MaterialRequest };
   next?: { tab: "contact"; id: string } | { tab: "jobs" | "clients" | "reddit" | "sources" | "agent" };
 };
-export type Provider = ProviderStatus & { id: string; name: string };
+export type Provider = ProviderStatus & { id: string; name: string; checking: boolean };
 
 export type Outreach = {
   paused?: true;
@@ -247,7 +244,7 @@ export type Outreach = {
 };
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
-  status: "scope" | "timing" | "handoff" | "stopped" | "unknown";
+  status: "scope" | "timing" | "handoff" | "finished" | "stopped" | "unknown";
   lastReply?: string;
 };
 
@@ -259,7 +256,7 @@ export interface ClientRun extends Pick<Scan, "at" | "finished" | "state" | "sou
 
 export type Snapshot = {
   prospects: Prospect[];
-  outbox: (Outgoing & { fingerprint: string; canApprove: boolean })[];
+  outbox: (Outgoing & { fingerprint: string; canApprove: boolean; warning?: string })[];
   paused: boolean;
   sentToday: number;
   clientRun?: ClientRun;
@@ -287,5 +284,4 @@ export type Snapshot = {
   busy: string;
   nextScan: number | null;
   deliveries: { key: string; at: number; status: string; label: string }[];
-  mailHolds: string[]; // Openings with an unconfirmed email
 };

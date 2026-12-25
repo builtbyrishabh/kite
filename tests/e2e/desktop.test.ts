@@ -54,6 +54,18 @@ function workspace(t: TestContext) {
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
+test("reading a business description returns a preview without changing the sample profile", async t => {
+  await workspace(t)(async page => {
+    const before = await page.evaluate(() => window.kite.snapshot());
+    const result = await page.evaluate(() => window.kite.act({ type: "readBrief", provider: "demo", text: "We provide SEO for publishers." }));
+    assert.deepEqual(result.proposal?.skills, ["SEO"]);
+    assert.deepEqual(result.proposal?.cv.experience, []);
+    const after = await page.evaluate(() => window.kite.snapshot());
+    assert.deepEqual(after.settings, before.settings);
+    assert.deepEqual(after.activity, before.activity);
+  });
+});
+
 test("a confirmed Jobicy keyword adds a contract to the usual scan and can be removed", async t => {
   await workspace(t)(async page => {
     await page.setViewportSize({ width: 820, height: 620 });
@@ -385,6 +397,9 @@ test("scan, assess, draft, review, simulate Gmail, and resume the same applicati
     await page.getByLabel("Recipient email").fill("person@example.test");
     await button(page, "Simulate draft").click();
     await page.getByText("Draft simulated. Nothing sent.").waitFor();
+    const workspace = await page.evaluate(() => window.kite.snapshot());
+    assert.ok(!workspace.outbox.some(item => item.kind === "application"));
+    assert.ok(!workspace.deliveries.some(delivery => delivery.key.startsWith("outreach-email-")));
     await text.fill("I built this for 70 clients. Can I send an example?");
     await button(page, "Save changes").click();
     await page.getByRole("heading", { name: "Review required" }).waitFor();
@@ -472,14 +487,19 @@ function isolatedEnvironment(directory: string) {
   return env;
 }
 
-test("a pending CLI leaves the window usable but holds the due scan, even on wake", { skip: !!executablePath }, async t => {
-  const directory = mkdtempSync(join(tmpdir(), "kite-start-"));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
+function dueScan(directory: string) {
   const store = new Store(join(directory, "kite.sqlite"));
   store.configure(initialSettings("codex", true));
   store.close();
   const offline = join(directory, "offline.cjs");
   writeFileSync(offline, 'globalThis.fetch = async () => Response.json({ jobs: [], hits: [] });');
+  return offline;
+}
+
+test("a pending CLI leaves the window usable but holds the due scan, even on wake", { skip: !!executablePath }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "kite-start-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const offline = dueScan(directory);
   writeFileSync(join(directory, "claude"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
   writeFileSync(join(directory, "codex"), `#!/bin/sh
 while [ ! -f "$HOME/ready" ]; do sleep 0.05; done
@@ -492,18 +512,62 @@ echo "Logged in using ChatGPT"
     await page.waitForFunction(() => !!window.kite);
     await app.evaluate(({ powerMonitor }) => { powerMonitor.emit("resume"); });
     const pending = await page.evaluate(() => window.kite.snapshot());
-    assert.deepEqual(pending.providers.map(p => [p.ready, p.message]), [
-      [false, "Connection not checked"], [false, "Connection not checked"],
-    ]);
+    assert.deepEqual(pending.providers.map(p => [p.ready, p.checking]), [[false, true], [false, true]]);
+    await button(page, "Connections").click();
+    await page.getByText("Checking…", { exact: true }).first().waitFor({ timeout: 3000 });
+    for (const [width, height] of [[820, 620], [1320, 890]] as const) {
+      await page.setViewportSize({ width, height });
+      assert.equal(await page.getByText("Checking…", { exact: true }).count(), 2);
+      assert.equal(await page.getByText("Unavailable", { exact: true }).count(), 0);
+    }
     assert.deepEqual(pending.scans, []);
     writeFileSync(join(directory, "ready"), "");
-    await page.waitForFunction(async () => (await window.kite.snapshot()).scans[0]?.finished, undefined, { timeout: 5000 });
-    const checked = await page.evaluate(() => window.kite.snapshot());
-    assert.deepEqual(checked.providers.map(p => p.ready), [true, false]);
+    const checked = await t.waitFor(async () => {
+      const snapshot = await page.evaluate(() => window.kite.snapshot());
+      assert.ok(snapshot.scans[0]?.finished);
+      return snapshot;
+    }, { timeout: 5000 });
+    assert.deepEqual(checked.providers.map(p => [p.ready, p.checking]), [[true, false], [false, false]]);
     assert.match(checked.providers[1]!.message, /Claude Code · Sign in/);
     assert.equal(checked.scans.length, 1);
     assert.notEqual(checked.scans[0]?.state, "failed");
+  } finally {
+    writeFileSync(join(directory, "ready"), "");
+    await app.close();
+  }
+});
+
+test("quitting during startup stops the CLI and removes its temporary workspace", { skip: !!executablePath }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "kite-quit-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  writeFileSync(join(directory, "codex"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+  writeFileSync(join(directory, "claude"), `#!/bin/sh
+pwd > "$HOME/cwd"
+echo $$ > "$HOME/pid"
+exec sleep 30
+`, { mode: 0o700 });
+  const env = { ...isolatedEnvironment(directory), TMPDIR: directory };
+  const app = await electron.launch({ args: ["-r", dueScan(directory), "."], env, timeout: 20_000 });
+  let pid: number;
+  try {
+    await app.firstWindow();
+    pid = await t.waitFor(() => {
+      const value = Number(readFileSync(join(directory, "pid"), "utf8"));
+      assert.ok(value > 1);
+      process.kill(value, 0);
+      return value;
+    }, { timeout: 5000 });
+    assert.ok(existsSync(readFileSync(join(directory, "cwd"), "utf8").trim()));
   } finally { await app.close(); }
+  try {
+    assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+    assert.equal(existsSync(readFileSync(join(directory, "cwd"), "utf8").trim()), false);
+  } catch (error) {
+    try { process.kill(pid, "SIGKILL"); } catch { /* Already stopped. */ }
+    throw error;
+  }
+  const store = new Store(join(directory, "kite.sqlite"));
+  try { assert.deepEqual(store.list("scans"), []); } finally { store.close(); }
 });
 
 test("a new user can leave the sample, confirm a résumé and find a first client without accounts", { skip: !!executablePath }, async t => {
