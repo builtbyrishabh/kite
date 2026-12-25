@@ -34,7 +34,8 @@ function workspace(t: TestContext, seed?: (store: Store) => void) {
     assert.deepEqual(errors, []);
   });
   return async (use: (page: Page, archive: string, readClipboard: () => Promise<string>) => Promise<void>) => {
-    const args = executablePath ? ["--demo"] : [".", "--demo"];
+    const requests = join(directory, "requests.json");
+    const args = [...executablePath ? [] : ["."], "--demo", "--log-net-log=" + requests];
     const app = await electron.launch({ executablePath, args, env, timeout: 30_000 });
     try {
       const page = await app.firstWindow();
@@ -55,6 +56,9 @@ function workspace(t: TestContext, seed?: (store: Store) => void) {
     } finally {
       await app.close();
     }
+    // Everything Electron asked the network for since it started, not only the page. A fetch by Kite's own code is not in it.
+    const { events }: { events: { params?: { url?: string } }[] } = JSON.parse(readFileSync(requests, "utf8"));
+    for (const { params } of events) if (/^(http|ws)s?:/.test(params?.url ?? "")) errors.push("Unexpected network request to " + params?.url);
   };
 }
 
@@ -1543,6 +1547,10 @@ test("keyboard shortcuts focus the first field and saved projects and jobs focus
     const add = button(page, "Add a client");
     const dialog = page.getByRole("dialog");
     const focused = (control: Locator) => control.and(page.locator(":focus")).waitFor();
+    const keys = process.platform === "darwin" ? "⌘" : "Ctrl+";
+    await page.getByTitle(`Talk to your recruiter (${keys}J)`).waitFor();
+    await page.getByTitle(`Find a job or client (${keys}K)`).waitFor();
+    await button(page, keys + "J").waitFor();
     await add.focus();
     for (const [key, label] of [["k", "Find by name"], ["j", "Ask Kite"]] as const) {
       await page.keyboard.press("Control+" + key);

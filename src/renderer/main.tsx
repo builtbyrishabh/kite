@@ -13,7 +13,7 @@ import { canPrepare } from "../core/freshness.ts";
 import { QueueBadge, QueueProvider, Today } from "./today.tsx";
 import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
 import { kept, somethingUnsaved, unsaved } from "./unsaved.ts";
-import { displaySite } from "./words.ts";
+import { displaySite, shortcut } from "./words.ts";
 import { follow, latest, useData, useSnapshot } from "./workspace.ts";
 
 const Clients = lazy(async () => ({ default: (await import("./clients.tsx")).Clients }));
@@ -60,8 +60,8 @@ function Top({ page, collapsed, expand, find }: { page: Page; collapsed: boolean
       <LoaderCircle className="spinner" size={15}/><span className="truncate">{busy}</span><Square size={13}/>
     </button> : (page === "Today" || page === "Jobs") && <button className="button scan" disabled={!scannable}
       onClick={() => void run({ type: "scan" }, "Scan finished")}><RefreshCw size={14}/>Scan now</button>}
-    <button className="icon" onClick={() => chat()} title="Talk to your recruiter (⌘J)" aria-label="Talk to your recruiter"><MessageCircle size={17}/></button>
-    <button className="icon" onClick={find} title="Find a job or client (⌘K)" aria-label="Find a job or client"><Search size={17}/></button>
+    <button className="icon" onClick={() => chat()} title={`Talk to your recruiter (${shortcut("J")})`} aria-label="Talk to your recruiter"><MessageCircle size={17}/></button>
+    <button className="icon" onClick={find} title={`Find a job or client (${shortcut("K")})`} aria-label="Find a job or client"><Search size={17}/></button>
   </header>;
 }
 
@@ -107,7 +107,7 @@ function Composer({ focus, job, page }: { focus?: boolean; job?: Opportunity; pa
   return <form className="ask" onSubmit={event => void submit(event)}>
     <button type="button" aria-label="Open recruiter" className="icon" onClick={() => chat()}><Logo size={25}/></button>
     <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => questions.hold(key, e.target.value || undefined)} placeholder={hint(page, job)} />
-    {!focus && <button type="button" className="key" onClick={() => chat()}>⌘ J</button>}
+    {!focus && <button type="button" className="key" onClick={() => chat()}>{shortcut("J")}</button>}
     <button type="submit" className="send" aria-label="Send question" disabled={!text.trim() || !!busy}><ArrowUp size={18}/></button>
   </form>;
 }

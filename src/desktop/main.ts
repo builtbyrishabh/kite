@@ -191,6 +191,8 @@ function tick() {
 }
 
 async function start() {
+  // Outside macOS, Electron would download a spelling dictionary from Google without asking, even with the spell checker off.
+  session.defaultSession.setSpellCheckerLanguages([]);
   // The Copy buttons may write plain text. Reading the clipboard and everything else stays refused.
   session.defaultSession.setPermissionRequestHandler((contents, permission, respond, { isMainFrame }) =>
     respond(permission === "clipboard-sanitized-write" && isMainFrame && contents === window?.webContents));
