@@ -1,6 +1,7 @@
+import { copy } from "./clipboard.ts";
 import { canPrepare, stale } from "../core/freshness.ts";
 import { Contact, useMessage } from "./contact.tsx";
-import { planFor, canPitch } from "./openings.tsx";
+import { planFor, canPitch, directContact } from "./openings.tsx";
 import { MessageEditor, ReviewResult } from "./message.tsx";
 import { unsaved } from "./unsaved.ts";
 import { useState } from "react";
@@ -26,7 +27,7 @@ function Overview({ job, contact }: { job: Opportunity; contact: () => void }) {
         <p>{person && <strong>{person.name} · {person.role}<br/></strong>}{plan.instruction}</p>
         {plan.evidence && <blockquote>{plan.evidence}</blockquote>}
         {(!plan.project || job.stage !== "new") && <button className="link" onClick={contact}>
-          {plan.directAllowed && plan.limit !== "personal" ? "Contact and introduction" : "See contact instructions"}
+          {directContact(job) ? "Contact and introduction" : "See contact instructions"}
         </button>}
       </Section>}
       {(["scout", "researcher"] as const).map(role => {
@@ -101,7 +102,7 @@ function DraftPanel({ job }: { job: Opportunity }) {
         {dirty && job.stage === "new" && <button className="primary" disabled={disabled || !body.trim() || !subject.trim()} onClick={() => void save()}>Save changes</button>}
         {!dirty && <button className="primary" disabled={!active || disabled || settings.agents.reviewer.autonomy === "off"} onClick={() => void run({ type: "review", id })}><ShieldCheck size={16}/>Run review</button>}
         <button className="button" onClick={async () => {
-          try { await navigator.clipboard.writeText(body); toast("Message copied"); }
+          try { await copy(body); toast("Message copied"); }
           catch { toast("Could not copy. Select the text manually.", true); }
         }}><Clipboard size={15}/>Copy text</button>
         <button className="link" disabled={!canWrite || disabled || dirty} onClick={() => {
@@ -118,7 +119,7 @@ function DraftPanel({ job }: { job: Opportunity }) {
           if (pass) void run({ type: "applicationFiles", id, resumeId: applicationResume.id, fingerprint: verdict.fingerprint });
         }}>Download application PDFs</button>
       </div>}
-      {planFor(job).directAllowed ? <div className="panel stack">
+      {directContact(job) ? <div className="panel stack">
         <h3><Mail size={16}/>{mail.mode === "emulator" ? "Try a Gmail draft" : "Save to Gmail"}</h3>
         {applicationResume
           ? <small>{applicationResume.name} and a PDF cover letter using the reviewed note</small>

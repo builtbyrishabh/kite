@@ -343,3 +343,4 @@ dialog::backdrop { background: #1c304432; }
 .job-note:hover { text-decoration: underline; }
 .job-note svg { flex-shrink: 0; }
 body:has(dialog[open]) .toast.error { display: none; }
+main :is(h1, h2)[tabindex="-1"]:focus { outline: none; }

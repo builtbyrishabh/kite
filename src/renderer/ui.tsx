@@ -1,4 +1,4 @@
-import { createContext, use, useEffect, useRef, type ReactNode } from "react";
+import { createContext, use, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Clock3, X } from "lucide-react";
 import type { ActionResult, API, Command } from "../core/commands.ts";
 import type { Opportunity, Snapshot, Stage } from "../core/model.ts";
@@ -116,9 +116,11 @@ export function Empty({ title, copy, children }: { title: string; copy: string; 
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
   const error = use(Problem);
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  // Close before React detaches the dialog so the browser can focus its opener.
+  useLayoutEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
+    dialog.querySelector<HTMLElement>("input:enabled:not([type=hidden]), textarea:enabled, select:enabled")?.focus();
     return () => dialog.close();
   }, []);
   return <dialog ref={ref} aria-label={title} onCancel={close} onClick={event => { if (event.target === ref.current) close(); }}>

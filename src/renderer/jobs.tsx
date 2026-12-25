@@ -4,11 +4,8 @@ import type { Opportunity } from "../core/model.ts";
 import { Empty, Heading, Section, current, useActions, useKite, stageLabel } from "./ui.tsx";
 import { useData } from "./workspace.ts";
 import { counted } from "./words.ts";
-import { Filters, hasWork, listed, OpeningForm, OpeningRow, planFor, searchText, TrackApplication, useFilter } from "./openings.tsx";
-
-function reviewed(job: Opportunity) {
-  return !job.hold && (job.materials ? job.materials.review : job.review)?.verdict === "pass";
-}
+import { reviewed } from "./queue.ts";
+import { type ListProps, Filters, hasWork, listed, OpeningForm, OpeningRow, planFor, searchText, TrackApplication, useFilter } from "./openings.tsx";
 
 function draftTab(job: Opportunity) {
   if (job.draft || job.materials || job.hold) return "Application";
@@ -99,13 +96,14 @@ function groups(job: Opportunity) {
   return keys;
 }
 
-export function Jobs({ view: filter = "all" }: { view?: string }) {
+export function Jobs({ view: filter = "all", list }: ListProps) {
   const { go } = useActions();
   const jobs = useData(data => data.jobs);
   const searches = useData(data => data.settings.searches);
   const [tracking, setTracking] = useState(false);
-  const [stage, setStage] = useState("");
-  const { needle, input, clear } = useFilter("Jobs");
+  const stage = list.useHeld("stage") ?? "";
+  const setStage = (value: string) => list.hold("stage", value);
+  const { needle, input, clear } = useFilter("Jobs", list);
   const index = useMemo(() => jobs.map(job => ({ job, keys: groups(job), text: searchText(job) })), [jobs]);
   const { rows, counts } = useMemo(() => {
     const counts: Record<string, number> = {};
