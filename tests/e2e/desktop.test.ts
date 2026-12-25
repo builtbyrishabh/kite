@@ -397,9 +397,15 @@ test("a letter-only chat follow-up preserves the current CV, form limits and job
     await button(page, "Check brief for Cirrus Studio").click();
     assert.equal(await page.getByLabel("Confirmed fact for this opening").inputValue(), fact);
     assert.equal(await page.getByLabel("Keep my current CV and form answers unchanged").isChecked(), true);
-    await button(page, "Rewrite documents").click();
-    await button(page, "Confirm rewrite").and(page.locator(":focus")).waitFor();
-    await button(page, "Confirm rewrite").press("Enter");
+    // The same key pressed again doesn't answer the question.
+    const question = page.getByRole("heading", { name: "Replace the selected parts?" }).and(page.locator(":focus"));
+    await button(page, "Rewrite documents").press("Enter");
+    await question.waitFor();
+    await page.keyboard.press("Enter");
+    await button(page, "Cancel").press("Enter");
+    await button(page, "Rewrite documents").and(page.locator(":focus")).press("Enter");
+    await question.press("Tab");
+    await button(page, "Confirm rewrite").and(page.locator(":focus")).press("Enter");
     await button(page, "Download PDF bundle").waitFor();
     assert.ok((await page.getByLabel("Letter body").inputValue()).length < original.length);
     await button(page, "CV").click();
@@ -1619,8 +1625,9 @@ test("a chat request replaces the edited brief and completed documents stay visi
     await instructions.fill("Old instructions");
     const question = "Prepare a CV and cover letter for this role.";
     await page.getByLabel("Ask Kite").fill(question);
-    await button(page, "Send question").click();
+    await page.keyboard.press("Enter");
     await button(page, "Check brief for Loft Signal").click();
+    await page.locator("main h1:focus").waitFor();
     await page.waitForFunction(text => [...document.querySelectorAll("textarea")].some(field => field.value === text), question);
     assert.equal(await instructions.inputValue(), question);
     await instructions.fill("Lead with a result.");
@@ -1800,6 +1807,12 @@ test("keyboard shortcuts focus the first field and saved projects and jobs focus
     assert.equal(await page.getByText(/This listing restricts direct contact/).count(), 0);
     await button(page, "Back").press("Enter");
     await focused(heading("Clients"));
+
+    // Find was opened from the question field. Whoever picks a page there goes to that page.
+    await page.getByLabel("Ask Kite").press("Control+k");
+    await page.keyboard.type("Loft");
+    await dialog.getByRole("button", { name: /^Loft Signal/ }).press("Enter");
+    await focused(heading("Senior AI Engineer"));
 
     await button(page, "Jobs").press("Enter");
     await button(page, "Add opening").press("Enter");
@@ -2149,6 +2162,15 @@ test("long job and client lists search every result and return focus to the open
       await button(page, "Back").press("Enter");
       await target.and(page.locator(":focus")).waitFor();
       assert.equal(await target.textContent(), text);
+      // Someone who goes into the question field before the page is there goes on writing.
+      const question = page.getByLabel("Ask Kite");
+      for (const [way, there] of [[target, button(page, "Back")], [button(page, "Back"), target]] as const) {
+        await way.evaluate((control: HTMLElement) => { control.click(); document.querySelector<HTMLElement>(".ask input")!.focus(); });
+        await there.waitFor();
+        await page.keyboard.type("Which one?");
+        assert.equal(await question.inputValue(), "Which one?");
+      }
+      await question.fill("");
       await search.fill("Quarry 1");
       await page.getByRole("status").filter({ hasText: "Showing 100 of 111" }).waitFor();
       await more.press("Enter");

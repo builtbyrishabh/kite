@@ -1,4 +1,4 @@
-import { useFocusAfter } from "./focus.ts";
+import { headingOf, useFocusAfter } from "./focus.ts";
 import { copy } from "./clipboard.ts";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Clipboard, Download, FileText, FileUser, Mail, Plus, ShieldCheck, Trash2 } from "lucide-react";
@@ -174,9 +174,10 @@ function RequestForm({ job, email, back }: Props & { back?: () => void }) {
         {!addingFact && !needsExample && !request.fact && (!paused || paused.retry) && <button type="button" className="button" onClick={() => setAddingFact(true)}>
           <Plus size={15}/>Add a fact for this job</button>}
       </div>
-      <div className="brief-actions" {...useFocusAfter<HTMLDivElement>(root => root.querySelector<HTMLButtonElement>("button.primary"))}>
+      {/* The question gets the focus, not its button: the same key pressed twice must not replace the documents. */}
+      <div className="brief-actions" {...useFocusAfter<HTMLDivElement>(root => headingOf(root) ?? root.querySelector<HTMLElement>("button.primary"))}>
       {confirming ? <div className="stack">
-        <p>Replace the selected parts? Writers can use their previous text. The new version needs a fresh review.</p>
+        <div><h3>Replace the selected parts?</h3> Writers can use their previous text. The new version needs a fresh review.</div>
         {omitted && <strong>This will {keep ? "keep" : "remove"} your current {omitted}.</strong>}
         <div className="inline"><button className="primary" disabled={!!data.busy}>Confirm rewrite</button>
           <button className="button" type="button" onClick={() => setConfirming(false)}>Cancel</button></div>

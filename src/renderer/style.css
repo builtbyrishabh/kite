@@ -220,6 +220,7 @@ blockquote { padding-left: 14px; border-left: 2px solid #bad1df; color: #415e70;
 .hint { background: var(--sky); color: #334f61; }
 .danger-text, form small.danger-text { color: #a0362f; }
 .brief-actions { position: sticky; inset-block-end: 0; padding-block: 10px; border-block-start: 1px solid var(--rule); background: white; }
+.brief-actions h3 { display: inline; font: inherit; letter-spacing: inherit; }
 .review-link { display: none; }
 .brief-actions small, .brief-form small, .verdict small { font-size: 13px; color: #495964; }
 .brief-form .choice input { accent-color: var(--ink); }

@@ -7,7 +7,7 @@ import { existingOpening, publicOpeningUrl } from "../core/opening-key.ts";
 import { Row, Save, Sheet, current, useActions, useKite, stageLabel, type JobTab } from "./ui.tsx";
 import { type kept, unsaved, useSaving } from "./unsaved.ts";
 import { counted } from "./words.ts";
-import { useFocusAfter } from "./focus.ts";
+import { useFocusAfter, writing } from "./focus.ts";
 import "./jobs.css";
 
 const plans = new WeakMap<Opportunity, ReturnType<typeof approach>>();
@@ -88,7 +88,7 @@ export function Results<T extends { id: string }>({ rows, list, render }: {
   useLayoutEffect(() => {
     const index = focus.current;
     focus.current = -1;
-    if (index >= 0) follow.ref.current?.children[index]?.querySelector<HTMLElement>(".job-row")?.focus();
+    if (index >= 0 && !writing()) follow.ref.current?.children[index]?.querySelector<HTMLElement>(".job-row")?.focus();
   }, [shown, follow.ref]);
   return <div onBlur={event => {
     if (document.activeElement !== event.target && !event.currentTarget.contains(event.relatedTarget)) setAnchor(undefined);
