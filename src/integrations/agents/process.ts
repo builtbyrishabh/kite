@@ -39,6 +39,17 @@ export interface Output {
 }
 
 // Neither credentials nor the parent agent's settings belong in a child process.
+export function environment(): NodeJS.ProcessEnv {
+  return {
+    HOME: homedir(),
+    PATH: process.env.PATH,
+    USER: process.env.USER || userInfo().username,
+    LANG: "en_US.UTF-8",
+    TMPDIR: tmpdir(),
+    NO_COLOR: "1",
+  };
+}
+
 export function execute({ id, name, args, cwd, signal, timeout, input }: Command) {
   return new Promise<Output>((resolve, reject) => {
     if (signal?.aborted) return reject(new AgentError(name, "cancelled"));
@@ -47,18 +58,12 @@ export function execute({ id, name, args, cwd, signal, timeout, input }: Command
       cwd,
       detached: group,
       windowsHide: true,
-      env: {
-        HOME: homedir(),
-        PATH: process.env.PATH,
-        USER: process.env.USER || userInfo().username,
-        LANG: "en_US.UTF-8",
-        TMPDIR: tmpdir(),
-        NO_COLOR: "1",
-      },
+      env: environment(),
     });
 
     const output: Output = { status: null, stdout: "", stderr: "" };
     let error: AgentError | undefined;
+    let grace: NodeJS.Timeout | undefined;
     const stop = (code: AgentError["code"]) => {
       if (error) return;
       error = new AgentError(name, code);
@@ -69,6 +74,11 @@ export function execute({ id, name, args, cwd, signal, timeout, input }: Command
         } catch {
           // The process may already have exited.
         }
+        // A descendant in another session survives and can hold the pipes open, so "close" may never come.
+        grace = setTimeout(() => {
+          for (const pipe of [child.stdin, child.stdout, child.stderr]) pipe.destroy();
+          settle(null);
+        }, 1_000);
       }
     };
 
@@ -88,13 +98,16 @@ export function execute({ id, name, args, cwd, signal, timeout, input }: Command
     // A CLI can reject a flag or hit a usage limit before reading stdin.
     let inputError = false;
     child.stdin.on("error", () => { inputError = true; });
-    child.once("close", (status) => {
+    const settle = (status: number | null) => {
       clearTimeout(timer);
+      clearTimeout(grace);
       signal?.removeEventListener("abort", cancel);
+      child.off("close", settle);
       if (error) return reject(error);
       if (inputError && status === 0) return reject(new AgentError(name, "failed"));
       resolve({ ...output, status });
-    });
+    };
+    child.once("close", settle);
     child.stdin.end(input);
   });
 }

@@ -38,6 +38,12 @@ function failure(name: string, { stdout, stderr }: Output) {
 
 const objectResult = z.record(z.string(), z.unknown());
 const codexStore = ["-c", 'cli_auth_credentials_store="auto"'];
+// Codex has no single switch for its tools. Current models call most of them through the code mode host,
+// including patches and MCP resources. A machine-wide config can enable multi_agent_v2 over --no-subagents.
+const codexTools = [
+  "shell_tool", "code_mode_host", "view_image", "image_generation", "apps", "plugins", "hooks",
+  "multi_agent_v2", "goals", "sleep_tool",
+].flatMap((feature) => ["--disable", feature]);
 const codex: Cli = {
   id: "codex",
   name: "Codex",
@@ -50,10 +56,7 @@ const codex: Cli = {
       "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
       "--sandbox", "read-only", ...codexStore,
       "-c", 'web_search="disabled"', "-c", 'approval_policy="never"',
-      "--disable", "shell_tool", "--disable", "unified_exec", "--disable", "view_image",
-      "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
-      "--disable", "multi_agent", "--disable", "multi_agent_v2", "--disable", "image_generation",
-      "--output-schema", path, "-",
+      "--no-subagents", ...codexTools, "--output-schema", path, "-",
     ];
   },
   // Without --json, Codex sends its final message to stdout and progress to stderr.
