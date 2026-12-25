@@ -45,7 +45,7 @@ async function setup(t: TestContext, { manualOpening = false } = {}) {
   });
   let app = start();
   assert.deepEqual(await app.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } }), {});
-  assert.deepEqual(await app.act({ type: "outreach", email: true, group: "", resumeId: app.snapshot().applicationResume?.id }), {});
+  assert.deepEqual(await app.act({ type: "emailApplications", resumeId: app.snapshot().applicationResume?.id }), {});
   if (manualOpening) {
     const result = await app.act({ type: "addOpening", company: listing.company, title: "Product Developer",
       url: listing.applyUrl + "?utm_source=friend", description: listing.description });
@@ -338,7 +338,7 @@ test("a public invitation only prepares one confirmed example, with a ten-minute
 });
 
 test("pause or revocation during a real adapter upload prevents Gmail dispatch", async t => {
-  for (const command of [{ type: "pause", paused: true }, { type: "outreach", email: false, group: "" }]) {
+  for (const command of [{ type: "pause", paused: true }, { type: "emailApplications", resumeId: null }]) {
     const f = await setup(t);
     const mail = createComposio({ apiKey: "fixture", userId: "example", connectedAccountId: "example",
       digestRecipient: "owner@example.org" });
@@ -395,7 +395,7 @@ test("manual preparation, mailbox, résumé, grant and signature changes block a
     const settings = f.app.snapshot().settings;
     if (change === "account") f.app.changeMail(f.mail, "owner@example.org", "second");
     if (change === "resume") await f.app.act({ type: "applicationResume", file: null });
-    if (change === "grant") await f.app.act({ type: "outreach", email: false, group: "" });
+    if (change === "grant") await f.app.act({ type: "emailApplications", resumeId: null });
     if (change === "name") await f.app.act({ type: "configure", settings: { ...settings,
       profile: { ...settings.profile, name: "Avery" } } });
     if (change === "manual") await f.app.act({ type: "saveBrief", id: f.job().id,
@@ -550,11 +550,49 @@ test("board offline retains approval for an hour and consumes no delivery", asyn
 test("an application opt-out is stored for the original and responding addresses and companies", async t => {
   const f = await setup(t);
   f.mail.sendOutreach = async () => ({ id: "msg", threadId: "abc" });
-  f.mail.readThread = async () => ({ status: "optout", latest: { from: "other@example.net", id: "stop", text: "no", at: 1 } });
+  f.mail.readThread = async () => ({ status: "optout", optouts: ["other@example.net", "third@example.com"] });
   await f.sendDue();
   await f.app.tick();
-  for (const key of ["jobs@example.org", "example.org", "other@example.net", "example.net"]) assert.ok(f.store.suppressed([key]), key);
+  for (const key of ["jobs@example.org", "example.org", "other@example.net", "example.net", "example.com"]) assert.ok(f.store.suppressed([key]), key);
   assert.equal(f.job().stage, "reply");
+});
+
+test("an opt-out from an application that is not in the outbox is stored for everyone who asked", async t => {
+  const f = await setup(t);
+  const { binding } = f.store.outreach().email!;
+  f.store.update("opportunities", f.job().id, job => ({ ...job, stage: "applied", stageAt: Date.now(), sentThread: { id: "abc", binding } }));
+  f.mail.deliveryFailures = async () => new Set();
+  f.mail.readThread = async () => ({ status: "optout", optouts: ["other@example.net", "third@example.com"] });
+  await f.app.act({ type: "scan" });
+  for (const key of ["other@example.net", "example.net", "example.com"]) assert.ok(f.store.suppressed([key]), key);
+  assert.equal(f.job().stage, "reply");
+});
+
+test("an opt-out in an application's conversation wins over a failure notice outside it", async t => {
+  const keys = ["jobs@example.org", "example.org", "pat@example.net", "example.net"];
+  for (const [messageText, stage, blocked] of [["Unsubscribe", "reply", keys], ["Can we talk?", "bounced", ["jobs@example.org"]]] as const) {
+    const f = await setup(t);
+    const { binding } = f.store.outreach().email!;
+    const stageAt = Date.now(), messageTimestamp = new Date(stageAt + 1000).toISOString();
+    f.store.update("opportunities", f.job().id, job => ({ ...job, stage: "applied", stageAt, sentThread: { id: "abc", binding, to: "jobs@example.org" } }));
+    const { readThread, deliveryFailures } = createComposio({ apiKey: "fixture", userId: "example", connectedAccountId: "example", digestRecipient: "owner@example.org" });
+    Object.assign(f.mail, { readThread, deliveryFailures });
+    const notice = { sender: "mailer-daemon@googlemail.com", subject: "Delivery Status Notification (Failure)", messageTimestamp,
+      messageText: "Your message wasn't delivered to jobs@example.org because the address couldn't be found." };
+    const answer = { sender: "pat@example.net", messageId: "ab", labelIds: ["INBOX"], messageTimestamp, messageText };
+    let readable = false;
+    const network = t.mock.method(globalThis, "fetch", async (request: Request) => {
+      const search = request.url.endsWith("GMAIL_FETCH_EMAILS");
+      return search || readable ? Response.json({ successful: true, data: { messages: [search ? notice : answer] } }) : new Response(null, { status: 503 });
+    });
+    await f.app.act({ type: "scan" });
+    assert.equal(f.job().stage, "applied", "Kite waits until it has read the conversation.");
+    readable = true;
+    await f.app.act({ type: "scan" });
+    network.mock.restore();
+    assert.equal(f.job().stage, stage);
+    assert.deepEqual(keys.filter(key => f.store.suppressed([key])), blocked);
+  }
 });
 
 test("a reviewer model or unrelated exclusion does not revoke an approved application", async t => {

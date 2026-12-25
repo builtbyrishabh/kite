@@ -9,6 +9,7 @@ import type { AgentReview } from "./agent-leads.ts";
 import type { Introduction } from "./introduction.ts";
 import { boardsSchema, channelsSchema, discoveryTerm, type CommunityReview, type WebReview } from "./sourcing.ts";
 
+export const dailySends = 5; // Across all channels in a rolling 24 hours.
 const line = tags.element;
 const id = z.string().regex(/^[\w-]{1,80}$/);
 const cvLine = (length: number) => z.string().trim().min(1).max(length).regex(/^[^\p{Cc}]+$/u);
@@ -246,8 +247,10 @@ export type Outreach = {
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
   status: "open" | "dismissed" | "unknown" | "answered" | "handoff" | "sending"; // "sending" is never stored.
-  // Kept only while the user decides. "chat" is the name of the group, "fingerprint" covers what the user reads.
-  request?: { id: string; author: string; account: string; chat?: string; text: string; reply: string; fingerprint: string };
+  // Kept only while the user decides. "chat" is the name of the group, "later" what the same person wrote since, oldest first.
+  // "fingerprint" covers what the user reads.
+  request?: { id: string; author: string; account: string; chat?: string; text: string; reply: string; fingerprint: string;
+    later?: { id: string; at: number; text: string }[] };
   lastReply?: string; // The ID of Kite's message
   heard?: string[]; // Messages that quoted it
 };

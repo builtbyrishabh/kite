@@ -1,8 +1,8 @@
-import { withDeadline } from "../deadline.ts";
+import { withDeadline } from "../../core/deadline.ts";
 import { z } from "zod";
 import { excludedSearchDomains, publicResult } from "../../core/sourcing.ts";
 import { SourceError, type WebHit, type WebSearch } from "../../core/ports.ts";
-import { readJson, retryAfter, type Transport } from "./http.ts";
+import { ask, retryAfter, type Transport } from "./http.ts";
 import { field, plainText } from "./normalize.ts";
 
 const limit = 8;
@@ -40,45 +40,21 @@ export function firecrawl(key?: string, transport: Transport = fetch, now = Date
       if (!query.trim() || query.length > 500 || /[@\p{Cc}]/u.test(query)) throw new SourceError("Enter a public search phrase.");
       if (retryAt > now()) throw new SourceError("Firecrawl requested a pause. Try again later.");
       const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
-      return withDeadline(timeout, async () => {
-        let response: Response;
-        try {
-          response = await transport("https://api.firecrawl.dev/v2/search", {
-            method: "POST", signal: timeout, redirect: "error", credentials: "omit", cache: "no-store",
-            headers: {
-              accept: "application/json", "content-type": "application/json",
-              ...(key && { authorization: "Bearer " + key }),
-            },
-            body: JSON.stringify({
-              query, limit, sources: ["web"], lane: "instant", domainTools: false,
-              highlights: false, safe: true, excludeDomains: excludedSearchDomains, timeout: 12_000,
-            }),
-          });
-        } catch {
-          signal.throwIfAborted();
-          throw new SourceError("Could not reach Firecrawl. Check your connection.");
-        }
-        if (!response.ok) {
-          const { status } = response;
-          if (status === 429 || status === 503) retryAt = retryAfter(response.headers, now());
-          await response.body?.cancel().catch(() => {});
-          if (status === 401 || status === 403) throw new SourceError(key
-            ? "Firecrawl denied access. Check your API key and permissions."
-            : "Firecrawl requires an API key on this network. Add one under Boards and feeds.");
-          if (status === 402) throw new SourceError("Check your available Firecrawl credits.");
-          if (status === 429) throw new SourceError("Firecrawl rate limit reached. Try again later.");
-          throw new SourceError("Firecrawl returned HTTP " + status + ".");
-        }
-        let payload: unknown;
-        try {
-          payload = await readJson(response);
-        } catch {
-          signal.throwIfAborted();
-          throw new SourceError("Could not read Firecrawl’s response. Try again later.");
-        }
-        timeout.throwIfAborted();
-        return results(payload, key);
-      });
+      const payload = await withDeadline(timeout, () => ask("Firecrawl", transport, "https://api.firecrawl.dev/v2/search", {
+        method: "POST", signal: timeout,
+        headers: { accept: "application/json", "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
+        body: JSON.stringify({
+          query, limit, sources: ["web"], lane: "instant", domainTools: false,
+          highlights: false, safe: true, excludeDomains: excludedSearchDomains, timeout: 12_000,
+        }),
+      }, ({ status, headers }) => {
+        if (status === 429 || status === 503) retryAt = retryAfter(headers, now());
+        if (status === 401 || status === 403) return key ? "Firecrawl denied access. Check your API key and permissions."
+          : "Firecrawl requires an API key on this network. Add one under Boards and feeds.";
+        if (status === 402) return "Check your available Firecrawl credits.";
+        if (status === 429) return "Firecrawl rate limit reached. Try again later.";
+      }));
+      return results(payload, key);
     },
   };
 }

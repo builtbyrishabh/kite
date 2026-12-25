@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { AgentError, createAgents } from "../src/integrations/agents/index.ts";
-import { whatsapp } from "../src/integrations/whatsapp.ts";
+import { wacli, whatsapp } from "../src/integrations/whatsapp.ts";
 
 const request = {
   instructions: "Check the fit.",
@@ -36,6 +36,7 @@ interface Reply {
   escape?: string; // Code for a descendant in its own session that holds the output pipes. argv[1] is the CLI's pid.
 }
 interface Call {
+  pid: number;
   args: string[];
   cwd: string;
   input: string;
@@ -76,7 +77,7 @@ const fs = require("node:fs");
 const args = process.argv.slice(2);
 const helping = args.includes("--help");
 const schema = args.includes("--output-schema") && !helping ? JSON.parse(fs.readFileSync(args[args.indexOf("--output-schema")+1])) : undefined;
-const call = { args, cwd: process.cwd(), input: args[0] === "--json" ? "" : fs.readFileSync(0,"utf8"), env: Object.keys(process.env), schema };
+const call = { pid: process.pid, args, cwd: process.cwd(), input: args[0] === "--json" ? "" : fs.readFileSync(0,"utf8"), env: Object.keys(process.env), schema };
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(call)+"\\n");
 let reply = args.includes("status") ? ${JSON.stringify(auth)} : helping ? ${JSON.stringify(help)} : ${JSON.stringify(run)};
 const at = args.findIndex((arg) => ${JSON.stringify(missing)}.includes(arg)), unknown = args[at], option = args[at-1];
@@ -94,6 +95,7 @@ if (reply.stderr) console.error(reply.stderr);
 if (reply.escape) fs.appendFileSync(${JSON.stringify(escaped)}, require("node:child_process")
   .spawn("node", ["-e", reply.escape, String(process.pid)], { detached: true, stdio: "inherit" }).pid+"\\n");
 if (reply.hang) setInterval(() => {}, 1000);
+if (reply.hang) process.on("SIGTERM", () => {}); // Only a forced end stops it
 process.exitCode = reply.code || 0;
 if (reply.escape && !reply.hang) process.exit();`;
     writeFileSync(join(dir, id), script, { mode: 0o700 });
@@ -405,6 +407,28 @@ test("the WhatsApp CLI gets the same environment as the agents and none of Kite'
   assert.ok(agent && wacli);
   assert.deepEqual(wacli.env.sort(), agent.env.sort());
   assert.ok(!wacli.env.some((key) => key.endsWith("_KEY") || key.endsWith("_TOKEN")));
+});
+
+test("a WhatsApp CLI that ignores a request to end is gone at the time limit or with its task", { timeout: 30_000 }, async t => {
+  const fake = emulate(t);
+  fake.install("wacli", { hang: true }, { hang: true });
+  const chat = whatsapp(wacli(1500));
+  await assert.rejects(chat.reply("555555@g.us", "ask", "Hello"));
+  const controller = new AbortController();
+  const reading = assert.rejects(whatsapp().account(controller.signal), /Check that wacli/);
+  await t.waitFor(() => assert.ok(fake.calls().some(call => call.args.includes("status"))), { timeout: 10_000 });
+  controller.abort();
+  await reading;
+  for (const { pid } of fake.calls()) assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
+test("a failed WhatsApp CLI confirms nothing, and a long list arrives in full", async t => {
+  const fake = emulate(t);
+  fake.install("wacli", {}, { stdout: { success: true, data: { sent: true, to: "555555@g.us", id: "sent" } }, code: 1 });
+  await assert.rejects(whatsapp().reply("555555@g.us", "ask", "Hello"));
+  // A busy group can fill more than the agents may print.
+  fake.install("wacli", {}, { stdout: { success: true, data: { messages: [], text: "x".repeat(2_000_000) } } });
+  assert.deepEqual(await whatsapp().read("555555@g.us", signal), []);
 });
 
 test("reject unsafe flags, oversized input and cancelled work before starting a process", async (t) => {

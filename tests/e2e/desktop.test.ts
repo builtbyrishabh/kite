@@ -1,6 +1,6 @@
 import { samplePDF } from "../pdf.ts";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -728,6 +728,45 @@ test("import real PDF and DOCX containers offline and keep their raw text out of
   });
 });
 
+test("one button takes over a full résumé, and an earlier text stays beside its examples", async t => {
+  await workspace(t)(async page => {
+    await page.setViewportSize({ width: 820, height: 620 });
+    await openYou(page);
+    const sheet = page.getByRole("dialog");
+    async function update(name: string, ...lines: string[]) {
+      await button(page, "Update from a résumé").click();
+      await sheet.getByLabel("Résumé", { exact: true }).setInputFiles({ name, mimeType: "text/markdown", buffer: Buffer.from(lines.join("\n")) });
+      await sheet.getByText(name, { exact: true }).waitFor();
+      await button(page, "Continue").click();
+      await button(page, "Read on this device").click();
+      await page.getByText("Check what is new, then save.").waitFor();
+    }
+    await update("first.md", "Experience", "Engineer · Elm Works · 2019–2021", "- Moved 40 shops to a faster React checkout.", "- Rebuilt the search of a museum shop.");
+    await update("second.md", "Projects", "- Built a booking tool for 12 climbing gyms.", "Education", "Design diploma, Oak College, 2017", "Skills", "Webflow, Figma");
+    await page.getByText("Compare with your text").click();
+    for (const [name, line] of [["first.md", "- Rebuilt the search of a museum shop."], ["second.md", "- Built a booking tool for 12 climbing gyms."]] as const) {
+      await page.getByRole("list", { name, exact: true }).getByText(line, { exact: true }).waitFor();
+    }
+    const profile = async () => (await page.evaluate(() => window.kite.snapshot())).settings.profile;
+    const before = await profile();
+    await button(page, "Add everything new").press("Enter");
+    await page.getByText("3 new examples, 3 ticked. Kite shows only the ones you tick.").waitFor();
+    assert.equal(await page.locator(".hint").evaluateAll(cards => cards.some(card => card === document.activeElement)), true);
+    assert.equal(await button(page, "Add everything new").count(), 0);
+    assert.equal(await page.locator(".found").count(), 0);
+    assert.deepEqual(await profile(), before);
+    // One thing goes again before the person saves.
+    await page.getByLabel(/^Use this example: Rebuilt the search/).uncheck();
+    await button(page, "Save").click();
+    await page.getByText("Your details are saved", { exact: true }).waitFor();
+    const after = await profile();
+    assert.deepEqual(after.evidence, [...before.evidence, "Moved 40 shops to a faster React checkout.", "Built a booking tool for 12 climbing gyms."]);
+    assert.deepEqual(after.cv?.experience.at(-1), { heading: "Engineer · Elm Works · 2019–2021", bullets: ["Moved 40 shops to a faster React checkout."] });
+    assert.ok(["Webflow", "Figma"].every(skill => after.skills.includes(skill)));
+    assert.equal(after.cv?.education.at(-1), "Design diploma, Oak College, 2017");
+  });
+});
+
 function isolatedEnvironment(directory: string) {
   const env: Record<string, string> = { HOME: directory, KITE_HIDDEN_TEST: "1", KITE_DATA_DIR: directory, PATH: directory + ":/usr/bin:/bin" };
   for (const key of ["USER", "TMPDIR", "DISPLAY", "XAUTHORITY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"]) {
@@ -890,6 +929,24 @@ if (process.argv.includes("auth")) {
       assert.equal(await field.isVisible(), true);
       assert.equal(await field.inputValue(), text);
     }
+    // A number corrected in the work history is corrected in the example too. A deleted line leaves it, and the page says so.
+    const work = page.getByLabel("What you did", { exact: true });
+    const example = page.getByLabel("Example", { exact: true });
+    await work.press("ControlOrMeta+Home");
+    for (let i = 0; i < "Cut checkout errors by 45".length; i++) await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("1");
+    assert.equal(await work.inputValue(), "Cut checkout errors by 41% for a bike shop.");
+    assert.equal(await example.inputValue(), "Cut checkout errors by 41% for a bike shop.");
+    await work.press("ControlOrMeta+a");
+    await page.keyboard.press("Delete");
+    await page.getByText(/^No longer in this role, but still an example above/).waitFor();
+    assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
+    await page.keyboard.type("Cut errors in half.");
+    assert.equal(await example.inputValue(), "Cut errors in half.");
+    await work.fill("Cut checkout errors by 45% for a bike shop.");
+    assert.equal(await example.inputValue(), "Cut checkout errors by 45% for a bike shop.");
+    assert.equal(await page.getByText(/^No longer in this role/).count(), 0);
     await page.getByText("Last résumé read: taylor.docx.").waitFor();
     await page.getByText("Compare with your text").click();
     await page.getByRole("list", { name: "taylor.docx" }).getByText("- Cut checkout errors by 30% for a bike shop.").waitFor();
@@ -949,6 +1006,12 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     await button(page, "Continue").click();
     // Neither subscription is signed in, so Kite says how to sign in and still reads on the device.
     await page.getByText("claude auth login").waitFor();
+    const copyCommand = page.getByRole("button", { name: /Copy the Claude.* command/ });
+    await copyCommand.click();
+    await page.getByText("Command copied").waitFor();
+    await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error("Denied"); }; });
+    await copyCommand.click();
+    await page.getByText("Couldn’t copy. Select the text manually.").waitFor();
     assert.equal(await page.getByRole("button", { name: /^Read with/ }).count(), 0);
     await button(page, "Read on this device").click();
     assert.equal(await page.getByLabel("Name", { exact: true }).inputValue(), "Taylor Lake");
@@ -1026,6 +1089,95 @@ test("LinkedIn choices and a prepared résumé survive leaving the page, and the
     await page.getByText("Kite found nothing new in this text.").waitFor();
     assert.match(await focused() ?? "", /^Kite found nothing new/);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  } finally { await app.close(); }
+});
+
+// Stands in for a linked wacli: reads the group from a file, newest first, and keeps the arguments of every send.
+const wacli = `#!${process.execPath}
+const { appendFileSync, existsSync, readFileSync } = require("node:fs");
+const group = __dirname + "/group.jsonl";
+const args = process.argv.slice(2).filter(arg => arg !== "--json" && arg !== "--read-only");
+const option = name => args[args.indexOf(name) + 1];
+const rows = existsSync(group) ? readFileSync(group, "utf8").trim().split("\\n").map(line => JSON.parse(line)) : [];
+let data;
+switch (args.slice(0, 2).join(" ")) {
+  case "auth status": data = { authenticated: true, linked_jid: "15550100@s.whatsapp.net" }; break;
+  case "messages list": data = { messages: rows.filter(row => row.ChatJID === option("--chat") &&
+    (!args.includes("--sender") || row.SenderJID === option("--sender") && row.Timestamp > option("--after"))).reverse().slice(0, option("--limit")) }; break;
+  case "send text":
+    appendFileSync(__dirname + "/sent.jsonl", JSON.stringify(args.slice(2)) + "\\n");
+    data = { sent: true, to: option("--to"), id: "KITE1" };
+}
+console.log(JSON.stringify(data ? { success: true, data } : { success: false }));
+`;
+
+test("a WhatsApp request gets one reply, and only after the user has seen all they wrote", { skip: !!executablePath }, async t => {
+  const directory = mkdtempSync(join(tmpdir(), "kite-group-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  for (const [name, script] of [["claude", signedOut], ["codex", signedOut], ["wacli", wacli]] as const) {
+    writeFileSync(join(directory, name), script, { mode: 0o700 });
+  }
+  const settings = initialSettings("codex", true);
+  settings.agents.scout.autonomy = "manual"; // Only the group is checked on the timer.
+  settings.clients.enabled = false;
+  const store = new Store(join(directory, "kite.sqlite"));
+  store.configure(settings);
+  store.close();
+  const group = "120363000000000001@g.us";
+  const write = (MsgID: string, Text: string, quoted?: string) => appendFileSync(join(directory, "group.jsonl"), JSON.stringify({
+    ChatJID: group, ChatName: "Studio Founders", MsgID, SenderJID: "15550101@s.whatsapp.net", Timestamp: new Date().toISOString(), FromMe: false, Text,
+    quoted_msg_id: quoted, IsForwarded: false, ReactionToID: "", MediaType: "", Revoked: false, DeletedForMe: false,
+  }) + "\n");
+  const sends = () => existsSync(join(directory, "sent.jsonl")) ? readFileSync(join(directory, "sent.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line)) : [];
+  const app = await electron.launch({ args: ["."], env: isolatedEnvironment(directory), timeout: 20_000 });
+  try {
+    const page = await app.firstWindow();
+    page.setDefaultTimeout(7000);
+    await page.setViewportSize({ width: 820, height: 620 });
+    // Kite checks the group every minute, and also when the computer wakes up.
+    const wakeUntil = (shown: Locator) => t.waitFor(async () => {
+      await app.evaluate(({ powerMonitor }) => { powerMonitor.emit("resume"); });
+      await shown.waitFor({ timeout: 2000 });
+    }, { timeout: 12_000 });
+
+    await openYou(page, "Accounts and limits");
+    await page.getByLabel("Group ID").fill(group);
+    page.once("dialog", dialog => void dialog.accept());
+    await page.keyboard.press("Enter");
+    await page.getByText("Kite now watches this group").waitFor();
+    await button(page, "Today").click();
+
+    write("ASK1", "We need a React developer for a paid project: a booking page for three studios.");
+    const card = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "React request in Studio Founders" }) });
+    await wakeUntil(card);
+    await card.getByText("We need a React developer for a paid project: a booking page for three studios.").waitFor();
+    const reply = "Hi, I’m Kite, an automated assistant for Alex. This looks relevant to their React work. What would you like the first version to do?";
+    await card.getByText(reply).waitFor();
+
+    write("ASK2", "One more thing: it has to work in French too.");
+    const send = button(card, "Send reply");
+    await send.click();
+    await page.getByRole("alert").getByText("They wrote something new, so nothing was sent.").waitFor();
+    await card.getByText("One more thing: it has to work in French too.").waitFor();
+    assert.deepEqual(sends(), []);
+
+    // The button was off while Kite looked, so the keyboard starts from the heading above the card.
+    await t.waitFor(async () => assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Needs you"), { timeout: 5000 });
+    await page.keyboard.press("Tab");
+    assert.equal(await send.evaluate(node => node === document.activeElement), true);
+    await page.keyboard.press("Enter");
+    await page.getByText("Reply sent", { exact: true }).waitFor();
+    await card.waitFor({ state: "detached" });
+    assert.deepEqual(sends(), [["--to", group, "--reply-to", "ASK1", "--message", reply, "--no-preview"]]);
+
+    write("ASK3", "Customers should pick a room and pay a deposit.", "KITE1");
+    const answered = page.getByRole("listitem").filter({ hasText: "Someone answered Kite’s reply. Read it in the group and answer there." });
+    await wakeUntil(answered);
+    await button(answered, "Done").click();
+    await answered.waitFor({ state: "detached" });
+    await page.getByRole("heading", { name: /^Nothing (else )?needs you right now\.$/ }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    assert.equal(sends().length, 1);
   } finally { await app.close(); }
 });
 

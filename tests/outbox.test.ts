@@ -135,6 +135,67 @@ test("opt-out blocks colleagues and bounce blocks aliases", async t => {
   }
 });
 
+// Reads the conversation through the live Gmail adapter, with an answer that never left this machine.
+function gmail(t: TestContext, f: ReturnType<typeof setup>, answer: () => Response) {
+  t.mock.method(globalThis, "fetch", async () => answer());
+  const { readThread } = createComposio({ apiKey: "test-key", userId: "user", connectedAccountId: "ca_test", digestRecipient: "owner@example.test" });
+  f.mail.readThread = readThread;
+}
+
+function inbound(messageId: string, messageText: string, sender = "team@example.test") {
+  return { messageId, messageText, sender, labelIds: ["INBOX"], subject: "Re: Hello", messageTimestamp: "2026-04-01T10:00:00Z" };
+}
+
+test("an opt-out above a full signature blocks the address and the company for good", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  gmail(t, f, () => Response.json({ successful: true, data: { messages: [inbound("ab",
+    "Please do not contact me anymore.\n\nMarta Quill\nOperations Lead\nNorth Harbour Ltd\n+1 555 0142", "marta@harbour.test")] } }));
+  f.advance(4);
+  await f.app.tick();
+  assert.equal(f.sent.length, 1);
+  assert.match(f.app.snapshot().outbox[0]?.stopped ?? "", /not to be contacted/);
+  for (const key of ["team@example.test", "example.test", "marta@harbour.test", "harbour.test"]) assert.ok(f.store.suppressed([key]), key);
+});
+
+test("whoever opts out is blocked next to another message, a failed delivery or an oversized page", async t => {
+  const marta = inbound("ab", "Unsubscribe", "marta@harbour.test");
+  const dana = inbound("bc", "Can we talk?", "dana@other.test");
+  const bounce = { ...inbound("cd", "Failed", "postmaster@example.test"), subject: "Undeliverable" };
+  const large = () => Response.json({ successful: true, data: { messages: [] }, padding: "x".repeat(8 * 1024 * 1024) });
+  for (const [messages, next] of [[[marta, dana]], [[bounce, marta]], [[marta], large]] as const) {
+    const f = setup(t);
+    await f.approve(f.add());
+    await f.app.tick();
+    let calls = 0;
+    gmail(t, f, () => calls++ && next ? next() : Response.json({ successful: true, data: { messages, nextPageToken: next && "more" } }));
+    f.advance(4);
+    await f.app.tick();
+    assert.match(f.app.snapshot().outbox[0]?.stopped ?? "", /not to be contacted/);
+    for (const key of ["team@example.test", "example.test", "marta@harbour.test", "harbour.test"]) assert.ok(f.store.suppressed([key]), key);
+    assert.ok(!f.store.suppressed(["dana@other.test", "other.test"]), "Dana only answered.");
+    t.mock.restoreAll();
+  }
+});
+
+test("a conversation over the size limit ends its own follow-ups at once and holds nothing else up", async t => {
+  const f = setup(t);
+  await f.approve(f.add());
+  await f.app.tick();
+  gmail(t, f, () => Response.json({ successful: true, data: { messages: [] }, padding: "x".repeat(8 * 1024 * 1024) }));
+  await f.approve(f.add("team@other.test"));
+  f.advance(4);
+  await f.app.tick();
+  assert.deepEqual(f.sent, ["Team+tag@Example.test", "team@other.test"]);
+  const item = f.app.snapshot().outbox.find(({ to }) => to === "Team+tag@Example.test");
+  assert.deepEqual([item?.state, item?.stopped, item?.retryAt],
+    ["stopped", "Something arrived that doesn't look like a person's answer, so Kite stopped the follow-ups. Check it in Gmail, including Spam.", undefined]);
+  f.advance(9);
+  await f.app.tick();
+  assert.ok(!f.sent.some(body => body.startsWith("abcHelp?")));
+});
+
 test("five claims in a rolling day, including across clock rollback", async t => {
   const f = setup(t);
   await f.approve(...Array.from({ length: 6 }, (_, i) => f.add("team@company" + i + ".test")));
@@ -382,7 +443,7 @@ test("a stopped thread still records opt-outs for both participants without bloc
   await f.approve(item);
   await f.app.tick();
   await f.app.act({ type: "stopOutgoing", id: item.id });
-  f.mail.readThread = async () => ({ status: "optout", latest: { id: "no", from: "user+tag@gmail.com", text: "stop", at: 1 } });
+  f.mail.readThread = async () => ({ status: "optout", optouts: ["user+tag@gmail.com"] });
   await f.app.tick();
   for (const key of ["team@example.test", "example.test", "user@gmail.com"]) assert.ok(f.store.suppressed([key]), key);
   assert.ok(!f.store.suppressed(["gmail.com", ""]));
@@ -517,6 +578,17 @@ test("an answer ignores history warnings but a newer inbound id at the same time
   await f.approve(f.add("team@example.test", "reply"));
   assert.equal(f.app.snapshot().outbox[0]?.warning, undefined);
   f.mail.readThread = async () => ({ status: "reply", latest: { id: "new", from: "team@example.test", at: 1, text: "Update" } });
+  await f.app.tick();
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");
+});
+
+test("an approved answer stays here if Gmail shows two messages from them at the same time", async t => {
+  const f = setup(t);
+  await f.approve(f.add("team@example.test", "reply"));
+  gmail(t, f, () => Response.json({ successful: true, data: { messages: [
+    inbound("inbound", "Can we talk?"), inbound("ab", "We have already hired someone."),
+  ] } }));
   await f.app.tick();
   assert.deepEqual(f.sent, []);
   assert.equal(f.app.snapshot().outbox[0]?.state, "stopped");

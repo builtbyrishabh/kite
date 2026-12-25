@@ -248,3 +248,37 @@ test(`completed changes agree with a fresh database reader (seed ${seed})`, asyn
     }
   }
 });
+
+test("idle ticks refresh temporary results and the rolling send count without rewriting an opening", async t => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  let now = 100_000_000;
+  let change = () => {};
+  const app = new Kite({
+    store, now: () => now, demo: true, agents: [demoAgent()], sources: () => [],
+    connections: { community: { async read() { return []; } } },
+    changed() { change(); }, notify() {}, async open() { assert.fail(); },
+  });
+  store.put("opportunities", (await openings())[0]!);
+  store.claimOutreach("example", "Example", now, 1);
+  assert.deepEqual(await app.act({ type: "scanCommunities" }), {});
+  await app.act({ type: "pause", paused: true });
+  const updates = new Updates();
+  const stop = follow({
+    onChange(listener) { change = listener; return () => {}; },
+    async snapshot(have) { return structuredClone(updates.next(app.snapshot(), have)); },
+  }, failed => assert.equal(failed, false));
+  t.after(stop);
+  await setImmediate();
+  const opening = latest().jobs[0];
+  assert.ok(latest().discovery.community);
+  assert.equal(latest().sentToday, 1);
+  for (const hours of [1, 23]) {
+    now += hours * 3_600_000;
+    await app.tick();
+    await setImmediate();
+    assert.equal(latest().discovery.community, undefined);
+    assert.equal(latest().jobs[0], opening);
+    assert.deepEqual(latest(), app.snapshot());
+  }
+});

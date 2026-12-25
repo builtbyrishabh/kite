@@ -1,8 +1,8 @@
-import { withDeadline } from "../deadline.ts";
+import { withDeadline } from "../../core/deadline.ts";
 import { z } from "zod";
 import { SourceError, type CommunityPost, type CommunitySource } from "../../core/ports.ts";
 import { communityName } from "../../core/sourcing.ts";
-import { readJson, retryAfter, type Transport } from "./http.ts";
+import { ask, retryAfter, type Transport } from "./http.ts";
 import { field, plainText } from "./normalize.ts";
 
 const oauth = z.object({
@@ -56,6 +56,13 @@ function posts(payload: unknown, channel: string): CommunityPost[] {
   return [...rows.values()];
 }
 
+const refusals: Record<number, string> = {
+  401: "Reddit rejected authentication (401). Check the app credentials.",
+  403: "Reddit denied access (403). Check app approval and community visibility.",
+  404: "Reddit community not found (404). Check its name.",
+  429: "Reddit rate limit reached (429). Try again later.",
+};
+
 type Credentials = { clientId: string; clientSecret: string; userAgent: string };
 
 // Only the app token and rate-limit window are reused across community reads.
@@ -69,47 +76,24 @@ export function reddit(credentials: Credentials, transport: Transport = fetch, n
     if (retryAt > now()) throw new SourceError("Reddit requested a pause. Try again later.");
     const url = feed ? "https://oauth.reddit.com/r/" + feed.channel + "/new?limit=100&raw_json=1"
       : "https://www.reddit.com/api/v1/access_token";
-    let response: Response;
-    try {
-      response = await transport(url, {
-        signal, credentials: "omit", redirect: "error", cache: "no-store", method: feed ? "GET" : "POST",
-        headers: {
-          accept: "application/json", "user-agent": userAgent,
-          authorization: feed ? "Bearer " + feed.bearer : "Basic " + Buffer.from(clientId + ":" + clientSecret).toString("base64"),
-          ...(!feed && { "content-type": "application/x-www-form-urlencoded" }),
-        },
-        body: feed ? undefined : "grant_type=client_credentials&scope=read",
-      });
-    } catch {
-      signal.throwIfAborted();
-      throw new SourceError("Could not reach Reddit. Check your connection.");
-    }
-    const { status, headers } = response;
-    const exhausted = Number(headers.get("x-ratelimit-remaining") ?? 1) < 1;
-    if (exhausted || status === 429 || status === 503) {
-      const reset = now() + Number(headers.get("x-ratelimit-reset")) * 1000;
-      retryAt = Number.isFinite(reset) && reset > now() ? reset : 0;
-      if (!retryAt || headers.has("retry-after")) retryAt = Math.max(retryAt, retryAfter(headers, now()));
-    }
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
-      if (status === 401) {
-        token = undefined;
-        throw new SourceError("Reddit rejected authentication (401). Check the app credentials.");
+    return ask("Reddit", transport, url, {
+      signal, method: feed ? "GET" : "POST",
+      headers: {
+        accept: "application/json", "user-agent": userAgent,
+        authorization: feed ? "Bearer " + feed.bearer : "Basic " + Buffer.from(clientId + ":" + clientSecret).toString("base64"),
+        ...(!feed && { "content-type": "application/x-www-form-urlencoded" }),
+      },
+      body: feed ? undefined : "grant_type=client_credentials&scope=read",
+    }, ({ status, headers }) => {
+      const exhausted = Number(headers.get("x-ratelimit-remaining") ?? 1) < 1;
+      if (exhausted || status === 429 || status === 503) {
+        const reset = now() + Number(headers.get("x-ratelimit-reset")) * 1000;
+        retryAt = Number.isFinite(reset) && reset > now() ? reset : 0;
+        if (!retryAt || headers.has("retry-after")) retryAt = Math.max(retryAt, retryAfter(headers, now()));
       }
-      if (status === 403) throw new SourceError("Reddit denied access (403). Check app approval and community visibility.");
-      if (status === 404) throw new SourceError("Reddit community not found (404). Check its name.");
-      if (status === 429) throw new SourceError("Reddit rate limit reached (429). Try again later.");
-      throw new SourceError("Reddit returned HTTP " + status + ".");
-    }
-    try {
-      const data = await readJson(response);
-      signal.throwIfAborted();
-      return data;
-    } catch {
-      signal.throwIfAborted();
-      throw new SourceError("Could not read Reddit’s response. Try again later.");
-    }
+      if (status === 401) token = undefined;
+      return refusals[status];
+    });
   }
 
   return {

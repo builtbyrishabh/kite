@@ -203,7 +203,7 @@ for (const paused of [true, false]) test(`WhatsApp account check respects ${paus
   } });
   await kite.act({ type: "pause", paused: !paused });
   const group = "12345@g.us";
-  const pending = kite.act({ type: "outreach", email: false, group });
+  const pending = kite.act({ type: "watchGroup", group });
   await kite.act({ type: "pause", paused });
   account.resolve("sample");
   const result = await pending;

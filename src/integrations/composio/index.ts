@@ -1,4 +1,5 @@
-import { withDeadline } from "../deadline.ts";
+import { discard, readJson, ResponseTooLarge } from "../body.ts";
+import { withDeadline } from "../../core/deadline.ts";
 import { messageLimit, optedOut, replyText } from "./replies.ts";
 import { z } from "zod";
 import { createHash } from "node:crypto";
@@ -146,9 +147,9 @@ function deliveryStatus(message: Metadata) {
 
 const noReply = /^(?:no-?|donot)reply@/i;
 
-function inbound(message: Metadata, text: string, subject: string, automated: boolean): ThreadStatus {
+function inbound(text: string, subject: string, automated: boolean): ThreadStatus {
   const answer = text || (/^(?:re|aw|fwd):/i.test(subject) ? "" : subject);
-  if (optedOut(answer, message.messageText ?? "")) return "optout";
+  if (optedOut(answer)) return "optout";
   if (automated) return "acknowledged";
   if (/\b(?:one step left|video (?:introduction|screening)|assessment|interview|take[- ]home (?:assignment|task|test))\b/i.test(subject) ||
       /\b(?:please (?:complete|record|submit|schedule)|invite you to)\b.{0,55}\b(?:video|assessment|assignment|exercise|screening|interview)\b/i.test(text)) return "screening";
@@ -156,20 +157,19 @@ function inbound(message: Metadata, text: string, subject: string, automated: bo
   return "reply";
 }
 
-const priority: ThreadStatus[] = ["bounced", "optout", "declined", "reply", "screening", "unclear", "acknowledged", "none"];
+const priority: ThreadStatus[] = ["optout", "bounced", "declined", "reply", "screening", "unclear", "acknowledged", "none"];
+const nobody: ThreadStatus[] = ["unclear", "acknowledged", "none"]; // No person has answered
 
-type ThreadScan = { state: ThreadState; complete: boolean; remaining: number };
+// "tied" means that several messages share the newest time.
+type ThreadScan = { state: ThreadState; complete: boolean; tied: boolean; remaining: number };
 
 function updateThread(scan: ThreadScan, messages: Metadata[]) {
   const { state } = scan;
-  // Once a stop is found, older bodies cannot change it. Still check every sender for failures.
   const dated = messages.map(message => ({ message, at: Date.parse(message.messageTimestamp ?? "") || 0 }));
   for (const { message, at } of dated.sort((a, b) => b.at - a.at)) {
     if (!message.labelIds) throw new Error("Thread unavailable.");
-    const older = state.status === "optout" && at > 0 && state.latest && at <= state.latest.at;
     const from = senderAddress(message);
     const system = mailSystem.test(from);
-    if (older && !system) continue;
     scan.remaining -= Math.min(messageLimit, message.messageText?.length ?? 0);
     if (scan.remaining < 0) return;
     const spam = message.labelIds.includes("SPAM");
@@ -179,13 +179,18 @@ function updateThread(scan: ThreadScan, messages: Metadata[]) {
     const subject = subjectOf(message);
     const automated = automatic.test(subject) || /^auto-replied(?:[;\s]|$)/i.test(header(message, "auto-submitted").trim()) ||
       (noReply.test(from) && receiptSubject.test(subject));
-    const status = delivery ?? inbound(message, text, subject, automated);
+    const status = delivery ?? inbound(text, subject, automated);
     if (priority.indexOf(status) < priority.indexOf(state.status)) state.status = status;
-    if (status === "bounced") return;
-    if (delivery || automated || noReply.test(from)) continue;
+    if (delivery || noReply.test(from)) continue;
+    const valid = mailSchema.shape.to.safeParse(from).success;
+    if (valid && status === "optout") state.optouts = [...new Set(state.optouts).add(from)];
+    if (automated) continue;
     const id = message.messageId;
-    if (!id || at <= 0 || !mailSchema.shape.to.safeParse(from).success) scan.complete = false;
-    else if (!state.latest || at > state.latest.at) state.latest = { id, at, from, text: text.slice(0, 8000) };
+    if (!id || at <= 0 || !valid) scan.complete = false;
+    else if (!state.latest || at > state.latest.at) {
+      state.latest = { id, at, from, text: text.slice(0, 8000) };
+      scan.tied = false;
+    } else if (at === state.latest.at && id !== state.latest.id) scan.tied = true;
   }
 }
 
@@ -214,6 +219,16 @@ export function createComposio(options?: Options): MailAdapter {
   const live = config.data;
   const { apiKey, userId, connectedAccountId } = live ?? account;
 
+  function post(url: string, body: object, signal: AbortSignal) {
+    return new Request(url, { method: "POST", redirect: "error", signal,
+      headers: { "content-type": "application/json", "x-api-key": apiKey }, body: JSON.stringify(body) });
+  }
+
+  function toolRequest(tool: string, args: object, signal: AbortSignal) {
+    return post(endpoint + tool, { version, user_id: userId, connected_account_id: connectedAccountId,
+      arguments: { ...args, user_id: "me" } }, signal);
+  }
+
   function requestData(request: Request): Promise<unknown> {
     return withDeadline(request.signal, async () => {
       const response = await (live ? fetch(request) : emulate(request)).catch(error => {
@@ -224,6 +239,10 @@ export function createComposio(options?: Options): MailAdapter {
         }
         throw error;
       });
+      const accepted = request.url.startsWith(endpoint) ? response.status === 200 : response.ok;
+      if (accepted && request.method !== "PUT") return readJson(response);
+      discard(response.body);
+      if (accepted) return;
       // Composio rejects these requests at its API boundary. A tool error in a 200 response is ambiguous.
       if (request.url.startsWith("https://backend.composio.dev/")) {
         if (response.status === 401 || response.status === 403) {
@@ -235,22 +254,17 @@ export function createComposio(options?: Options): MailAdapter {
           throw new MailNotSent("Composio reached its rate limit, so Kite will try again later.", delay);
         }
       }
-      if (!response.ok || (request.url.startsWith(endpoint) && response.status !== 200)) throw new Error();
-      return request.method === "PUT" ? response.body?.cancel() : response.json();
+      throw new Error();
     });
   }
 
   async function upload(file: MailPdf, tool: string, signal: AbortSignal) {
     const mimetype = "application/pdf";
     if (!live) return { name: file.name, mimetype, s3key: "demo-" + crypto.randomUUID() };
-    const data = await requestData(new Request("https://backend.composio.dev/api/v3/files/upload/request", {
-      method: "POST", redirect: "error", signal,
-      headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({
-        toolkit_slug: "gmail", tool_slug: tool, filename: file.name, mimetype,
-        md5: createHash("md5").update(file.bytes).digest("hex"),
-      }),
-    }));
+    const data = await requestData(post("https://backend.composio.dev/api/v3/files/upload/request", {
+      toolkit_slug: "gmail", tool_slug: tool, filename: file.name, mimetype,
+      md5: createHash("md5").update(file.bytes).digest("hex"),
+    }, signal));
     const slot = z.object({ key: content, new_presigned_url: z.url() }).parse(data);
     const target = new URL(slot.new_presigned_url);
     if (target.protocol !== "https:" || target.username || target.password || target.port ||
@@ -296,26 +310,15 @@ export function createComposio(options?: Options): MailAdapter {
       }
     }
 
-    const request = new Request(endpoint + tool, {
-      method: "POST",
-      redirect: "error",
-      signal: action === "outreach" || replying ? AbortSignal.timeout(20_000) : AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
-      headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({
-        version,
-        user_id: userId,
-        connected_account_id: connectedAccountId,
-        arguments: {
-          user_id: "me",
-          recipient_email: mail.data.to,
-          ...(replying ? { thread_id: action.thread, message_body: mail.data.body }
-            : { subject: mail.data.subject, body: mail.data.body }),
-          ...(attachment.length ? { attachment } : {}),
-          is_html: false,
-          include_signature: false,
-        },
-      }),
-    });
+    const timeout = AbortSignal.timeout(20_000);
+    const request = toolRequest(tool, {
+      recipient_email: mail.data.to,
+      ...(replying ? { thread_id: action.thread, message_body: mail.data.body }
+        : { subject: mail.data.subject, body: mail.data.body }),
+      ...(attachment.length ? { attachment } : {}),
+      is_html: false,
+      include_signature: false,
+    }, action === "outreach" || replying ? timeout : AbortSignal.any([signal, timeout]));
 
     // Never retry a write. An interrupted request may already have reached Gmail.
     try {
@@ -331,20 +334,15 @@ export function createComposio(options?: Options): MailAdapter {
 
   async function query(action: string, args: Record<string, string | boolean | number>, signal: AbortSignal) {
     signal.throwIfAborted();
-    const request = new Request(endpoint + action, {
-      method: "POST", redirect: "error", signal,
-      headers: { "content-type": "application/json", "x-api-key": apiKey },
-      body: JSON.stringify({ version, user_id: userId, connected_account_id: connectedAccountId,
-        arguments: { ...args, user_id: "me" } }),
-    });
-    return toolData(await requestData(request));
+    return toolData(await requestData(toolRequest(action, args, signal)));
   }
 
   async function messages(action: typeof read | "GMAIL_FETCH_EMAILS",
     args: Record<string, string | boolean | number>, signal: AbortSignal) {
     try {
       return messagePage.parse(await query(action, args, signal));
-    } catch {
+    } catch (error) {
+      if (error instanceof ResponseTooLarge) throw error;
       throw new Error("Thread unavailable.");
     }
   }
@@ -362,32 +360,39 @@ export function createComposio(options?: Options): MailAdapter {
     reply: (thread, message, signal) => execute({ thread }, message, signal),
     async readThread(thread, signal) {
       checkThread(thread);
-      const scan: ThreadScan = { state: { status: "none" }, complete: true, remaining: 512_000 };
+      const scan: ThreadScan = { state: { status: "none" }, complete: true, tied: false, remaining: 512_000 };
       const stop = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
       const seen = new Set<string>();
       let count = 0;
       let empty = true;
       let token: string | null | undefined;
-      do {
-        const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop);
-        if (page.messages.length) empty = false;
-        const incoming = page.messages.filter(message => !outgoing(message));
-        count += incoming.length;
-        if (count > 1000) return { status: "reply" };
-        updateThread(scan, incoming);
-        if (scan.remaining < 0) return { status: "reply" };
-        if (scan.state.status === "bounced") return { status: "bounced" };
-        token = page.nextPageToken;
-        if (token && seen.has(token)) throw new Error("Thread unavailable.");
-        if (token && seen.size >= 49) {
-          if (!count) throw new Error("Thread unavailable.");
-          return { status: "reply" };
+      try {
+        do {
+          const page = await messages(read, { thread_id: thread, ...(token ? { page_token: token } : {}) }, stop);
+          if (page.messages.length) empty = false;
+          const incoming = page.messages.filter(message => !outgoing(message));
+          count += incoming.length;
+          updateThread(scan, incoming.slice(0, 1000));
+          if (count > 1000 || scan.remaining < 0) throw new ResponseTooLarge();
+          token = page.nextPageToken;
+          if (token && seen.has(token)) throw new Error("Thread unavailable.");
+          if (token && seen.size >= 49) throw count ? new ResponseTooLarge() : new Error("Thread unavailable.");
+          if (token) seen.add(token);
+        } while (token);
+        if (empty) throw new Error("Thread unavailable.");
+      } catch (error) {
+        scan.complete = false;
+        const { status } = scan.state;
+        // An opt-out or a failed delivery counts even if the rest can't be read.
+        if (status !== "optout" && status !== "bounced") {
+          if (!(error instanceof ResponseTooLarge)) throw error;
+          // A thread only grows, so trying again cannot help. The user reads the rest in Gmail.
+          scan.state = { status: nobody.includes(status) ? "unclear" : "reply" };
         }
-        if (token) seen.add(token);
-      } while (token);
-      if (empty) throw new Error("Thread unavailable.");
+      }
       // Never present an older message as the latest when the order is uncertain.
-      return scan.complete ? scan.state : { status: scan.state.status };
+      const { latest, ...rest } = scan.state;
+      return scan.complete && !scan.tied && rest.status !== "bounced" ? scan.state : rest;
     },
     async deliveryFailures(targets, signal) {
       const failed = new Set<string>();

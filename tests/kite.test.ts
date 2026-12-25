@@ -35,7 +35,7 @@ function setup(t: TestContext, changes: Partial<Dependencies> = {}) {
   let kite = new Kite(deps);
   t.after(() => { deps.store.close(); rmSync(dir, { recursive: true, force: true }); });
   return {
-    get app() { return kite; }, get alerts() { return alerts; },
+    get app() { return kite; }, get alerts() { return alerts; }, get store() { return deps.store; },
     async approveAndSend() {
       const latest = kite.snapshot().outbox[0]!;
       assert.ok(latest.canApprove);
@@ -67,6 +67,19 @@ test("existing workspaces inherit the writer subscription without expanding acce
   agents.writer.autonomy = "off";
   assert.equal(readSettings({ ...settings, agents }).agents.cv.autonomy, "off");
   assert.equal(readSettings(settings).agents.cv.provider, cv.provider);
+});
+
+test("Team shows each writer in turn for a combined letter and CV", async t => {
+  const active: string[] = [];
+  const f = setup(t, { changed() {
+    const { writer, cv } = f.state.team;
+    if (writer.now) active.push("writer");
+    if (cv.now) active.push("cv");
+  } });
+  await f.act({ type: "scan" });
+  await f.act({ type: "prepareMaterials", id: f.state.jobs[0]!.id,
+    request: { letter: true, cv: true, brief: "", questions: [] } });
+  assert.deepEqual(active, ["writer", "cv"]);
 });
 
 test("a manual application persists independently of search, email and the base résumé", async t => {
@@ -240,7 +253,7 @@ test("an outside application blocks repeat outreach across boards without mergin
   assert.match((await f.app.act(track)).error ?? "", /already listed/);
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 2 } });
   await f.act({ type: "applicationResume", file: { name: "candidate.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   await f.act({ type: "scan" });
   assert.equal(f.state.jobs.length, 2);
   assert.equal(f.state.jobs.find(j => j.stage === "screening")?.notes, track.notes);
@@ -556,10 +569,9 @@ test("only authorized, verified invitations send once and a thread response surv
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "scan" });
   assert.equal(sent, 0);
-  const enable = { type: "outreach", email: true, group: "" };
-  assert.match((await f.app.act(enable)).error ?? "", /résumé/);
+  assert.match((await f.app.act({ type: "emailApplications", resumeId: crypto.randomUUID() })).error ?? "", /résumé/);
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ ...enable, resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   listing.externalId = "post-2";
   await f.act({ type: "scan" });
   assert.equal(sent, 0);
@@ -611,7 +623,7 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
   });
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   const missing = t.mock.method(Store.prototype, "resumeBytes", () => undefined);
   await f.act({ type: "scan" });
   await f.approveAndSend();
@@ -634,21 +646,38 @@ test("automatic applications require both PDFs and a stop request is a reply, ne
   assert.equal(f.state.jobs.find(j => j.externalId === "post-2")?.stage, "reply");
 });
 
-test("spam in an application's thread is reported once and a person's answer still counts later", async t => {
+async function sentApplication(t: TestContext, readThread: MailAdapter["readThread"], deliveryFailures: MailAdapter["deliveryFailures"]) {
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
-  let state: ThreadState = { status: "acknowledged" };
   const f = setup(t, { mailboxId: "account", recipient: "me@example.test",
     sources: () => [{ id: "hn-hiring", name: "Hiring", website: role.url, async fetch() { return [listing]; }, async verify() { return listing; } }],
     mail: { ...createComposio(), mode: "live",
-      async sendOutreach() { return { id: "abc", threadId: "def" }; }, async readThread() { return state; }, async deliveryFailures() { return new Set(); },
+      async sendOutreach() { return { id: "abc", threadId: "def" }; }, readThread, deliveryFailures,
     },
     async renderLetter() { return samplePDF(); },
   });
   await f.act({ type: "configure", settings: { ...f.state.settings, dailyDrafts: 4 } });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   await f.act({ type: "scan" });
   await f.approveAndSend();
+  return { f, listing };
+}
+
+test("a delivery failure outside the application thread blocks the address", async t => {
+  const failures = new Set<string>();
+  const { f, listing } = await sentApplication(t, async () => ({ status: "none" }), async () => failures);
+  assert.equal(f.state.jobs[0]?.stage, "applied");
+  assert.equal(f.store.suppressed([listing.invitation]), false);
+  failures.add(listing.invitation);
+  await f.act({ type: "scan" });
+  assert.equal(f.state.jobs[0]?.stage, "bounced");
+  assert.ok(f.state.activity.some(entry => entry.title === "Delivery failed"));
+  assert.ok(f.store.suppressed([listing.invitation]));
+});
+
+test("spam in an application's thread is reported once and a person's answer still counts later", async t => {
+  let state: ThreadState = { status: "acknowledged" };
+  const { f, listing } = await sentApplication(t, async () => state, async () => new Set());
   const read = async () => { f.advance(1); await f.app.tick(); };
   await read();
   state = { status: "unclear" };
@@ -676,7 +705,7 @@ test("a repost cannot trigger email for a role the candidate dismissed", async t
   await f.act({ type: "scan" });
   await f.act({ type: "stage", id: f.state.jobs[0]!.id, stage: "closed" });
   await f.act({ type: "applicationResume", file: { name: "sample.pdf", bytes: samplePDF() } });
-  await f.act({ type: "outreach", email: true, group: "", resumeId: f.state.applicationResume?.id });
+  await f.act({ type: "emailApplications", resumeId: f.state.applicationResume?.id });
   listing.externalId = "repost";
   listing.company += " Inc.";
   await f.act({ type: "scan" });
@@ -697,7 +726,7 @@ test("a PDF change revokes automatic sending and rejects stale or incomplete liv
   const resumeId = f.state.applicationResume?.id;
   assert.ok(resumeId);
   assert.deepEqual(f.state.applicationResume, { id: resumeId, name: file.name });
-  await f.act({ type: "outreach", email: true, group: "", resumeId });
+  await f.act({ type: "emailApplications", resumeId });
   await f.act({ type: "scan" });
   const id = f.state.jobs[0]!.id;
   await f.act({ type: "write", id });
@@ -892,6 +921,58 @@ test("a new provider check cancels the old one and ignores its late result", asy
   assert.partialDeepStrictEqual(f.state.providers[0], { checking: true, ready: false });
   await refresh;
   assert.deepEqual(f.state.providers, connected);
+});
+
+test("closing stops whatever runs and waits until nothing uses the store any more", { timeout: 20_000 }, async t => {
+  let started = Promise.withResolvers<void>();
+  // Needs a moment after it was asked to stop, like a program that is being ended
+  const hang = (signal: AbortSignal) => {
+    started.resolve();
+    return new Promise<never>((_, reject) => signal.addEventListener("abort", () => setTimeout(reject, 20, signal.reason)));
+  };
+  const never = async () => { started.resolve(); return new Promise<never>(() => {}); };
+  const board: JobSource = { id: "sample", name: "Sample", website: "https://jobs.example.org", fetch: hang };
+  const chat = { account: hang, read: async () => [], reply: async () => assert.fail("No reply") };
+  const scan = { type: "scan" };
+  const cases: Record<string, [Partial<Dependencies>, object?]> = {
+    "connecting a WhatsApp group": [{ chat }, { type: "watchGroup", group: "555555@g.us" }],
+    "a scan": [{ sources: () => [board] }, scan],
+    "a due scan": [{ sources: () => [board] }],
+    "a specialist": [{ agents: [{ ...demoAgent(), run: (_request, signal) => hang(signal) }] }, { type: "chat", question: "Which roles use TypeScript?" }],
+    "a page that never opens": [{ open: never }, { type: "searchWeb", browser: true, intent: "jobs", term: "TypeScript" }],
+  };
+  for (const [name, [changes, command]] of Object.entries(cases)) {
+    started = Promise.withResolvers();
+    const f = setup(t, changes);
+    const work = command ? f.app.act(command) : f.app.tick();
+    await started.promise;
+    await f.app.close();
+    assert.equal(f.app.busy, false, name);
+    f.restart(); // Closes the store
+    assert.deepEqual(await work, command && { error: "Task stopped." }, name);
+    assert.equal(f.state.activity[0]?.title, "Stopped", name);
+  }
+  // The user opens a company's website while Kite is closing already, whatever it still waits for.
+  const waits: Record<string, [Partial<Dependencies>, (app: Kite) => Promise<unknown>]> = {
+    "a scan": [{ sources: () => [board] }, app => app.act(scan)],
+    "a provider check": [{ agents: [{ ...demoAgent(), status: hang }] }, app => app.checkProviders().catch(() => {})],
+    "the account lookup": [{ mail: { ...createComposio(), mode: "live", account: hang }, mailboxId: "mailbox", recipient: "owner@example.test" }, app => app.checkProviders()],
+  };
+  for (const [name, [changes, start]] of Object.entries(waits)) {
+    started = Promise.withResolvers();
+    const f = setup(t, { ...changes, open: never });
+    f.store.put("prospects", { id: "example.test", company: "Example", website: "https://example.test", firstSeen: 1, lastSeen: 1, stage: "found",
+      signal: { kind: "launch", text: "Launch", url: "https://news.example", at: new Date(1).toISOString() }, source: { id: "news", name: "News" }, score: 0, reasons: [] });
+    const running = start(f.app);
+    await started.promise;
+    const closing = f.app.close();
+    await new Promise(resolve => setImmediate(resolve));
+    const opening = f.app.act({ type: "openProspect", id: "example.test", target: "website" });
+    await closing;
+    f.restart();
+    assert.deepEqual(await opening, { error: "Task stopped." }, name);
+    await running;
+  }
 });
 
 test("a digest and a scan cannot start while closing waits for a provider", async t => {

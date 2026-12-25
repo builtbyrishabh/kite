@@ -4,6 +4,7 @@ import { briefLimit, textLimit, withoutContacts } from "../core/contacts.ts";
 import type { Provider } from "../core/model.ts";
 import type { Proposal } from "../core/setup.ts";
 import { fromReading, type Business, type Source } from "./business-draft.ts";
+import { copy } from "./clipboard.ts";
 import { Field, focusProblem, TextArea } from "./fields.tsx";
 import { account } from "./providers.ts";
 import { summarize } from "./resume.ts";
@@ -100,8 +101,8 @@ function SignIn({ providers }: { providers: Provider[] }) {
       return command && <div className="command" key={provider.id}>
         <code>{command}</code>
         <button type="button" className="link" aria-label={`Copy the ${provider.name} command`} onClick={async () => {
-          await navigator.clipboard.writeText(command);
-          toast("Command copied");
+          try { await copy(command); toast("Command copied"); }
+          catch { toast("Couldn’t copy. Select the text manually.", true); }
         }}><Clipboard size={14}/>Copy</button>
         <small>{provider.message}</small>
       </div>;

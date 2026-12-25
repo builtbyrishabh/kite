@@ -28,10 +28,11 @@ export interface Command {
   id: string;
   name: string;
   args: string[];
-  cwd: string;
+  cwd?: string;
   signal?: AbortSignal;
   timeout: number;
   input?: string;
+  limit?: number; // Characters on each output channel
 }
 
 export interface Output {
@@ -52,7 +53,8 @@ export function environment(): NodeJS.ProcessEnv {
   };
 }
 
-export function execute({ id, name, args, cwd, signal, timeout, input }: Command) {
+// Settles at most a second after the signal or the timeout, whatever the program does.
+export function execute({ id, name, args, cwd, signal, timeout, input, limit = 1_048_576 }: Command) {
   return new Promise<Output>((resolve, reject) => {
     if (signal?.aborted) return reject(new AgentError(name, "cancelled"));
     const group = process.platform !== "win32";
@@ -93,7 +95,7 @@ export function execute({ id, name, args, cwd, signal, timeout, input }: Command
       child[channel].on("data", (text: string) => {
         if (error) return;
         // An answer must be complete. For diagnostics, the start is enough.
-        const room = 1_048_576 - output[channel].length;
+        const room = limit - output[channel].length;
         if (channel === "stdout" && text.length > room) return stop("invalid_output");
         output[channel] += text.slice(0, room);
       });

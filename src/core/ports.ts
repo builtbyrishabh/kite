@@ -161,6 +161,7 @@ export type ThreadStatus = "reply" | "screening" | "bounced" | "declined" | "opt
 export interface ThreadState {
   status: ThreadStatus;
   latest?: { id: string; at: number; from: string; text: string };
+  optouts?: string[]; // The address of everyone who asked to be left alone
 }
 
 export interface MailAdapter {
@@ -186,8 +187,9 @@ export interface GroupMessage {
 
 export interface GroupChat {
   account(signal: AbortSignal): Promise<string>;
-  // The latest messages, or everything one person wrote since a time
-  read(group: string, signal: AbortSignal, from?: { author: string; since: number }): Promise<GroupMessage[]>;
+  // The latest messages, or a request and everything its author wrote since, oldest first. A message that Kite can’t read
+  // completely has no text. After a request it is a SourceError instead, because nothing may be left out silently then.
+  read(group: string, signal: AbortSignal, since?: Pick<GroupMessage, "id" | "author" | "at">): Promise<GroupMessage[]>;
   reply(group: string, id: string, text: string): Promise<string>;
 }
 

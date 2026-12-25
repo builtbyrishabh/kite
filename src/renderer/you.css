@@ -3,6 +3,8 @@
 .you { max-width: 790px; }
 .hint ul { margin: 5px 0 0; padding-left: 18px; }
 .you .hint { scroll-margin-top: 16px; }
+.hint .stack { gap: 6px; margin-block: 10px; }
+.hint .stack small { color: inherit; }
 .save-bar { position: sticky; bottom: 0; z-index: 3; margin-top: 24px; padding-block: 13px; background: white; border-top: 1px solid var(--rule); display: grid; gap: 9px; }
 .save-bar .warning { margin: 0; }
 form:has(.save-bar) :is(input, textarea, select, button, summary) { scroll-margin-bottom: 150px; }

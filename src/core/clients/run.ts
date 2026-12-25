@@ -423,12 +423,19 @@ export function awaitingAnswer({ store, settings, now }: Pick<Work, "store" | "s
 }
 
 const noAnswer = "Kite couldn’t draft an answer. Reply to them in Gmail, or try again.";
+const unwelcome = "They may not want to hear from you. Read their reply in Gmail.";
 
 async function answer(work: Work, { id, company, reply, outgoing }: Prospect, signal: AbortSignal) {
   const { store, settings, agents, progress, activity, now } = work;
   const first = outgoing && store.get("outbox", outgoing);
   if (!reply?.from || !reply.id || !first || !first.thread) throw new Error("The conversation is incomplete.");
-  const { review, decide, messages } = await writeAnswer(company, reply.text, first, { settings, agents, progress, signal });
+  const written = await writeAnswer(company, reply.text, first, { settings, agents, progress, signal });
+  // Only a guess, so it never blocks the address or closes the company.
+  if (!written) {
+    advance(store, id, "replied", { held: unwelcome });
+    return;
+  }
+  const { review, decide, messages } = written;
   activity("Message reviewed", company + " · " + review.verdict, false, "reviewer");
   if (review.verdict !== "pass") {
     advance(store, id, "replied", { held: noAnswer });

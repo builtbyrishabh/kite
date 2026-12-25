@@ -3,7 +3,7 @@ import { approach, ownWordsNotice } from "./approach.ts";
 import { formQuestionIssue, writingQuestions, type MaterialRequest } from "./brief.ts";
 import type { Opportunity, Profile, Settings } from "./model.ts";
 import type { AgentProvider, CvDocument } from "./ports.ts";
-import { fingerprint, reviewWork, type Review, type ReviewPacket } from "./review.ts";
+import { fingerprint, localReview, reviewWork, type Review, type ReviewPacket } from "./review.ts";
 import { contribution, copyIssues, evidence, listing, literal, reader, readerBrief, required, task } from "./specialists.ts";
 
 export const copySchema = z.strictObject({
@@ -106,7 +106,7 @@ export function editMaterials(current: Materials, copy: MaterialCopy): Materials
 }
 
 export async function prepareMaterials(job: Opportunity, request: MaterialRequest, settings: Settings,
-  providers: AgentProvider[], signal: AbortSignal, progress: (message: string) => void, keep = false): Promise<Materials> {
+  providers: AgentProvider[], signal: AbortSignal, progress: (message: string, role: "writer" | "cv") => void, keep = false): Promise<Materials> {
   if (approach(job).limit === "personal") throw new NeedsEvidence(ownWordsNotice);
   for (const [index, question] of request.questions.entries()) {
     const issue = formQuestionIssue(job.form, question);
@@ -141,7 +141,7 @@ export async function prepareMaterials(job: Opportunity, request: MaterialReques
   }
   if (writer) {
     const facts = evidence(writer.agent, profile);
-    progress("Writer is matching the role to your work");
+    progress("Writer is matching the role to your work", "writer");
     const { result } = await task(writingResult, writer, [
       "Write only the requested application materials.", contribution, boundaries,
       "If letter is requested, write the body of a cover letter in short paragraphs. Develop the strongest example and show relevant judgment. Omit the heading, date and sign-off. Otherwise return an empty letter.",
@@ -166,7 +166,7 @@ export async function prepareMaterials(job: Opportunity, request: MaterialReques
   }
   if (cv) {
     signal.throwIfAborted();
-    progress("CV writer is selecting skills and experience");
+    progress("CV writer is selecting skills and experience", "cv");
     const experience = profile.cv?.experience ?? [];
     const { result } = await task(cvResult, cv, [
       "Tailor a CV to the hiring decision.", boundaries,
@@ -261,11 +261,7 @@ export async function reviewMaterials(job: Opportunity, materials: Materials, se
   const { agent, provider } = required(settings, "reviewer", providers);
   const input = packet(job, materials, settings);
   const issues = issuesFor(materials, settings.profile.years);
-  if (issues.length) return {
-    reviewer: "Local checks", verdict: "revise", summary: "Fix these items before independent review.",
-    findings: issues.map(issue => ({ issue, evidence: "Application documents", fix: issue })),
-    fingerprint: fingerprint(input),
-  };
+  if (issues.length) return localReview(issues, "Application documents", fingerprint(input));
   return reviewWork(input, provider, signal, agent);
 }
 

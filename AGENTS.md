@@ -4,7 +4,7 @@ Kite helps someone find paid work. Protect the quality of their shortlist, the a
 
 ## Where to start
 
-- Read [the workflow](README.md) and [data model](docs/architecture.md). Use Node.js 24.12+ and pnpm 10.20.0. Run `pnpm install --frozen-lockfile` and `pnpm exec install-electron` after a fresh checkout.
+- Read [what Kite does](README.md), [how people use it](docs/guide.md) and [the data model](docs/architecture.md). Use Node.js 24.12+ and pnpm 10.20.0. Run `pnpm install --frozen-lockfile` and `pnpm exec install-electron` after a fresh checkout.
 - Change ranking, scheduling and task orchestration in `src/core/`. Keep [ports](src/core/ports.ts) provider-independent.
 - For network or CLI behavior, start with [job sources](docs/sources.md), [subscription adapters](docs/providers.md) or [Composio](docs/composio.md). Put wire formats, authentication, retries and provider error handling inside the relevant adapter.
 - For UI changes, use `pnpm demo`. The renderer receives typed snapshots and submits validated commands. Keep the preload narrow. Use the isolated sample workspace for screenshots and tests.

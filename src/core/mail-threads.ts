@@ -81,7 +81,7 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
       else store.put("outbox", { ...checked, problem: unavailable, unreadableSince, retryAt: at + hour });
       return false;
     }
-    const { status, latest } = result;
+    const { status, latest, optouts = [] } = result;
     if (checked.problem === unavailable) {
       delete checked.problem;
       delete checked.unreadableSince;
@@ -105,10 +105,8 @@ export async function readConversation(store: Store, item: Outgoing, mail: MailA
     }
     if (status === "bounced" || status === "optout") {
       suppress(store, item.to, status, at);
-      if (status === "optout") {
-        if (latest) suppress(store, latest.from, status, at);
-        if (item.originalTo) suppress(store, item.originalTo, status, at);
-      }
+      if (item.originalTo && status === "optout") suppress(store, item.originalTo, status, at);
+      for (const address of optouts) suppress(store, address, status, at);
     }
     const type = status === "none" || (answering && nobody) ? "stopped" : status;
     const stopped = type === "stopped" ? "The conversation changed, so check Gmail before answering." : reasons[type];

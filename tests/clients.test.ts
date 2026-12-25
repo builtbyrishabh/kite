@@ -23,7 +23,7 @@ const seat = "Example City, Ohio, United States";
 const found = { fit: true, reason: "They copy orders.", need: "They copy repair orders by hand.", quote: manual, page: 0, country: "US", countryQuote: seat };
 const search = "I built a TypeScript search assistant that links every answer to a source.";
 const pitch = { subject: "Repair orders", bodies: [`You copy every repair order by hand. ${search} Would a small demo help?`, "Start with the most common order."] };
-const answer = { body: `Thank you. ${search} What should a demo show?`, decide: ["What is your price?"] };
+const answer = { leaveAlone: false, body: `Thank you. ${search} What should a demo show?`, decide: ["What is your price?"] };
 const pass = { verdict: "pass", summary: "Supported.", findings: [] };
 
 function lead(company = "Quill Harbor", website = `https://${company.toLowerCase().replaceAll(" ", "")}.example`, text = "AI search for boat yards"): Lead {
@@ -613,7 +613,7 @@ test("a long website is cut to its start and its footer", async t => {
 test("missing permissions or examples show before anything is read", async t => {
   const cases: [(value: Settings) => void, RegExp][] = [
     [({ agents }) => { agents.reviewer.autonomy = "off"; }, /Reviewer is off/],
-    [({ agents }) => { agents.researcher.access = ["listing"]; }, /^Allow Researcher to use your profile in Specialists\.$/],
+    [({ agents }) => { agents.researcher.access = ["listing"]; }, /^Allow Researcher to use your profile in Team\.$/],
     [({ agents }) => { agents.researcher.access = ["profile"]; }, /^Allow Researcher to use public pages in/],
     [({ agents, clients }) => { clients.address = ""; agents.writer.access = ["listing"]; }, /^Allow Writer to use your profile and your confirmed examples in/],
     [({ agents }) => { agents.writer.access = ["profile", "evidence"]; }, /^Allow Writer to use public pages in/],
@@ -679,13 +679,42 @@ test("a reply is quoted input for one draft, and prices and dates stay with the 
 for (const body of ["I accept $10.", "I can start on Monday.", "I'm available. What works?", "We agree on € 500.", "See you tomorrow.", "See https://other.example.", "It also runs at Harborlight."]) {
   test(`an answer that says “${body}” is never offered, and Kite tries once per reply`, async t => {
     const f = setup(t);
-    f.specialists.answer = () => ({ body, decide: [] });
+    f.specialists.answer = () => ({ ...answer, body });
     await replied(f, "What is your price?");
     await f.app.tick();
     assert.deepEqual([f.asked("answer"), f.prospect()?.stage, f.prospect()?.answer], [2, "replied", undefined]);
     assert.match(f.prospect()?.held ?? "", /Reply to them in Gmail/);
   });
 }
+
+test("Writer holds back in any language, and only a new message from them gets an answer", async t => {
+  const unwanted = { leaveAlone: true, body: "", decide: [] };
+  for (const [text, ...results] of [
+    ["Merci de ne plus jamais m’écrire.", unwanted],
+    ["Ikke kontakt meg igjen.", unwanted],
+    ["One more email and I will report you.", { ...answer, leaveAlone: true }],
+    ["Is this a joke?", { ...answer, body: "I accept $10." }, unwanted],
+  ] as const) {
+    const f = setup(t);
+    f.specialists.answer = () => results[f.asked("answer") - 1];
+    await f.find();
+    const reviews = f.asked("review");
+    await f.send();
+    f.thread({ status: "reply", latest: { from: "dana@quillharbor.example", id: "1", at: start, text } });
+    await f.app.tick();
+    await f.app.tick();
+    assert.deepEqual([f.prospect()?.stage, f.prospect()?.held, f.prospect()?.answer],
+      ["replied", "They may not want to hear from you. Read their reply in Gmail.", undefined], text);
+    assert.deepEqual([f.asked("answer"), f.asked("review") - reviews], [results.length, 0]);
+    assert.ok(f.app.snapshot().outbox.every(({ kind }) => kind === "pitch"));
+    assert.equal(f.store.suppressed(["dana@quillharbor.example", "quillharbor.example"]), false, "A guess blocks nobody.");
+    f.specialists.answer = () => answer;
+    f.thread({ status: "reply", latest: { from: "dana@quillharbor.example", id: "2", at: start + day, text: "Sorry, wrong thread. Tell me more." } });
+    f.advance(hour);
+    await f.app.tick();
+    assert.deepEqual([f.prospect()?.held, !!f.prospect()?.answer], [undefined, true]);
+  }
+});
 
 test("an answer that fails is tried again after an hour, then left to the user, who can ask for a new one", async t => {
   const f = setup(t);
@@ -694,6 +723,7 @@ test("an answer that fails is tried again after an hour, then left to the user, 
   assert.deepEqual([f.asked("answer"), f.prospect()?.held, f.prospect()?.retryAt], [1, undefined, start + 600_000 + hour]);
   await f.app.tick();
   assert.equal(f.asked("answer"), 1);
+  f.specialists.answer = () => ({ ...answer, body: " " });
   f.advance(hour);
   await f.app.tick();
   assert.deepEqual([f.asked("answer"), f.prospect()?.stage], [2, "replied"]);

@@ -1,12 +1,12 @@
 import { Fragment, useMemo, useRef, useState, type FormEvent } from "react";
 import { flushSync } from "react-dom";
-import { Check, FileUp } from "lucide-react";
+import { Check, FileUp, Plus } from "lucide-react";
 import { Accounts } from "./accounts.tsx";
 import { AgentLeads } from "./agent-leads.tsx";
 import {
   About, BusinessForm, Examples, Keywords, Offer, PerDay, PostalAddress, ResumeName, SkippedCompanies, Skills, SourceText, WorkHistory,
 } from "./business.tsx";
-import { addReading, check, fromSettings, whatIsNew, type Business } from "./business-draft.ts";
+import { addEverything, addReading, check, fromSettings, somethingWaits, whatIsNew, type Business } from "./business-draft.ts";
 import { edits } from "./edits.ts";
 import { FirstProblem, focusHere, focusProblem } from "./fields.tsx";
 import { Continue, Describe, Read, useIntake, type Intake, type Reading } from "./intake.tsx";
@@ -45,6 +45,7 @@ function BusinessDetails() {
   const [tried, setTried] = useState(false);
   const intake = useIntake("update");
   const [updating, setUpdating] = useState(false);
+  const [full, setFull] = useState(false);
   const [suggest, setSuggest] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const update = useRef<HTMLDivElement>(null);
@@ -56,9 +57,18 @@ function BusinessDetails() {
     flushSync(() => {
       edit({ ...addReading(value, business), note: notes });
       setUpdating(false);
+      setFull(false);
     });
     update.current?.focus();
     update.current?.scrollIntoView(); // The list can be longer than the window
+  }
+  function addAll() {
+    const next = addEverything(saved, value);
+    flushSync(() => {
+      edit(next);
+      setFull(somethingWaits(saved, next));
+    });
+    update.current?.focus(); // The button goes when nothing waits any more
   }
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -80,6 +90,11 @@ function BusinessDetails() {
         <div className="stack">
           {value.sources.length > 0 && <div ref={update} className="hint" tabIndex={-1}><div>
             <strong>{news.length ? "Check what is new, then save." : "Kite found nothing new in this text."}</strong> {value.note}
+            {somethingWaits(saved, value) && <div className="stack">
+              <button type="button" className="button self" onClick={addAll}><Plus size={15}/>Add everything new</button>
+              <small>{full ? "Kite added what fits: up to 25 examples, 60 skills, 60 words, 4 lines of education and 8 roles with 8 lines each. The rest still waits at its place."
+                : "Ticks every new example and adds the rest. Nothing is saved yet, and you can take single things out again."}</small>
+            </div>}
             <ul>{news.map(({ text, lines }, i) => <li key={i}>{text}{lines && <ul>{lines.map(line => <li key={line}>{line}</li>)}</ul>}</li>)}</ul>
           </div></div>}
           {suggest && <p className="hint" role="status"><span className="grow">Your work or skills changed. Your searches still use the old terms.</span>
