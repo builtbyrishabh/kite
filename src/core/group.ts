@@ -71,7 +71,8 @@ export async function watchGroup(chat: GroupChat, db: Store, { name, skills }: S
       answered.status = "handoff";
       answered.heard = [...answered.heard ?? [], id];
       db.put("conversations", answered);
-      report("WhatsApp answer needs you", answered.skill + " · Someone answered Kite’s reply. Read it in the group.");
+      report("WhatsApp answer needs you", answered.skill + " · " + (m.text ? "Someone answered Kite’s reply. Read it in the group."
+        : "Someone answered Kite’s reply with something Kite can’t read. Open WhatsApp."));
       continue;
     }
     const author = fingerprint([group.id, m.author]);

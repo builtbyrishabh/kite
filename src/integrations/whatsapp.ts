@@ -13,7 +13,7 @@ export function wacli(timeout = 24_000) {
 
 const message = z.object({
   ChatJID: z.string(), MsgID: z.string().regex(/^[\w-]+$/), SenderJID: z.string().min(1),
-  Timestamp: z.iso.datetime({ offset: true }), FromMe: z.literal(false), Text: z.string().trim().min(1),
+  Timestamp: z.iso.datetime({ offset: true }), FromMe: z.literal(false), Text: z.string().trim().catch(""),
   quoted_msg_id: z.string().optional(), ChatName: z.string().optional(), Revoked: z.literal(false), DeletedForMe: z.literal(false),
   IsForwarded: z.boolean(), ReactionToID: z.literal(""), MediaType: z.string().optional(),
 });
@@ -41,11 +41,12 @@ export function whatsapp(run = wacli()): GroupChat {
       if (since && rows.length >= pageSize) throw new SourceError(unread);
       return rows.flatMap(row => {
         const m = message.safeParse(row).data;
-        // The user has read the text of the request. Later media can say something that nobody has read.
-        const usable = m?.ChatJID === group && (since ? !m.MediaType || m.MsgID === since.id : !m.IsForwarded && m.Text.length <= 3000);
-        if (usable) return [{ id: m.MsgID, author: m.SenderJID, at: Date.parse(m.Timestamp), text: m.Text, quoted: m.quoted_msg_id, chat: m.ChatName || undefined }];
-        if (since && !silent.some(kind => kind.safeParse(row).success)) throw new SourceError(unread);
-        return [];
+        const here = m?.ChatJID === group;
+        // The user has read the text of the request. Later media can say something that nobody has read. wacli writes “[Audio]” for a voice note.
+        const readable = here && (since ? !m.MediaType || m.MsgID === since.id : m.MediaType !== "audio" && !m.IsForwarded && m.Text.length <= 3000);
+        const text = readable ? m.Text : "";
+        if (since && !text && !silent.some(kind => kind.safeParse(row).success)) throw new SourceError(unread);
+        return here ? [{ id: m.MsgID, author: m.SenderJID, at: Date.parse(m.Timestamp), text, quoted: m.quoted_msg_id, chat: m.ChatName || undefined }] : [];
       });
     },
     async reply(group, id, text) {

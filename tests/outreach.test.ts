@@ -277,7 +277,7 @@ test("a later message that Kite can’t read completely stops the reply and leav
   const f = await watch(t);
   await f.poll([message("ask")]);
   const rows: Record<string, object | undefined> = {
-    "voice note": { Text: "", MediaType: "audio" }, "picture with a caption": { Text: "See this", MediaType: "image" }, "no text": { Text: undefined },
+    "voice note": { Text: "[Audio]", MediaType: "audio" }, sticker: { Text: "", MediaType: "sticker" }, "picture with a caption": { Text: "See this", MediaType: "image" }, "no text": { Text: undefined },
     "wrong type": { Text: 5 }, "unreadable time": { Timestamp: "yesterday" }, "deleted on this account": { DeletedForMe: true },
     "unknown state": { Revoked: undefined }, "unknown sender": { SenderJID: undefined }, "unknown chat": { ChatJID: undefined },
   };
@@ -527,7 +527,7 @@ test("after the reply only messages that quote it reach the user, each of them o
   await f.poll([message("ask")]);
   await f.send("ask");
   f.now += 5;
-  const later = (id: string, changes: Partial<GroupMessage> = {}) => message(id, { author: "ask", text: "Stop!", at: start + 2, ...changes });
+  const later = (id: string, changes: Partial<Message> = {}) => message(id, { author: "ask", text: "Stop!", at: start + 2, ...changes });
   const chatter = [message("ask"), later("chat"), later("ask-again", { text: message("x").text }), later("quote-other", { quoted: "someone" })];
   await f.poll(chatter);
   assert.deepEqual([f.waiting, f.alerts.length], [[], 1]);
@@ -543,6 +543,24 @@ test("after the reply only messages that quote it reach the user, each of them o
   // It was written earlier but arrives late, from somebody else.
   await f.poll([...page, later("late", { author: "reader", at: start + 1, quoted: "reply-ask" })]);
   assert.deepEqual([f.waiting.length, f.alerts.length, f.sent.length], [1, 3, 1]);
+  // Kite can’t read these, but somebody may be waiting. Without the quote they are chatter, whoever sends them.
+  const unreadable: Record<string, Partial<Message>> = {
+    voice: { row: { Text: "[Audio]", MediaType: "audio" } }, picture: { row: { Text: "", MediaType: "image" } }, "no-text": { row: { Text: undefined } },
+    long: { text: message("x").text + ", a private detail".repeat(200) },
+  };
+  let alerts = f.alerts.length;
+  for (const [id, changes] of Object.entries(unreadable)) {
+    await f.end("ask");
+    const answers = [later(id, { ...changes, quoted: "reply-ask" })];
+    for (let i = 0; i < 2; i++) await f.poll([...answers, message("other-" + id, changes), message("quoting-" + id, { ...changes, quoted: "someone" })]);
+    assert.deepEqual([f.waiting.map(c => c.status), f.alerts.length], [["handoff"], ++alerts], id);
+    assert.equal(f.state.activity[0]?.detail, "TypeScript · Someone answered Kite’s reply with something Kite can’t read. Open WhatsApp.", id);
+  }
+  await f.end("ask");
+  await f.poll([{ ReactionToID: "reply-ask", Text: "" }, { Revoked: true, Text: "" }, { FromMe: true, Text: "[Audio]", MediaType: "audio" }]
+    .map((row, i) => later("none-" + i, { quoted: "reply-ask", row })));
+  assert.deepEqual([f.waiting, f.alerts.length, f.sent.length], [[], alerts, 1]);
+  assert.doesNotMatch(JSON.stringify([f.db.list("conversations"), f.state.activity]), /private detail/);
 });
 
 test("people from earlier versions stay respected", async t => {
@@ -592,7 +610,7 @@ test("group adapter reads people’s own messages of one group and hands the exa
     return { success: true, data: { sent: true, to: args.includes("bad") ? "other" : group, id: "confirmed" } };
   });
   const row = { id: "abc", author: "user@lid", at: Date.parse(at), text: "Need a paid engineer", quoted: undefined, chat: "Example Builders" };
-  assert.deepEqual(await adapter.read(group, signal), [row, { ...row, id: "edit", quoted: "first" }]);
+  assert.deepEqual(await adapter.read(group, signal), [row, { ...row, id: "edit", quoted: "first" }, { ...row, text: "" }, { ...row, text: "" }]);
   await assert.rejects(adapter.read(group, signal, { id: "abc", author: "user@lid", at: Date.parse(at) + 1000 }), /can’t read completely/);
   const text = "Hi, I’m Kite.\n\"Quotes\" & --flags";
   assert.equal(await adapter.reply(group, "abc", text), "confirmed");
