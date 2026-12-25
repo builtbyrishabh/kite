@@ -656,7 +656,7 @@ test("a reply is quoted input for one draft, and prices and dates stay with the 
   assert.deepEqual([f.sent[1]?.thread, f.sent[1]?.to], ["thread", "dana@quillharbor.example"]);
 });
 
-for (const body of ["I accept $10.", "I can start on Monday.", "I'm available. What works?", "We agree on € 500.", "See you tomorrow.", "See https://other.example."]) {
+for (const body of ["I accept $10.", "I can start on Monday.", "I'm available. What works?", "We agree on € 500.", "See you tomorrow.", "See https://other.example.", "It also runs at Harborlight."]) {
   test(`an answer that says “${body}” is never offered, and Kite tries once per reply`, async t => {
     const f = setup(t);
     f.specialists.answer = () => ({ body, decide: [] });
