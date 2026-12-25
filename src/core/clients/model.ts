@@ -29,7 +29,7 @@ export const clientsSchema = z.strictObject({
   enabled: z.boolean(),
   offer: z.string().trim().max(600),
   keywords: tags,
-  address: z.string().trim().max(200),
+  address: z.string().trim().max(200).overwrite(text => text.replace(/\s*\n\s*/g, "\n")), // One block at the end of each email
   perDay: z.int().min(1).max(5).default(3),
 });
 

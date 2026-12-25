@@ -3,7 +3,7 @@ import { qualifyGroup } from "./group.ts";
 import { approach } from "./approach.ts";
 import { AttachmentError } from "./ports.ts";
 import type { Store } from "../storage/store.ts";
-import { awaitingAnswer, draftAnswers, findClients, mayWrite, moveProspect, openMessages, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
+import { awaitingAnswer, clientContext, draftAnswers, findClients, mayWrite, moveProspect, openMessages, prospectEvent, prospectLink, unattended } from "./clients/run.ts";
 import { commands, pdfBytes, type ActionResult, type Command } from "./commands.ts";
 import { clearReviews, discover, startScan, verifyOpening } from "./discovery.ts";
 import { canPrepare, followUpDue, stale } from "./freshness.ts";
@@ -113,7 +113,7 @@ export class Kite {
       attachments: (item, signal) => this.#applicationFiles(item, signal),
       reviewContext: item => item.owner.type === "opening"
         ? { task: applicationFilesRule, evidence: [JSON.stringify(listing(this.#get(item.owner.id)))] }
-        : { task: "", evidence: [] },
+        : clientContext(deps.store, item),
       event: event => this.#outboxEvent(event),
     });
     this.#session = new SourceSession(connections);
@@ -824,7 +824,9 @@ export class Kite {
   #timeOfNextClientRun(settings: Settings | undefined) {
     const { leads, site, agents, now } = this.#deps;
     if (!settings || !leads || !site || !unattended(settings, agents)) return null;
-    return timeOfNextRun(settings, this.#db.list("client_runs", 1)[0]?.at, now());
+    const [last] = this.#db.list("client_runs", 1);
+    // Companies that waited only for the postal address don't also wait for the interval.
+    return timeOfNextRun(settings, last?.collected && settings.clients.address ? undefined : last?.at, now());
   }
 
   #blocked = (to: string) => this.#outbox.blocked({ to, kind: "pitch", sent: [] });
