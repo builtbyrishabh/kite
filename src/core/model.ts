@@ -202,6 +202,9 @@ export interface Opportunity extends Listing {
   insights?: Partial<Record<"scout" | "researcher", { summary: string; quote: string; questions: string[] }>>;
 }
 
+// An automatic email that may have been sent, with the role as it was listed then.
+export type MailHold = Pick<Opportunity, "id" | "company" | "title" | "url" | "applyUrl">;
+
 export interface Scan {
   id: string;
   at: number;
@@ -265,4 +268,5 @@ export type Snapshot = {
   busy: string;
   nextScan: number | null;
   deliveries: { key: string; at: number; status: string; label: string }[];
+  mailHolds: string[]; // Openings with an unconfirmed email
 };

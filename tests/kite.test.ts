@@ -696,3 +696,49 @@ test("public posts use a selected fact once and wait 72 hours between publicatio
   await f.act({ type: "scan" });
   assert.equal(new Set(posts).size, 2);
 });
+
+test("a paused specialist leaves a public example unused, while a failed review spends it", async t => {
+  const posts: string[] = [];
+  let calls = 0;
+  let verdict = "pass";
+  const f = setup(t, { publisher: { member: "demo", async publish(text) { posts.push(text); return "ok"; } },
+    agents: [{ ...demoAgent(), async run(request) {
+      calls++;
+      const input = request.input as { role?: string; evidence: string[] };
+      return input.role === "social" ? { body: input.evidence[0] + " Would that help your team?" }
+        : { verdict, findings: verdict === "pass" ? [] : [{ issue: "Unclear", evidence: "Post", fix: "Rewrite" }], summary: "Checked" };
+    } }] });
+  f.feed([]);
+  const settings = { ...f.state.settings, dailyDrafts: 3 };
+  const { writer, reviewer } = settings.agents;
+  const [first, second] = settings.profile.evidence;
+  await f.act({ type: "configure", settings });
+  await f.act({ type: "publicPosts", examples: [first] });
+  for (const agents of [
+    { ...settings.agents, writer: { ...writer, autonomy: "manual" } },
+    { ...settings.agents, reviewer: { ...reviewer, autonomy: "off" } },
+    { ...settings.agents, writer: { ...writer, access: ["listing"] } },
+    { ...settings.agents, reviewer: { ...reviewer, access: ["listing"] } },
+  ]) {
+    await f.act({ type: "configure", settings: { ...settings, agents } });
+    await f.act({ type: "scan" });
+  }
+  assert.equal(calls, 0);
+  assert.equal(f.state.activity.filter(a => a.title === "LinkedIn posts paused").length, 4);
+  await f.act({ type: "configure", settings });
+  await f.act({ type: "scan" });
+  assert.equal(posts.length, 1);
+  assert.ok(posts[0]?.includes(first!));
+
+  f.advance(73);
+  verdict = "revise";
+  await f.act({ type: "publicPosts", examples: [second] });
+  await f.act({ type: "scan" });
+  const attempted = calls;
+  assert.equal(attempted, 4);
+  verdict = "pass";
+  f.advance(73);
+  await f.act({ type: "scan" });
+  assert.equal(calls, attempted);
+  assert.equal(posts.length, 1);
+});

@@ -68,9 +68,36 @@ export function salary(
   }
 }
 
+// Automatic mail always carries two PDFs. Leave a post that refuses files or asks for text to the applicant.
+// A singular noun can describe the work, as in "no PDF experience" or "no file-size limits". It must end the
+// thought or name something people send.
+const sendable = String.raw`(?:files?|uploads?|submissions?|attachments?|applications?|cvs?|r[eé]sum[eé]s?)(?!\w)`;
+const files = String.raw`\.?(?:(?:pdf|file|document|doc)s\b|(?:pdf|file|document|docx?)(?=$|\n|\s?[^\w\s-]|\s-\s|\s(?:please|needed|required|necessary|or|and)\b|\s${sendable}))`;
+const refusals = [
+  // "No links, images or PDFs"
+  String.raw`\bno\s(?:need\s(?:for|to\s\w+)\s(?:an?\s)?)?(?:[\w.]+(?:\s[\w.]+)?(?:/|,\s(?:or\s)?|\s(?:or|and)\s)){0,3}(?:word\s)?${files}`,
+  // "We can't open PDFs"
+  String.raw`\b(?:cannot|can['’]t|won['’]t|not|never|no\slonger|avoid|skip|ignore|delete|reject|without|instead\sof)\s(?:(?:(?:open|accept|read|send)(?:ing)?|review|consider|download|want|be|as|an?|any|the)\s){0,3}${files}`,
+  // "PDF submissions will be ignored"
+  String.raw`\b(?:pdf|file|document)s?(?:\s${sendable})?\s(?:(?:(?:(?:are|will)\s)?(?:not|never)|(?:are|wo)n['’]t|cannot|can['’]t)\s(?:be\s)?(?:accepted|opened|read|reviewed|considered|allowed)|(?:are|get|will\sbe)\s(?:ignored|rejected|deleted|discarded|blocked))\b`,
+  String.raw`\b(?:text|txt|word|docx?)(?:\s\w+)?\sonly\b`,
+  String.raw`\bin(?:to)?\s(?:the\s|your\s|an?\s)?(?:e-?mail\sbody|body\sof\s(?:the|your|an?)\se-?mail)\b`,
+].map(rule => new RegExp(rule, "i"));
+
+// "We store logs in plain text" describes the work. An instruction also mentions the application or starts with a request.
+const plain = /\bplain[-\s]?text\b/i;
+const instruction = /(?:^|[,:;]\s)(?:use|write|send|submit|keep|paste)\b|^plain|\b(?:please|only|prefer(?:red)?|stick|apply|reply|applications?|cvs?|e-?mail)\b|\br[eé]sum[eé]/i;
+
+function refusesFiles(text: string) {
+  const lines = text.replace(/\s+/g, gap => gap.includes("\n") ? "\n" : " ");
+  // A line break before a capitalized word also ends a sentence. Any other can be a wrapped line.
+  const sentences = lines.split(/(?<=[.!?])\s|\n(?=\p{Lu}[\p{Ll}\s])/u);
+  return refusals.some(rule => rule.test(lines)) || sentences.some(s => plain.test(s) && instruction.test(s));
+}
+
 // Only the standard document pair can be supplied without more instructions.
 export function applicationAddress(text: string) {
-  if (applicationLimit(text)) return;
+  if (applicationLimit(text) || refusesFiles(text)) return;
   const extra = /\b(?:include|provide|submit|send|share)\b[^.!?\n]{0,80}\b(?:portfolio|links?|samples?|examples?|references?|github|videos?|rates?)\b/i;
   if (/\b(?:no (?:emails?|agencies|bots|automated|attachments?|cover letters?|cvs?)|do not|don['’]t|unsubscribe|attach\w*|subject|referral|only via|apply (?:here|online)|form|without (?:a |your )?(?:cv|cover letter|resume))\b/i.test(text)) return;
   if (/\b(?:no-reply|noreply|abuse|privacy|support)@/i.test(text)) return;
