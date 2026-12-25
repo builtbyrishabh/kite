@@ -11,7 +11,7 @@ import { manualOpening } from "./manual.ts";
 import { existingOpening, mentionsCompany, namesPrivateOpening, publicOpeningUrl } from "./opening-key.ts";
 import { currentMaterials, editMaterials, NeedsEvidence, prepareMaterials, requireReviewedMaterials, reviewMaterials } from "./materials.ts";
 import { identity, rank, matcher, roleKey, safeLink } from "./match.ts";
-import { initialSettings, roles, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
+import { initialSettings, roles, type Conversation, type Opportunity, type Role, type Settings, type Snapshot } from "./model.ts";
 import type { AgentProvider, CvDocument, JobSource, Letter, Listing, Mail, MailAdapter, GroupChat, Publisher } from "./ports.ts";
 import { applicationFilesRule, automatic, listing, socialPost, ask, checkDraft, hasCurrentPass, investigate, writeDraft } from "./specialists.ts";
 import { composeDigest, newMatches } from "./notifications.ts";
@@ -63,7 +63,7 @@ function hasManualWork(job: Opportunity) {
     job.hold || job.introPending || job.introduction || job.followUp || job.manualOutreach || job.contact);
 }
 
-const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve", "endConversation"]);
+const localCommands = new Set<Command["type"]>(["pause", "undo", "stopOutgoing", "read", "saved", "notes", "approve", "endConversation", "sendReply"]);
 const blockedWhilePaused = new Set<Command["type"]>([
   "scan", "findClients", "pollGroup", "scanCommunities", "searchWeb", "write", "writeIntro",
   "prepareMaterials", "mailDraft", "digest",
@@ -94,6 +94,7 @@ export class Kite {
   #active?: Role;
   #providers: Snapshot["providers"];
   #session: SourceSession;
+  #replying = new Map<string, Conversation>(); // WhatsApp replies on their way. They run beside other tasks.
 
   constructor({ connections, ...deps }: Dependencies) {
     this.#deps = deps;
@@ -116,6 +117,7 @@ export class Kite {
         consent.email.resumeId !== this.#db.applicationResume()?.id)) delete consent.email;
     if (consent.social && consent.social.member !== deps.publisher?.member) delete consent.social;
     this.#db.allow(consent);
+    this.#db.expireRequests(deps.now() - requestLife);
     if (deps.demo && !settings) this.#db.configure(initialSettings(this.#providers[0]!.id, true));
     if (settings?.email && (!this.#binding() || this.#db.consent() !== this.#binding())) {
       this.#db.configure({ ...settings, email: false });
@@ -196,7 +198,7 @@ export class Kite {
       outreach: { member: this.#deps.publisher?.member,
         publicExamples: settings?.profile.evidence.flatMap((fact, i) => permission.social?.proofs.includes(fingerprint(fact)) ? [i] : []) ?? [],
         email: !!permission.email, group: permission.group?.id, available: !!this.#deps.chat,
-        conversations: conversations(this.#db).filter(c => c.status !== "answered" && c.status !== "dismissed") },
+        conversations: conversations(this.#db).map(c => this.#replying.get(c.id) ?? c).filter(c => c.status !== "answered" && c.status !== "dismissed") },
       mail: {
         mode: mail?.mode ?? "unavailable", recipient, managed: Boolean(this.#deps.managedMail),
         message: !mail ? "Incomplete Composio configuration. Mail actions are paused."
@@ -205,7 +207,7 @@ export class Kite {
     };
   }
 
-  get busy() { return Boolean(this.#controller) || this.#outbox.busy; }
+  get busy() { return Boolean(this.#controller) || this.#outbox.busy || this.#replying.size > 0; }
 
   changeSources(connections: SourceConnections) {
     this.#session = new SourceSession(connections);
@@ -409,10 +411,16 @@ export class Kite {
     if (cmd.type === "sendReply") {
       const { chat } = this.#deps;
       if (!chat || demo) throw new Error("WhatsApp unavailable.");
-      this.#progress("Sending your WhatsApp reply");
-      if (!await sendReply(chat, cmd.id, this.#db, now, signal)) {
-        throw new DeliveryUnknown("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
-      }
+      const item = conversations(this.#db).find(c => c.id === cmd.id);
+      if (!item) throw new Error("This request is no longer open.");
+      if (this.#replying.has(cmd.id)) return { error: "Kite is already sending this reply." };
+      this.#replying.set(cmd.id, { ...item, status: "sending" });
+      this.#deps.changed();
+      try {
+        if (!await sendReply(chat, cmd.id, cmd.fingerprint, this.#db, now, signal)) {
+          throw new Error("WhatsApp didn’t confirm this reply. Check the group. Kite won’t send it again.");
+        }
+      } finally { this.#replying.delete(cmd.id); }
       this.#activity("WhatsApp reply sent", "You approved it. Kite tells you if someone answers it.");
       return;
     }
@@ -461,9 +469,13 @@ export class Kite {
             try { this.#deps.notify(title, detail); } catch { /* Activity retains the handoff. */ }
           }
         });
-      } catch {
-        if (!signal.aborted) this.#db.allow({ ...this.#db.outreach(), group: undefined });
-        throw new Error("WhatsApp unavailable. Check the linked account and sync, then turn the group on again.");
+      } catch (error) {
+        if (signal.aborted) throw error;
+        // The group stays on and the next check tries again.
+        const consent = this.#db.outreach();
+        if (!consent.group || consent.group.warned) return;
+        this.#db.allow({ ...consent, group: { ...consent.group, warned: true } });
+        this.#activity("WhatsApp group not read", "Kite keeps trying and your open requests stay. Check wacli and its sync.", true);
       }
       return;
     }

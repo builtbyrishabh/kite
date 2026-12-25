@@ -142,10 +142,11 @@ function TeamStrip() {
   const activity = useData(data => data.activity);
   const jobs = useData(data => data.jobs);
   const outbox = useData(data => data.outbox);
+  const outreach = useData(data => data.outreach);
   const prospects = useData(data => data.prospects);
   const sentToday = useData(data => data.sentToday);
   const { found, read, drafted, checked, waiting, sent, replied } = useMemo(() =>
-    progress({ activity, jobs, outbox, prospects, sentToday }, Date.now()), [activity, jobs, outbox, prospects, sentToday]);
+    progress({ activity, jobs, outbox, outreach, prospects, sentToday }, Date.now()), [activity, jobs, outbox, outreach, prospects, sentToday]);
   const role = (name: Role) => ({ working: team[name].now && "Working", open: () => go("Team", name) });
   const log = () => go("Team", "log");
   return <Section title="Your team in the last 24 hours" action={<More label="Open Team" onClick={() => go("Team")}/>}>

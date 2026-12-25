@@ -51,8 +51,9 @@ test("answers come before emails, and a new email never moves the one being read
   assert.equal(queue.count, 3);
 });
 
+const chat = (id: string) => ({ id, group: "g", author: id, at: now, skill: "React", status: "open" as const });
+
 test("WhatsApp requests count as things that need the user, oldest first", () => {
-  const chat = (id: string) => ({ id, group: "g", author: id, at: now, skill: "React", status: "open" as const });
   const queue = needsYou(work({ outreach: { publicExamples: [], email: false, available: true, conversations: [chat("new"), chat("old")] } }), now);
   assert.deepEqual([queue.chats.map(item => item.id), queue.count], [["old", "new"], 2]);
 });
@@ -161,6 +162,7 @@ test("the team numbers cover the last 24 hours", () => {
     prospects: [client("a"), client("b", { firstSeen: old, reply: { at: now, text: "Hi" } })],
     jobs: [job("c"), job("d", { stage: "reply", stageAt: old })],
     outbox: [email("1"), email("2", { state: "done" })],
+    outreach: { publicExamples: [], email: false, available: true, conversations: [chat("asks"), { ...chat("answered"), status: "handoff" }] },
     sentToday: 2,
-  }, now), { found: 1, read: 1, drafted: 2, checked: 0, waiting: 1, sent: 2, replied: 1 });
+  }, now), { found: 1, read: 1, drafted: 2, checked: 0, waiting: 2, sent: 2, replied: 1 });
 });

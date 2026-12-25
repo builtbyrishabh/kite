@@ -83,13 +83,14 @@ export function happened(records: Records) {
 }
 
 // How far the work of the last 24 hours got.
-export function progress({ activity, jobs, outbox, prospects, sentToday }: Pick<Snapshot, "activity" | "jobs" | "outbox" | "prospects" | "sentToday">, now: number) {
+export function progress({ activity, jobs, outbox, outreach, prospects, sentToday }:
+  Pick<Snapshot, "activity" | "jobs" | "outbox" | "outreach" | "prospects" | "sentToday">, now: number) {
   const recent = (at?: number) => at !== undefined && at > now - day;
   const done = (role: Role) => activity.filter(row => row.role === role && !row.error && recent(row.at)).length;
   return {
     found: prospects.filter(row => recent(row.firstSeen)).length + jobs.filter(job => job.matches.length && recent(job.firstSeen)).length,
     read: done("researcher"), drafted: done("writer"), checked: done("reviewer"),
-    waiting: outbox.filter(item => item.state === "waiting").length,
+    waiting: outbox.filter(item => item.state === "waiting").length + outreach.conversations.filter(chat => chat.status === "open").length,
     sent: sentToday,
     replied: prospects.filter(row => recent(row.reply?.at)).length +
       jobs.filter(job => (job.stage === "reply" || job.stage === "screening") && recent(job.stageAt)).length,

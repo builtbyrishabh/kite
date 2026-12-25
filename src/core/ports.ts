@@ -177,7 +177,7 @@ export interface GroupMessage {
 
 export interface GroupChat {
   account(signal: AbortSignal): Promise<string>;
-  read(group: string, signal: AbortSignal): Promise<GroupMessage[]>;
+  read(group: string, signal: AbortSignal, after?: number): Promise<GroupMessage[]>; // The latest ones without "after"
   reply(group: string, id: string, text: string, signal: AbortSignal): Promise<string>;
 }
 

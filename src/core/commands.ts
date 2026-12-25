@@ -15,6 +15,7 @@ const message = z.strictObject({
   after: z.int().min(0).max(365),
 });
 const id = z.string().regex(/^[a-z0-9-]{1,80}$/);
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 const field = z.string().trim().min(1).max(200).regex(/^[^\p{Cc}]+$/u);
 export const pdfBytes = z.instanceof(Uint8Array).refine(data =>
   data.byteLength <= 5 * 1024 * 1024 &&
@@ -24,7 +25,7 @@ export const commands = z.discriminatedUnion("type", [
   manualOpeningSchema,
   z.strictObject({ type: z.literal("findClients") }),
   z.strictObject({ type: z.literal("approve"), items: z.array(z.strictObject({
-    id: z.uuid(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    id: z.uuid(), fingerprint,
   })).min(1).max(20) }),
   z.strictObject({ type: z.literal("undo"), id: z.uuid() }),
   z.strictObject({ type: z.literal("editOutgoing"), id: z.uuid(), version: z.uuid(),
@@ -63,7 +64,7 @@ export const commands = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("openResult"), session: z.uuid(), index: z.int().nonnegative() }),
   z.strictObject({ type: z.literal("outreach"), email: z.boolean(), resumeId: z.uuid().optional(), group: z.string().regex(/^(?:\d{5,24}(?:-\d{5,18})?@g\.us)?$/) }),
   z.strictObject({ type: z.literal("pollGroup") }),
-  z.strictObject({ type: z.literal("sendReply"), id }),
+  z.strictObject({ type: z.literal("sendReply"), id, fingerprint }),
   z.strictObject({ type: z.literal("endConversation"), id }),
   z.strictObject({ type: z.literal("publicPosts"), examples: z.array(z.string().min(1).max(1200)).max(25) }),
   z.strictObject({ type: z.literal("cancel") }),

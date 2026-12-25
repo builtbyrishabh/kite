@@ -240,13 +240,14 @@ export type Outreach = {
   paused?: true;
   social?: { member: string; proofs: string[] };
   email?: { binding: string; since: number; resumeId: string };
-  group?: { id: string; account: string; since: number };
+  group?: { id: string; account: string; since: number; warned?: true }; // Warned: the user knows that Kite can't read it
+  accounts?: string[]; // Every WhatsApp account that was allowed
 };
 export type Conversation = {
   id: string; group: string; author: string; at: number; skill: string;
-  status: "open" | "dismissed" | "unknown" | "answered" | "handoff";
-  // Kept only while the user decides. "chat" is the name of the group.
-  request?: { id: string; account: string; chat?: string; text: string; reply: string };
+  status: "open" | "dismissed" | "unknown" | "answered" | "handoff" | "sending"; // "sending" is never stored.
+  // Kept only while the user decides. "chat" is the name of the group, "fingerprint" covers what the user reads.
+  request?: { id: string; account: string; chat?: string; text: string; reply: string; fingerprint: string };
   lastReply?: string; // The ID of Kite's message
   heard?: string[]; // Messages that quoted it
 };

@@ -90,20 +90,23 @@ export const AnswerCard = memo(function AnswerCard({ item }: { item: OutboxItem 
 
 export function ChatCard({ item: { id, at, skill, status, request } }: { item: Conversation }) {
   const { run } = useActions();
-  const busy = useData(data => !!data.busy);
   const paused = useData(data => data.paused);
+  const sending = status === "sending";
+  // Every card has the same buttons. A screen reader also says which request they belong to.
+  const about = { "aria-describedby": `chat-${id} chat-${id}-at` };
   return <li className="approval">
-    <h3>{skill} request in {request?.chat ?? "your WhatsApp group"}</h3>
+    <h3 id={`chat-${id}`}>{skill} request in {request?.chat ?? "your WhatsApp group"}</h3>
     {request ? <>
-      <figure><figcaption className="muted">They wrote {moment(at)}</figcaption><blockquote>{request.text}</blockquote></figure>
+      <figure><figcaption className="muted" id={`chat-${id}-at`}>They wrote {moment(at)}</figcaption><blockquote>{request.text}</blockquote></figure>
       <figure><figcaption className="muted">Kite would reply, for everyone in the group to see</figcaption><blockquote>{request.reply}</blockquote></figure>
     </> : <p>{status === "handoff" ? "Someone answered Kite’s reply. Read it in the group and answer there."
       : "WhatsApp didn’t confirm Kite’s reply. Check the group. Kite won’t send it again."}</p>}
     <div className="inline wrap">
-      {request && <button className="primary" disabled={busy || paused} onClick={() => void run({ type: "sendReply", id }, "Reply sent")}>
-        <Send size={15} aria-hidden/>Send reply</button>}
-      <button className="button" onClick={() => void run({ type: "endConversation", id })}>{request ? "Not relevant" : "Done"}</button>
-      {request && paused && <small>Kite is paused. Resume to send.</small>}
+      {request && <button className="primary" {...about} disabled={sending || paused}
+        onClick={() => void run({ type: "sendReply", id, fingerprint: request.fingerprint }, "Reply sent")}>
+        <Send size={15} aria-hidden/>{sending ? "Sending" : "Send reply"}</button>}
+      <button className="button" {...about} disabled={sending} onClick={() => void run({ type: "endConversation", id })}>{request ? "Not relevant" : "Done"}</button>
+      {request && paused && !sending && <small>Kite is paused. Resume to send.</small>}
     </div>
   </li>;
 }

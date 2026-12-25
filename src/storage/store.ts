@@ -150,6 +150,7 @@ export class Store {
   }
 
   allow(value: Outreach) {
+    if (value.group) value = { ...value, accounts: [...new Set([...value.accounts ?? [], value.group.account])] };
     this.#db.prepare("INSERT OR REPLACE INTO outreach VALUES(1,?)").run(JSON.stringify(value));
   }
 
@@ -158,7 +159,7 @@ export class Store {
       WHERE json_extract(data, '$.status') IN ('open', 'dismissed') AND json_extract(data, '$.at') <= ?`).run(before).changes > 0;
   }
 
-  // Only earlier versions added rows here.
+  // Only earlier versions added rows here, one for each account.
   repliesStopped(id: string) {
     return Boolean(this.#db.prepare("SELECT 1 FROM group_stops WHERE id=?").get(id));
   }
