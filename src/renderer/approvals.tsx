@@ -137,8 +137,8 @@ function Consequence({ items, noun }: { items: OutboxItem[]; noun: Noun }) {
   if (!items.length) return <p>Tick {noun === "answer" ? "an answer" : "an email"} to send it.</p>;
   const free = nextSend(deliveries, Date.now());
   const room = Math.max(0, dailySends - used - queued);
-  const followUps = Math.max(0, ...items.map(item => item.messages.length - 1));
-  return <p>From {account ? <strong>{account}</strong> : "your connected Gmail account"}. {noun === "answer" ? "Sent in the same conversation." : followUps
+  const followUps = Math.max(0, ...items.map(item => item.messages.length - item.sent.length - 1));
+  return <p role="status">From {account ? <strong>{account}</strong> : "your connected Gmail account"}. {noun === "answer" ? "Sent in the same conversation." : followUps
     ? `Then up to ${counted(followUps, "follow-up")}${items.length === 1 ? "" : " each"}. Any answer ends them.` : "No follow-ups."}
     {paused ? " Kite is paused, so approved emails wait until you resume."
       : free !== undefined ? ` The limit of ${dailySends} sends is reached, so the next one can go ${moment(free)}.`
@@ -196,7 +196,7 @@ function Countdown({ until }: { until: number }) {
     return () => window.clearInterval(timer);
   }, []);
   const left = Math.ceil((until - now) / 1000);
-  return <span className="countdown">{left > 0 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left to undo` : "You can still undo"}</span>;
+  return <span className="countdown">{left > 0 && left < 3600 ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left to undo` : "You can still undo"}</span>;
 }
 
 const names = (items: OutboxItem[]) => items.map(item => item.label).join(", ");
