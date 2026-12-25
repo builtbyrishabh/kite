@@ -1,52 +1,45 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Activity as Pulse, ArrowUp, Bookmark, Bot, BriefcaseBusiness, Cable, ChevronDown,
-  ChevronRight, CirclePause, CirclePlay, Compass, House, Inbox as InboxIcon, LoaderCircle, PanelLeft,
-  Plus, RefreshCw, Search, SearchCheck, Settings2, Square, UserRound, X, type LucideIcon,
+  ArrowUp, Bot, BriefcaseBusiness, ChevronDown, ChevronRight, CirclePause, CirclePlay, Handshake, House, LoaderCircle,
+  PanelLeft, RefreshCw, Search, SearchCheck, Square, UserRound, X, type LucideIcon,
 } from "lucide-react";
 import type { Command } from "../core/commands.ts";
-import type { Opportunity, Snapshot } from "../core/model.ts";
+import type { Opportunity } from "../core/model.ts";
 import type { Brief } from "./documents.tsx";
 import { canPrepare } from "../core/freshness.ts";
-import { Activity, Inbox, Jobs, Today } from "./home.tsx";
-import { Discover } from "./discover.tsx";
-import { Detail } from "./opportunity.tsx";
-import { downloadApplication, downloadDocument } from "./resume.ts";
-import { Profile, Searches } from "./profile.tsx";
-import { Connections, Specialists } from "./settings.tsx";
-import { Context, Logo, Row, Sheet, useKite, type Page } from "./ui.tsx";
+import { Today } from "./today.tsx";
+import { ActionsContext, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
+import { unsaved } from "./unsaved.ts";
+import { latest, receive, useData, useSnapshot } from "./workspace.ts";
 import "./style.css";
 
-const nav: [Page, LucideIcon][] = [["Today", House], ["Discover", Compass], ["Inbox", InboxIcon], ["Opportunities", BriefcaseBusiness], ["Saved", Bookmark]];
-const manage: [Page, LucideIcon][] = [["Activity", Pulse], ["Specialists", Bot], ["Connections", Cable]];
+const Clients = lazy(async () => ({ default: (await import("./clients.tsx")).Clients }));
+const ClientPage = lazy(async () => ({ default: (await import("./clients.tsx")).ClientPage }));
+const Jobs = lazy(async () => ({ default: (await import("./jobs.tsx")).Jobs }));
+const Detail = lazy(async () => ({ default: (await import("./opportunity.tsx")).Detail }));
+const Team = lazy(async () => ({ default: (await import("./team.tsx")).Team }));
+const You = lazy(async () => ({ default: (await import("./you.tsx")).You }));
+const FirstRun = lazy(async () => ({ default: (await import("./first-run.tsx")).FirstRun }));
+
+const pages: [Page, LucideIcon][] = [["Today", House], ["Clients", Handshake], ["Jobs", BriefcaseBusiness], ["Team", Bot]];
 
 function Side({ current, collapse }: { current: Page; collapse: () => void }) {
-  const { data, go } = useKite();
-  const badges = data.inbox.filter(x => !x.read).length;
-  function item([name, Icon]: [Page, LucideIcon]) {
-    return <button key={name} onClick={() => go(name)} aria-current={current === name ? "page" : undefined}>
-      <Icon size={17}/>{name}{name === "Inbox" && badges > 0 && <span className="badge">{badges}</span>}
-    </button>;
-  }
+  const { go } = useActions();
+  const name = useData(data => data.settings.profile.name);
+  const unread = useData(data => data.inbox).filter(notice => !notice.read).length;
   return <nav className="side" aria-label="Main">
     <div className="brand"><Logo size={34}/><strong>Kite</strong><div className="spacer"/>
       <button className="icon" title="Collapse sidebar" aria-label="Collapse sidebar" onClick={collapse}><PanelLeft size={16}/></button>
     </div>
-    <div className="nav-list">{nav.map(item)}</div>
-    <div className="search-title">
-      <button className="link" onClick={() => go("Searches")}><span>Searches</span><Settings2 size={14}/></button>
-      <button className="icon" title="New search" aria-label="New search" onClick={() => go("Searches", "add")}><Plus size={15}/></button>
-    </div>
-    <div className="nav-list saved-searches">
-      {data.settings.searches.map((s, i) => <button key={s.id} onClick={() => go("Opportunities", s.id)}>
-        <span className={`dot ${s.enabled ? (["blue", "orange", "purple"][i % 3]) : "off"}`}/><span className="truncate">{s.name}</span>
-      </button>)}
-    </div>
+    <div className="nav-list">{pages.map(([page, Icon]) =>
+      <button key={page} onClick={() => go(page)} aria-current={current === page ? "page" : undefined}>
+        <Icon size={17} aria-hidden/>{page}{page === "Today" && unread > 0 && <span className="badge">{unread}</span>}
+      </button>)}</div>
     <div className="spacer"/>
-    <div className="nav-list">{manage.map(item)}</div>
-    <button className="profile-btn" onClick={() => go("Profile")}><span aria-hidden className="initial">{data.settings.profile.name.slice(0, 1)}</span>
-      <span className="truncate">{data.settings.profile.name}</span><ChevronRight size={14}/></button>
+    <button className="profile-btn" onClick={() => go("You")} aria-current={current === "You" ? "page" : undefined}>
+      <span aria-hidden className="initial">{name.slice(0, 1)}</span>
+      <span className="truncate">{name}</span><ChevronRight size={14} aria-hidden/></button>
   </nav>;
 }
 
@@ -81,8 +74,8 @@ function Top({ page, collapsed, expand, find }: { page: Page; collapsed: boolean
     <button className="icon" onClick={find} title="Find an opportunity (⌘K)" aria-label="Find an opportunity"><Search size={17}/></button>
     {menu && <><button className="curtain" aria-label="Close menu" onClick={() => setMenu(false)}/><div className="menu">
       <button disabled={!available} onClick={() => void toggler()}>{active ? <CirclePause size={16}/> : <CirclePlay size={16}/>}{active ? "Pause scheduled scans" : "Resume scheduled scans"}</button>
-      <button onClick={() => { setMenu(false); go("Searches"); }}><SearchCheck size={16}/>Edit searches</button>
-      <button onClick={() => { setMenu(false); go("Profile"); }}><UserRound size={16}/>Your profile</button>
+      <button onClick={() => { setMenu(false); go("You", "searches"); }}><SearchCheck size={16}/>Edit searches</button>
+      <button onClick={() => { setMenu(false); go("You"); }}><UserRound size={16}/>Your profile</button>
       <button onClick={async () => {
         setMenu(false);
         const response = await window.kite.workspace(!data.demo);
@@ -102,19 +95,23 @@ function Find({ close }: { close: () => void }) {
   </div></Sheet>;
 }
 
+const questions = unsaved<string>();
+
 function Composer({ focus, job }: { focus?: boolean; job?: Opportunity }) {
-  const { chat, data } = useKite();
-  const [text, set] = useState("");
+  const { chat } = useActions();
+  const busy = useData(data => data.busy);
+  const key = job?.id ?? "";
+  const text = questions.useHeld(key) ?? "";
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (data.busy || !text.trim()) return;
-    chat(text); set("");
+    if (busy || !text.trim()) return;
+    chat(text); questions.hold(key, undefined);
   }
   return <form className="ask" onSubmit={submit}>
     <button type="button" aria-label="Open recruiter" className="icon" onClick={() => chat()}><Logo size={25}/></button>
-    <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => set(e.target.value)} placeholder={job ? `Ask about ${job.company} or request a CV…` : "Ask about a role or request a cover letter…"} />
+    <input autoFocus={focus} aria-label="Ask Kite" maxLength={2000} value={text} onChange={e => questions.hold(key, e.target.value || undefined)} placeholder={job ? `Ask about ${job.company} or request a CV…` : "Ask about a role or request a cover letter…"} />
     {!focus && <button type="button" className="key" onClick={() => chat()}>⌘ J</button>}
-    <button type="submit" className="send" aria-label="Send question" disabled={!text.trim() || !!data.busy}><ArrowUp size={18}/></button>
+    <button type="submit" className="send" aria-label="Send question" disabled={!text.trim() || !!busy}><ArrowUp size={18}/></button>
   </form>;
 }
 
@@ -139,7 +136,7 @@ function Conversation({ close, job, prepare }: {
           <div className="advisor"><Logo size={23}/><div className="stack">
             <p>{c.answer}</p>
             {next && next.tab !== "contact" && <button className="button self" disabled={!!data.busy}
-              onClick={() => go("Discover", next.tab)}>
+              onClick={() => go("You", next.tab)}>
               {{ jobs: "Find openings", clients: "Find client briefs", reddit: "Review Reddit", sources: "Manage sources", agent: "Bring in results" }[next.tab]}
               <ChevronRight size={15}/>
             </button>}
@@ -163,16 +160,25 @@ function Conversation({ close, job, prepare }: {
   </Sheet>;
 }
 
+type Place = { page: Page; view?: string; client?: string; job?: { id: string; tab?: JobTab; brief?: Brief }; from?: Place };
+
+function Toast({ className, text, dismiss }: { className: string; text: string; dismiss: () => void }) {
+  return <div className={className}>{text}<button className="icon" aria-label="Dismiss" onClick={dismiss}><X size={14}/></button></div>;
+}
+
+function Failed() {
+  return <div className="empty"><p>Kite couldn’t open the workspace.</p><button className="button" onClick={() => location.reload()}>Reload</button></div>;
+}
+
 function App() {
-  const [data, update] = useState<Snapshot>();
-  const [page, setPage] = useState<Page>("Today");
-  const [filter, setFilter] = useState<string>();
-  const [target, setTarget] = useState<{ id: string; tab?: "Application" | "Contact"; brief?: Brief }>();
+  const data = useSnapshot();
+  const [place, move] = useState<Place>({ page: "Today" });
   const [modal, setModal] = useState<"find" | "chat">();
   const [collapsed, setCollapsed] = useState(false);
   const [notice, setNotice] = useState<{ text: string; error: boolean }>();
   const [failure, setFailure] = useState(false);
-  const main = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLElement>(null);
+  const shown = useRef(place);
   const timer = useRef<number | undefined>(undefined);
   const toast = useCallback((text: string, error = false) => {
     window.clearTimeout(timer.current);
@@ -185,16 +191,17 @@ function App() {
       const current = ++version;
       try {
         const next = await window.kite.snapshot();
-        if (version === current) { update(next); setFailure(false); }
+        if (version === current) { receive(next); setFailure(false); }
       } catch { setFailure(true); }
     }
     const off = window.kite.onChange(() => void refresh());
     void refresh();
     return () => { version++; off(); };
   }, []);
+  const configured = !!data?.configured;
   useEffect(() => {
+    if (!configured) return;
     function shortcuts(event: KeyboardEvent) {
-      if (!data?.configured) return;
       const key = event.key.toLowerCase();
       if ((event.metaKey || event.ctrlKey) && (key === "j" || key === "k")) {
         event.preventDefault(); setModal(key === "j" ? "chat" : "find");
@@ -202,61 +209,90 @@ function App() {
     }
     document.addEventListener("keydown", shortcuts);
     return () => document.removeEventListener("keydown", shortcuts);
-  }, [data?.configured]);
-  useEffect(() => { main.current?.scrollTo({ top: 0 }); }, [page, target, filter]);
+  }, [configured]);
+  useEffect(() => {
+    const previous = shown.current;
+    if (previous === place || !main.current) return;
+    shown.current = place;
+    main.current.scrollTo({ top: 0 });
+    // A tab keeps the focus. A new page, or a control that is gone, hands it to the heading.
+    const moved = previous.page !== place.page || previous.client !== place.client || previous.job !== place.job;
+    const heading = main.current.querySelector("h1");
+    if (!heading || !moved && document.activeElement !== document.body) return;
+    heading.tabIndex = -1;
+    heading.focus();
+  }, [place]);
 
-  if (failure) return <div className="empty"><p>Kite couldn’t open the workspace.</p><button className="button" onClick={() => location.reload()}>Reload</button></div>;
+  const actions = useMemo<Actions>(() => {
+    // Keep the page on screen until the code for the next one is ready.
+    const navigate = (next: (current: Place) => Place) => { setModal(undefined); startTransition(() => move(next)); };
+    const open = (current: Place, next: Pick<Place, "client" | "job">): Place =>
+      ({ page: current.page, view: current.view, ...next, from: next.job?.id && next.job.id === current.job?.id ? current.from : current });
+    async function run(command: Command, success?: string) {
+      try {
+        const result = await window.kite.act(command);
+        if (result.error) { toast(result.error, true); return; }
+        if (command.type === "addOpening" && result.openingId) {
+          const id = result.openingId;
+          navigate(current => open(current, { job: { id, tab: "Application" } }));
+        }
+        if (command.type === "applicationFiles" || command.type === "downloadMaterials") {
+          if (!result.documents) throw new Error("Missing application files");
+          const { downloadApplication, downloadDocument } = await import("./resume.ts");
+          if (result.documents.length === 1) downloadDocument(result.documents[0]);
+          else await downloadApplication(result.documents, latest().jobs.find(job => job.id === command.id)?.company ?? "Application",
+            command.type === "downloadMaterials" && command.letterFirst);
+        }
+        if (success) toast(success);
+        return result;
+      } catch { toast("Kite couldn’t complete this action.", true); }
+    }
+    return {
+      run, toast,
+      go: (page, view) => navigate(() => ({ page, view })),
+      show: (job, tab) => navigate(current => open(current, { job: { id: job.id, tab } })),
+      openClient: client => navigate(current => open(current, { client })),
+      chat(question) {
+        setModal("chat");
+        if (question?.trim()) void run({ type: "chat", question, id: shown.current.job?.id });
+      },
+    };
+  }, [toast]);
+
+  if (failure) return <Failed/>;
   if (!data) return <div className="empty"><Logo/>Opening Kite…</div>;
-  async function run(command: Command, success?: string) {
-    try {
-      const result = await window.kite.act(command);
-      if (result.error) { toast(result.error, true); return false; }
-      if (command.type === "addOpening" && result.openingId) {
-        setTarget({ id: result.openingId, tab: "Application" });
-      }
-      if (command.type === "applicationFiles" || command.type === "downloadMaterials") {
-        if (!result.documents) throw new Error("Missing application files");
-        if (result.documents.length === 1) downloadDocument(result.documents[0]);
-        else await downloadApplication(result.documents, data?.jobs.find(j => j.id === command.id)?.company ?? "Application",
-          command.type === "downloadMaterials" && command.letterFirst);
-      }
-      if (success) toast(success);
-      return true;
-    } catch { toast("Kite couldn’t complete this action.", true); return false; }
+  const back = () => startTransition(() => move(current => current.from ?? { page: current.page, view: current.view }));
+  const { page, view } = place;
+  const job = data.jobs.find(row => row.id === place.job?.id);
+  const client = data.prospects.find(row => row.id === place.client);
+  function content() {
+    if (job && place.job) return <Detail key={JSON.stringify(place.job)} job={job} back={back} initialTab={place.job.tab} brief={place.job.brief}/>;
+    if (client) return <ClientPage key={client.id} prospect={client} back={back}/>;
+    switch (page) {
+      case "Today": return <Today/>;
+      case "Clients": return <Clients/>;
+      case "Jobs": return <Jobs key={view} initial={view}/>;
+      case "Team": return <Team view={view}/>;
+      case "You": return <You view={view}/>;
+    }
   }
-  function go(next: Page, search?: string) {
-    setModal(undefined); setTarget(undefined); setPage(next); setFilter(search);
-  }
-  function show(job: Opportunity, tab?: "Application" | "Contact") { setTarget({ id: job.id, tab }); }
-  function chat(question?: string) {
-    setModal("chat");
-    if (question?.trim()) void run({ type: "chat", question, id: target?.id });
-  }
-  const job = data.jobs.find(j => j.id === target?.id);
-  const content = {
-    Today: <Today/>, Inbox: <Inbox/>, Saved: <Jobs key="saved" saved/>,
-    Discover: <Discover tab={filter}/>,
-    Opportunities: <Jobs key={filter ?? "open"} initial={filter} saved={false}/>,
-    Searches: <Searches key={filter ?? "search"} initial={filter}/>, Activity: <Activity/>,
-    Specialists: <Specialists/>, Connections: <Connections/>, Profile: <Profile/>,
-  }[page];
-  return <Context.Provider value={{ data, run, go, show, toast, chat, error: notice?.error ? notice.text : undefined }}>
-    {data.configured ? <div className="desktop">
+  return <ActionsContext value={actions}><Problem value={notice?.error ? notice.text : undefined}>
+    {configured ? <div className="desktop">
       {!collapsed && <Side current={page} collapse={() => setCollapsed(true)}/>}
       <div className="workspace">
         <Top page={page} collapsed={collapsed} expand={() => setCollapsed(false)} find={() => setModal("find")}/>
-        <main ref={main}><div className="content">
-          {job && target ? <Detail key={JSON.stringify(target)} job={job} back={() => setTarget(undefined)} initialTab={target.tab} brief={target.brief}/> : content}
-        </div></main>
-        {(["Today", "Opportunities", "Saved", "Inbox"].includes(page) || job) &&
+        <main ref={main}><div className="content"><Suspense>{content()}</Suspense></div></main>
+        {(page !== "Team" && page !== "You" || job) &&
           <footer><div className="content"><Composer job={job}/></div></footer>}
       </div>
       {modal === "find" && <Find close={() => setModal(undefined)}/>}
       {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job} prepare={(id, brief) => {
-        setModal(undefined); setTarget({ id, tab: "Application", brief });
+        setModal(undefined);
+        startTransition(() => move(current => ({ ...current, job: { id, tab: "Application", brief }, from: current.job ? current.from : current })));
       }}/>}
-    </div> : <Profile first/>}
-    {notice && <div className={`toast ${notice.error ? "error" : ""}`} role={notice.error ? "alert" : "status"}>{notice.text}<button className="icon" aria-label="Dismiss" onClick={() => setNotice(undefined)}><X size={14}/></button></div>}
-  </Context.Provider>;
+    </div> : <Suspense><FirstRun/></Suspense>}
+    <div role="status">{notice && !notice.error && <Toast className="toast" text={notice.text} dismiss={() => setNotice(undefined)}/>}</div>
+    <div role="alert">{notice?.error && <Toast className="toast error" text={notice.text} dismiss={() => setNotice(undefined)}/>}</div>
+  </Problem></ActionsContext>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);

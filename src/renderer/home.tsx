@@ -123,7 +123,7 @@ function EmptyShortlist({ checking }: { checking: boolean }) {
   if (off || !settings.searches.some(search => search.enabled)) {
     return <Empty title={off ? "Scout is off" : "All searches are paused"}
       copy={off ? "Enable Scout to check your sources." : "Enable a search to start finding openings."}>
-      <button className="primary" onClick={() => go(off ? "Specialists" : "Searches")}>{off ? "Open Specialists" : "Edit searches"}</button>
+      <button className="primary" onClick={() => go(off ? "Team" : "You", off ? "scout" : "searches")}>{off ? "Open Team" : "Edit searches"}</button>
     </Empty>;
   }
   const reason = latest && Object.entries(latest.excluded).sort((a, b) => b[1] - a[1])[0];
@@ -134,10 +134,10 @@ function EmptyShortlist({ checking }: { checking: boolean }) {
     reason ? mainExclusion(reason) :
       "Try a keyword search or follow an employer board with your current filters.";
   return <Empty title={busy || "No strong matches yet"} copy={copy}>
-    <button className="button" onClick={() => go("Searches")}>Edit searches</button>
-    {latest && <button className="button" onClick={() => go("Activity")}>See scan details</button>}
+    <button className="button" onClick={() => go("You", "searches")}>Edit searches</button>
+    {latest && <button className="button" onClick={() => go("Team", "log")}>See scan details</button>}
     {retry ? <button className="primary" disabled={!!busy} onClick={() => void run({ type: "scan" })}>Search now</button>
-      : <button className="primary" onClick={() => go("Discover", "sources")}>Try more sources</button>}
+      : <button className="primary" onClick={() => go("You", "sources")}>Try more sources</button>}
   </Empty>;
 }
 
@@ -170,33 +170,33 @@ export function Today() {
       <div className="dateline"><Weather size={16}/>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</div>
       <h1>{greeting}, {first}.</h1><p>{banner}</p>
     </div>
-    {!!data.discovery.community?.leads.length && <button className="scan-note community-link" onClick={() => go("Discover", "reddit")}>
+    {!!data.discovery.community?.leads.length && <button className="scan-note community-link" onClick={() => go("You", "reddit")}>
       Review {data.discovery.community.leads.length} recent Reddit {data.discovery.community.leads.length === 1 ? "request" : "requests"} matching your searches<ArrowRight size={14}/>
     </button>}
-    {data.discovery.community?.channels.some(c => c.error) && <button className="attention" onClick={() => go("Discover", "reddit")}>
+    {data.discovery.community?.channels.some(c => c.error) && <button className="attention" onClick={() => go("You", "reddit")}>
       <TriangleAlert size={16}/>Some communities didn’t refresh. Check Reddit access.<ArrowRight size={15}/>
     </button>}
     {data.outreach.conversations.some(c => c.status === "handoff" || c.status === "unknown") &&
-      <button className="attention" onClick={() => go("Connections")}><TriangleAlert size={16}/>Check WhatsApp conversations awaiting you<ArrowRight size={15}/></button>}
-    {latest?.sources.some(s => s.failed) && <button className="attention" onClick={() => go("Activity")}><TriangleAlert size={16}/> Some boards didn’t refresh. See the scan details.<ArrowRight size={15}/></button>}
-    {!busy && !!paused.length && <button className="attention" onClick={() => paused.length === 1 ? show(paused[0]!, "Application") : go("Opportunities", "drafts")}>
+      <button className="attention" onClick={() => go("You", "accounts")}><TriangleAlert size={16}/>Check WhatsApp conversations awaiting you<ArrowRight size={15}/></button>}
+    {latest?.sources.some(s => s.failed) && <button className="attention" onClick={() => go("Team", "log")}><TriangleAlert size={16}/> Some boards didn’t refresh. See the scan details.<ArrowRight size={15}/></button>}
+    {!busy && !!paused.length && <button className="attention" onClick={() => paused.length === 1 ? show(paused[0]!, "Application") : go("Jobs", "drafts")}>
       <TriangleAlert size={16}/>{paused.length === 1 ? "Resume your application for " + paused[0]!.company : paused.length + " applications need your input"}<ArrowRight size={15}/>
     </button>}
-    {!!tasks.length && <Section title="Follow-ups" count={tasks.length} action={<More label="View pipeline" onClick={() => go("Opportunities", "pipeline")}/>}>
+    {!!tasks.length && <Section title="Follow-ups" count={tasks.length} action={<More label="View pipeline" onClick={() => go("Jobs", "pipeline")}/>}>
       <div className="list">{tasks.slice(0, 3).map(job => {
         const label = job.stage === "screening" ? "Review screening" : job.stage === "offer" ? "Review offer" : job.stage === "reply" ? "Review reply" : job.stage === "interview" ? "Prepare" : "Follow up";
         return <Row key={job.id} job={job} label={label} action={() => show(job, followUpDue(job, Date.now()) ? "Contact" : undefined)} subtitle={`${job.title} · ${stageLabel[job.stage]} ${since(job.stageAt)}`}/>;
       })}</div>
     </Section>}
-    <Section title="Top matches" count={best.length} action={<div className="inline"><AddOpening/><More onClick={() => go("Opportunities", "strong")}/></div>}>
+    <Section title="Top matches" count={best.length} action={<div className="inline"><AddOpening/><More onClick={() => go("Jobs", "strong")}/></div>}>
       {best.length ? <div className={`cards count-${Math.min(best.length, 3)}`}>{best.slice(0, 3).map(job => <Card job={job} key={job.id}/>)}</div>
         : <EmptyShortlist checking={!!questions.length}/>}
     </Section>
-    {!!questions.length && <Section title="Worth checking" count={questions.length} action={<More onClick={() => go("Opportunities", "check")}/>}>
+    {!!questions.length && <Section title="Worth checking" count={questions.length} action={<More onClick={() => go("Jobs", "check")}/>}>
       <div className="list">{questions.sort((a, b) => Number(hasWork(b)) - Number(hasWork(a))).slice(0, 3).map(j => <Row key={j.id} job={j}
         subtitle={`${j.title} · ${j.matches[0]?.concerns[0]}`} label={hasWork(j) ? draftLabel(j) : "See details"} action={() => show(j, draftTab(j))}/>)}</div>
     </Section>}
-    {latest && <button className="scan-note" onClick={() => go("Activity")}>
+    {latest && <button className="scan-note" onClick={() => go("Team", "log")}>
       {latest.total} listings checked {since(latest.at)}. {nextScan ? `Next scan ${date(nextScan)}.` : "Scheduled scans are paused."} <ArrowRight size={14}/>
     </button>}
   </>;
@@ -241,31 +241,31 @@ export function TrackApplication({ close, saved, channel }: {
   </Sheet>;
 }
 
-export function Jobs({ saved, initial }: { saved: boolean; initial?: string }) {
+export function Jobs({ initial }: { initial?: string }) {
   const { data, go, show } = useKite();
   const [tracking, setTracking] = useState(false);
   const [filter, setFilter] = useState(initial ?? "all");
   const [stage, setStage] = useState("");
   const [query, setQuery] = useState("");
-  const all = data.jobs.filter(j => !saved || j.saved);
   const tabs = [
-    ["all", "All"], ["strong", "Strong"], ["check", "Worth checking"], ["drafts", "Drafts"], ["pipeline", "Pipeline"], ["closed", "Dismissed"],
+    ["all", "All"], ["strong", "Strong"], ["check", "Worth checking"], ["saved", "Saved"], ["drafts", "Drafts"], ["pipeline", "Pipeline"], ["closed", "Dismissed"],
   ] as const;
-  const rows = all.filter(job => {
+  const rows = data.jobs.filter(job => {
     if (!`${job.company} ${job.title} ${job.location} ${job.matches.flatMap(m => m.skills).join(" ")}`.toLowerCase().includes(query.toLowerCase())) return false;
     if (filter === "closed") return job.stage === "closed";
+    if (filter === "saved") return job.saved;
     if (job.stage === "closed") return false;
     if (filter === "pipeline") return stage ? job.stage === stage : job.stage !== "new" || hasWork(job);
     if (filter === "drafts") return hasWork(job);
-    if (filter === "all") return saved || current(job) || job.stage !== "new" || job.saved || hasWork(job) || job.source.id === "manual-opening";
+    if (filter === "all") return current(job) || job.stage !== "new" || job.saved || hasWork(job) || job.source.id === "manual-opening";
     return current(job) && (filter === job.matches[0]?.bucket || job.matches.some(m => m.searchId === filter));
   });
   if (filter === "pipeline") rows.sort((a, b) => b.stageAt - a.stageAt);
   if (filter === "drafts") rows.sort((a, b) => Number(!!b.hold) - Number(!!a.hold));
   return <>
-    <Heading title={saved ? "Saved" : "Opportunities"} copy={saved ? "Openings you bookmarked for later." : "Track applications and client work through to payment."}>
-      <label className="filter-input"><Magnifier size={16}/><input aria-label="Filter opportunities" placeholder="Company, skill or title" value={query} onChange={e => setQuery(e.target.value)}/></label>
-      {!saved && <AddOpening/>}
+    <Heading title="Jobs" copy="Openings that fit your searches, and every application you track.">
+      <label className="filter-input"><Magnifier size={16}/><input aria-label="Filter jobs" placeholder="Company, skill or title" value={query} onChange={e => setQuery(e.target.value)}/></label>
+      <AddOpening/>
     </Heading>
     <div className="tabs">{tabs.map(([value, label]) => <button key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div>
     {tracking && <TrackApplication close={() => setTracking(false)} saved={() => { setQuery(""); setStage(""); setFilter("pipeline"); setTracking(false); }}/>}
@@ -275,7 +275,7 @@ export function Jobs({ saved, initial }: { saved: boolean; initial?: string }) {
           <option value="">All stages</option>
           {Object.entries(stageLabel).map(([key, label]) => key === "new" || key === "closed" ? null : <option key={key} value={key}>{label}</option>)}
         </select>
-        {!saved && <button className="button" onClick={() => setTracking(true)}>Track an application</button>}
+        <button className="button" onClick={() => setTracking(true)}>Track an application</button>
       </div>}>
       {rows.length ? <div className="list">{rows.map(job => <div className="row-wrap" key={job.id}>
         <Row job={job} label={filter === "drafts" && job.stage === "new" ? draftLabel(job) : undefined}
@@ -283,8 +283,8 @@ export function Jobs({ saved, initial }: { saved: boolean; initial?: string }) {
       </div>)}</div>
         : filter === "pipeline" && stage ? <Empty title="No matching records" copy="Try another stage or clear the company search.">
           <button className="button" onClick={() => { setStage(""); setQuery(""); }}>Clear filters</button>
-        </Empty> : <Empty title="No openings here" copy={saved ? "Bookmark a role on the Today page to keep it here." : "Try another filter or refine your searches."}>
-          <button className="button" onClick={() => go(saved ? "Today" : "Searches")}>{saved ? "Go to Today" : "Edit searches"}</button>
+        </Empty> : <Empty title="No openings here" copy={filter === "saved" ? "Bookmark a role to keep it here." : "Try another filter or refine your searches."}>
+          <button className="button" onClick={() => go("You", "searches")}>Edit searches</button>
         </Empty>}
     </Section>
   </>;
@@ -293,7 +293,7 @@ export function Jobs({ saved, initial }: { saved: boolean; initial?: string }) {
 export function Inbox() {
   const { data, run, show, go } = useKite();
   return <>
-    <Heading title="Inbox" copy="Your shortlists and alerts, kept on this device."><button className="button" onClick={() => go("Connections")}>Notifications</button></Heading>
+    <Heading title="Inbox" copy="Your shortlists and alerts, kept on this device."><button className="button" onClick={() => go("You", "accounts")}>Notifications</button></Heading>
     {!data.inbox.length && <Empty title="Nothing new yet" copy="You’ll see a digest when a new opening clears your filters."/>}
     {data.inbox.map(item => <section key={item.id} className="panel notice">
       <div className="inline"><h2>{item.title}</h2>{!item.read && <span className="state good">New</span>}<span className="spacer"/><Time at={item.at}/></div>

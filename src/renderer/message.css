@@ -1,0 +1,21 @@
+.sequence { gap: 14px; }
+.recipient { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; font-size: 13px; }
+.recipient dt { color: var(--muted); }
+.recipient dd { margin: 0; }
+.recipient .link { padding: 0; margin-left: 4px; }
+.mail { border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
+.mail-subject { font-weight: 600; margin-bottom: 8px; }
+.mail-subject .muted { font-size: 13px; margin-right: 5px; }
+.mail-body { white-space: pre-wrap; line-height: 1.65; max-width: 76ch; }
+.mail > small { display: block; margin-top: 10px; }
+.mail details { border-top: 1px solid var(--rule); margin-top: 13px; padding-top: 12px; font-size: 13.5px; }
+.mail details p:first-of-type { margin-top: 9px; }
+.mail-field { field-sizing: content; min-height: 8lh; max-height: 60vh; }
+.mail-edit fieldset .mail-field { min-height: 5lh; }
+.mail-edit .days { flex-direction: row; align-items: center; gap: 9px; }
+.mail-edit .days input { width: 74px; padding-block: 7px; }
+.check-result { display: flex; gap: 10px; padding: 11px 14px; border-radius: 9px; background: #fff5e3; color: #6f4711; font-size: 13px; }
+.check-result svg { margin-top: 1px; }
+.check-result .stack { gap: 7px; }
+.check-result.passed { background: #f4fbf8; color: var(--green); }
+.check-result details p { margin-top: 5px; color: var(--ink); }

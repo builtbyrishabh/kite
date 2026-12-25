@@ -6,10 +6,14 @@ import { readResume } from "./resume.ts";
 
 const icons = { scout: Telescope, researcher: ScanSearch, recruiter: Bot, writer: FilePenLine, cv: FileUser, reviewer: ShieldCheck };
 
-export function Specialists() {
+function isRole(value: string | undefined): value is Role {
+  return value !== undefined && Object.hasOwn(roles, value);
+}
+
+export function Specialists({ initial }: { initial?: string }) {
   const { data, run, go } = useKite();
   const settings = data.settings;
-  const [role, choose] = useState<Role>("scout");
+  const [role, choose] = useState<Role>(isRole(initial) ? initial : "scout");
   const spec = roles[role];
   const agent = settings.agents[role];
   const writing = role === "writer" || role === "reviewer";
@@ -33,7 +37,7 @@ export function Specialists() {
   }
   return <>
     <Heading title="Specialists" copy="Give each role its own instructions, skills and access.">
-      <button className="button" onClick={() => go("Connections")}>Connections</button>
+      <button className="button" onClick={() => go("You", "accounts")}>Connections</button>
     </Heading>
     <div className="specialist-layout">
       <div className="roles">
@@ -98,7 +102,7 @@ export function Connections() {
   }
   return <div className="narrow">
     <Heading title="Connections" copy="Control which local accounts and notifications Kite can use."/>
-    <div className="list"><button className="job-row" onClick={() => go("Discover", "sources")}>
+    <div className="list"><button className="job-row" onClick={() => go("You", "sources")}>
       <Telescope size={22}/><span className="grow"><strong>Job and client sources</strong>
         <span className="secondary">Employer boards, Reddit and public web search</span></span>
       <span className="mini-action">Manage sources</span></button></div>
@@ -214,7 +218,7 @@ function OutreachSettings() {
         <button className="button self" disabled={busy}>Save publishing permissions</button>
       </form>}
       <small>Email and LinkedIn share a writing budget of {settings.dailyDrafts} attempts per day. Both require automatic writing and review with confirmed examples.</small>
-      <button className="link self" onClick={() => go("Specialists")}>Manage writing budget</button>
+      <button className="link self" onClick={() => go("Team", "writer")}>Manage writing budget</button>
       {outreach.conversations.map(c => <div className="audit-line" key={c.id}>{c.skill} · {date(c.at)}<span>{c.status}</span>
         {c.status !== "stopped" && <button className="link" disabled={busy} onClick={() => void run({ type: "endConversation", id: c.id })}>Stop replies</button>}</div>)}
     </div>

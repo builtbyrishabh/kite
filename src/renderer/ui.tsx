@@ -1,28 +1,36 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, use, useEffect, useRef, type ReactNode } from "react";
 import { ArrowRight, Bookmark, ChartNoAxesColumnIncreasing, ChevronRight, Clock3, X } from "lucide-react";
-import type { API, Command } from "../core/commands.ts";
+import type { ActionResult, API, Command } from "../core/commands.ts";
 import type { Opportunity, Snapshot, Stage } from "../core/model.ts";
 import { stale } from "../core/freshness.ts";
+import { useData } from "./workspace.ts";
 import kite from "./assets/kite.svg";
 
 declare global { interface Window { kite: API } }
 
-export type Page = "Today" | "Discover" | "Inbox" | "Opportunities" | "Saved" | "Searches" | "Activity" | "Specialists" | "Connections" | "Profile";
-export type Desk = {
-  data: Snapshot;
-  run: (command: Command, success?: string) => Promise<boolean>;
-  go: (page: Page, search?: string) => void;
-  show: (job: Opportunity, tab?: "Application" | "Contact") => void;
+export type Page = "Today" | "Clients" | "Jobs" | "Team" | "You";
+export type JobTab = "Application" | "Contact";
+// These never change, so a component that only acts is not drawn again with every snapshot.
+export type Actions = {
+  run: (command: Command, success?: string) => Promise<ActionResult | undefined>; // Undefined when it failed
+  go: (page: Page, view?: string) => void; // The view is a filter or a tab of that page
+  show: (job: Opportunity, tab?: JobTab) => void;
+  openClient: (id: string) => void;
   toast: (text: string, error?: boolean) => void;
-  error?: string;
   chat: (question?: string) => void;
 };
-export const Context = createContext<Desk | null>(null);
-export function useKite() {
-  const value = useContext(Context);
-  if (!value) throw new Error("Missing workspace.");
-  return value;
+export const ActionsContext = createContext<Actions | null>(null);
+export function useActions() {
+  const actions = use(ActionsContext);
+  if (!actions) throw new Error("Missing workspace.");
+  return actions;
 }
+const whole = (data: Snapshot) => data;
+// Follows every change. In a list, take the row as a prop and use useActions instead.
+export function useKite() {
+  return { ...useActions(), data: useData(whole) };
+}
+export const Problem = createContext<string | undefined>(undefined);
 
 export const stageLabel: Record<Stage, string> = {
   new: "New", applied: "Applied", pitch: "Pitch sent", network: "Talent network", screening: "Screening",
@@ -31,6 +39,9 @@ export const stageLabel: Record<Stage, string> = {
 };
 export function date(when: number) {
   return new Date(when).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+export function time(when: number) {
+  return new Date(when).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 export function since(when: number) {
   const minutes = Math.floor((Date.now() - when) / 60_000);
@@ -88,7 +99,7 @@ export function Empty({ title, copy, children }: { title: string; copy: string; 
   return <div className="empty"><Logo size={37}/><h3>{title}</h3><p>{copy}</p>{children}</div>;
 }
 export function Sheet({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
-  const { error } = useKite();
+  const error = use(Problem);
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;

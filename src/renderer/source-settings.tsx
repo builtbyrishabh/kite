@@ -33,7 +33,7 @@ export function FollowBoard({ url, close }: { url?: string; close: () => void })
       "Following " + board.company);
     if (!saved) { setSaving(false); return; }
     close();
-    go("Discover", canScan ? undefined : "sources");
+    if (canScan) go("Jobs"); else go("You", "sources");
     if (canScan) await run({ type: "scan" });
   }
   return <Sheet title="Follow an employer board" close={close}>
@@ -115,7 +115,7 @@ function Communities() {
       <div className="inline wrap">
         <button className="button" disabled={!changed || !!data.busy}>Save communities</button>
         {discovery.reddit === "configured" && settings.communities.length > 0 && !changed &&
-          <button className="link" type="button" onClick={() => go("Discover", "reddit")}>Review Reddit leads</button>}
+          <button className="link" type="button" onClick={() => go("You", "reddit")}>Review Reddit leads</button>}
       </div>
     </form>
     <p className="footnote">{demo ? "The sample has posts for r/forhire and r/remotejobs." :
