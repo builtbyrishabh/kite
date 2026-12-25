@@ -232,7 +232,7 @@ test("every local rule holds a company before a specialist spends anything", asy
 const billing = "I wrote a billing export for accountants who closed their books on paper.";
 for (const [name, change] of Object.entries({
   "a link": { bodies: [`${search} See https://quill.example. Would a demo help?`] },
-  "a bare domain": { bodies: [`${search} See quill.example. Would a demo help?`] },
+  "a bare domain": { bodies: [`${search} See quill.example.org. Would a demo help?`] },
   "a phone number": { bodies: [`${search} Call +1 555 123 4567. Would a demo help?`] },
   "a second example": { bodies: [`${search} Accountants who closed their books on paper know me. Would a demo help?`] },
   "an invented number": { bodies: [`${search} It saved 40% of their time. Would a demo help?`] },
@@ -242,7 +242,7 @@ for (const [name, change] of Object.entries({
   "too many words": { bodies: [`${search} ${"so ".repeat(70)} Would a demo help?`] },
   "a long follow-up": { bodies: [pitch.bodies[0], "so ".repeat(46)] },
   "a long last follow-up": { bodies: [...pitch.bodies, "so ".repeat(46)] },
-  "a link in the subject": { subject: "See quill.example" },
+  "a link in the subject": { subject: "See quill.example.org" },
 })) test(`${name} gets one rewrite and is then held`, async t => {
   const f = setup(t, { settings: ({ profile }) => { profile.evidence = [search, billing]; } });
   f.specialists.pitch = () => ({ ...pitch, ...change });
