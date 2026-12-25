@@ -90,6 +90,20 @@ The sample database is `sample.sqlite`. Personal data lives in `kite.sqlite`. OS
 
 The [source session](../src/core/source-session.ts) holds Reddit matches, explicit web and team searches and unsaved agent results in process memory for up to an hour. Replacement, relevant settings changes, connection changes and closing the workspace can clear them sooner. The store has no table for them. Saving a board, confirmed contact or opening is an explicit transition into SQLite. A copied prompt also exists in the system clipboard, and browser searches may remain in browser history.
 
+## Build and package
+
+`pnpm package` builds the app for this computer under `release/`. On macOS it gets an ad-hoc signature, without an Apple Developer ID or notarization. Its signing settings let Electron load its bundled framework without a shared Apple team identifier. Playwright cannot attach to this build.
+
+[Desktop CI](../.github/workflows/desktop.yml) checks types, tests and builds on Linux and macOS. The macOS job also runs the desktop tests, on pull requests and on main. On main it then runs them against the packaged app, seals exactly that app and uploads it as a macOS arm64 zip for 14 days. To do the same on your Mac:
+
+```sh
+pnpm build && node tools/package.ts --inspectable
+app="release/Kite-darwin-arm64/Kite.app"
+KITE_TEST_APP="$PWD/$app/Contents/MacOS/Kite" pnpm e2e
+pnpm exec electron-fuses write --app "$app" EnableNodeCliInspectArguments=off
+codesign --sign - --force --deep --preserve-metadata=entitlements,requirements,flags,runtime "$app"
+```
+
 ## Review another piece of work
 
 The same [review function](../src/core/review.ts) powers a CLI. Supply a JSON object with a task, proposed work and evidence via stdin. Only use material you intend to send to the selected subscription.
