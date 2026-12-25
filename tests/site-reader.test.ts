@@ -76,13 +76,13 @@ test("an old imprint with table layout, unclosed tags and http links stays reada
   });
 });
 
-test("an about page built from bare spans keeps the published address whole", async () => {
+test("an about page built from bare spans never joins or splits an address", async () => {
   assert.deepEqual(await read('<title>About</title><div id="root"><div><span>Email</span><span>studio@example.org</span><span>Elmford</span></div>'
-    + "<p>We are <!-- -->4<!-- --> people.</p><a href=/team><span>Meet</span> <span>the team</span></a></div><script>window.x={\"a\":\"</div>\"}</script>"), {
+    + "<p>Write to <b>team@example.org</b>.</p><p>We are <!-- -->4<!-- --> people.</p><a href=/team><span>Meet</span> <span>the team</span></a></div><script>window.x={\"a\":\"</div>\"}</script>"), {
     url: home,
     title: "About",
-    text: "Emailstudio@example.orgElmford\nWe are 4 people.\nMeet the team",
-    emails: ["studio@example.org"],
+    text: "Emailstudio@example.orgElmford\nWrite to team@example.org.\nWe are 4 people.\nMeet the team",
+    emails: ["team@example.org"],
     links: [{ text: "Meet the team", url: "https://example.org/team" }],
   });
 });
@@ -117,7 +117,7 @@ test("malformed markup never turns comments, code or attributes into text", asyn
     ["a<svg/>b", "ab"],
     ["a<noscript><p>b</noscript>c", "ac"],
     ["a<iframe><p>b</p></iframe>c", "ac"],
-    ["<frameset><frame src=x><noframes><body><p>a</p></body></noframes></frameset>", ""],
+    ["a<noframes><body><p>b</p></body></noframes>c", "ac"],
     ["a<title>b</title>c", "ac"],
     ["<p>a<p>b</b></i>c</div>d", "a\nbcd"],
     ["<ul><li>a<li>b</ul>c", "a\nb\nc"],
@@ -125,8 +125,7 @@ test("malformed markup never turns comments, code or attributes into text", asyn
     ["<select><option>a<option>b</select>", "a\nb"],
     ["&lt;b&gt; &#60;i&#62; &amp;amp; &unknown; &copy 2026", "<b> <i> &amp; &unknown; © 2026"],
     ["  a \r\n\t b&nbsp;&nbsp; c<br><br> <br>d  ", "a b c\nd"],
-    ["Web&shy;ent\u200bwick<wbr>lung", "Webentwicklung"],
-    ["", ""],
+    ["Web&shy;ent\u200bwi\u2060c\ufeffk<wbr>lung", "Webentwicklung"],
   ] as const) assert.equal(await text(body), expected, body);
   const page = await read("<svg><title>a</title></svg><title></title><title>b</title>c<title>d</title>");
   assert.deepEqual([page.title, page.text], ["b", "c"]);
@@ -149,36 +148,87 @@ test("hidden elements stay hidden until they end, also in malformed markup", asy
     ["a<div hidden><script></div></script>b</div>c", "ac"],
     ["a<div hidden><!-- </div> -->b</div>c", "ac"],
     ["a<div hidden>b", "a"],
-    ["<body hidden>a", ""],
+    ["a<p style='color:red; DISPLAY : none!important'>b</p><p style=visibility:hidden>c</p><p style='display:block'>d</p>", "a\nd"],
+    ["a<video>b</video><audio>c</audio><object>d</object><canvas>e</canvas><datalist><option>f</datalist><details>g</details>", "a\ng"],
+    ["a<dialog>b</dialog><dialog open>c</dialog><div popover>d</div>", "a\nc"],
   ] as const) assert.equal(await text(body), expected, body);
-  assert.deepEqual(await read("<div hidden><title>a</title><base href=/x/><a href=b>c</a><a href=mailto:d@example.org>e</a>f@example.org</div><a href=g>h</a>"), {
+  assert.deepEqual(await read("<div hidden><title>a</title><base href=/x/><a href=b>c</a><a href=mailto:d@example.org>e</a>f@example.org</div><a href=/i style=display:none>i</a><a href=g>h</a>"), {
     url: home, title: "", text: "h", emails: [], links: [{ text: "h", url: "https://example.org/g" }],
   });
 });
 
-test("only complete addresses that a reader can see are published", async () => {
+test("a section that fades in keeps its text and its address", async () => {
+  const page = await read("<section style='opacity:0;transform:translateY(20px)'>No solicitation. info@example.org</section>");
+  assert.deepEqual([page.text, page.emails], ["No solicitation. info@example.org", ["info@example.org"]]);
+});
+
+test("only a complete address that a reader can see is published", async () => {
   for (const [body, expected] of [
     ["Info@Example.org, <b>info@example.org</b> <a href=mailto:INFO@example.org>x</a>", ["info@example.org"]],
-    ["(a@example.org) <b@example.org> \"c@example.org\" 'd@example.org' „e@example.org“ f@example.org… Mail:g@example.org!",
-      ["a@example.org", "c@example.org", "d@example.org", "e@example.org", "f@example.org", "g@example.org"]],
+    ["(a@example.org) &lt;b@example.org&gt; \"c@example.org\" 'd@example.org' „e@example.org“ f@example.org… Mail:g@example.org! 📧h@example.org",
+      ["a", "b", "c", "d", "e", "f", "g", "h"].map(name => name + "@example.org")],
     ["<b>jo.doe+web@mail.example.org</b>. Thanks", ["jo.doe+web@mail.example.org"]],
-    ["&#105;nfo&#64;example&period;org", ["info@example.org"]],
-    ["info@<wbr>example.org info<!-- x -->2@example.org sa&shy;les@example.org", ["info@example.org", "info2@example.org", "sales@example.org"]],
+    ["&#105;nfo&#64;example&period;org o'hara@example.org", ["info@example.org", "o'hara@example.org"]],
+    ["<table><tr><td>info@example.org<td>Elmford</table>", ["info@example.org"]],
     // Obfuscated, incomplete or not an address
     ["name [at] example.org, name(at)example.org, name @ example.org, name@example[dot]org, name@example, @example.org, react@19.3.1", []],
-    ["info<span hidden>x</span>.a@example.org<br>info<i>@</i>example.org<br>info@<br>example.org", ["info.a@example.org"]],
-    // A part of a longer name would be somebody else's address
-    ["ändre@example.org jo.é@example.org o'hara@example.org r&d@example.org .a@example.org a..b@example.org", []],
-    ["first.<b>last@example.org</b><br><b>last@example</b>.org<br><b>info@mail.example</b>.org", []],
-    ["info@example.orgé info@example.org_x a@b@example.org @name@example.org https://user@example.org/", []],
-    ["info@example.org<svg></svg>Elmford", ["info@example.org"]],
-    ["<table><tr><td>info@example.org<td>Elmford</table>", ["info@example.org"]],
-    ["<img alt=a@example.org title=b@example.org><input value=c@example.org><a href=/ aria-label=d@example.org></a>", []],
-    // Links
-    ["<a href=' MailTo:a@example.org,%62@example.org ?to=c@example.org&body=d@example.org'>x</a>", ["a@example.org", "b@example.org"]],
-    ["<a href='mailto:?subject=a@example.org'>Share</a><a href=mailto:>x</a><a href=mailto:%zz@example.org>x</a><a href=mailto:%FF@example.org>x</a>", []],
-    ["<a href=mailto:a%2Cb@example.org>x</a><a href='mailto:Jo <c@example.org>'>x</a><a href=mailto:" + "a".repeat(250) + "@example.org>x</a>", []],
+    ["info@example.org_x a@b@example.org @name@example.org https://user@example.org/ .a@example.org -b@example.org a..b@example.org", []],
+    ["<img alt=a@example.org title=b@example.org><input value=c@example.org><a href=/ aria-label=d@example.org></a>x", []],
+    // Something touches it, so a reader may see a longer name
+    ["sales<b>team@example.org</b> <b>info@example.org</b>anic <b>info@mail.example</b>.org first.<b>last@example.org</b>", []],
+    ["Email<svg></svg>info@example.org<br>info<i>@</i>example.org<br>info@<wbr>example.org<br>sales<i hidden>x</i>team@example.org", []],
+    ["ändre@example.org jo.é@example.org r&d@example.org d’arcy@example.org info@example.orgé с" + "ontact@example.org", []],
+    [["\u200d", "\u2060", "\u200b", "\u00ad", "\ufeff", "\u202e", "\ufe0f", "\u0001"].map(joiner => `old${joiner}team@example.org info@example.org${joiner}.uk`).join(" "), []],
   ] as const) assert.deepEqual(await emails(body), expected, body);
+});
+
+test("a mail link counts when its visible content agrees", async () => {
+  for (const [body, expected] of [
+    ["<a href=' MailTo:%61@example.org ?to=b@example.org&body=c@example.org'>Write</a>", ["a@example.org"]],
+    // The text shows an address, so what surrounds the link decides
+    ["<a href=mailto:A@example.org>a@example.org</a>", ["a@example.org"]],
+    ["<a href=mailto:a@example.org>a@example.org</a>.uk sales<a href=mailto:b@example.org>b@example.org</a>", []],
+    ["<a href=mailto:a@example.org><b>a@</b><wbr>example.org</a>", []],
+    ["<a href=mailto:a@example.org>Email<b>a@example.org</b></a> a@example.org", ["a@example.org"]],
+    ["<a href=mailto:a@example.org><svg aria-hidden=true></svg></a> <a href=mailto:b@example.org><img src=x></a>x", ["a@example.org", "b@example.org"]],
+    // Nobody sees these
+    ["<a href=mailto:a@example.org></a> <a href=mailto:b@example.org> <i></i>&nbsp;</a><a href=mailto:c@example.org aria-label=Mail></a>x", []],
+    ["<a href=mailto:a@example.org><b hidden>Mail</b><img hidden><svg style=display:none></svg></a>x", []],
+    ["<a href=mailto:a@example.org hidden>Mail</a><dialog><a href=mailto:b@example.org>Mail</a></dialog>x", []],
+    // A hidden element without an end tag may still go on
+    ["a@example.org <span><div hidden>x</span>b@example.org</div> <a href=mailto:c@example.org>Mail</a>", ["a@example.org"]],
+    ["<span>a@example.org<i hidden></span>.uk <p>b@example.org", []],
+    ["<input hidden><br hidden><p hidden>x</p>a@example.org", ["a@example.org"]],
+    // The text names somebody else
+    ["<a href=mailto:a@example.org>b@example.org</a>", []],
+    ["<a href=mailto:a@example.org>a@example.org or b@example.org</a>", []],
+    ["<a href=mailto:team@example.org>sales<b>team@example.org</b></a>", []],
+    ["<a href=mailto:a@example.org>b@example.org</a> a@example.org b@example.org <a href=mailto:c@example.org>Mail</a>", ["c@example.org"]],
+    // An empty link says nothing about the same address elsewhere
+    ["<a href=mailto:a@example.org><i class=icon></i></a> a@example.org", ["a@example.org"]],
+    // Not one address
+    ["<a href='mailto:?subject=a@example.org'>Share</a><a href=mailto:>x</a><a href=mailto:%zz@example.org>x</a><a href=mailto:%FF@example.org>x</a>", []],
+    ["<a href=mailto:a@example.org,b@example.org>x</a><a href=mailto:a%2Cb@example.org>x</a><a href='mailto:Jo <c@example.org>'>x</a>", []],
+  ] as const) assert.deepEqual(await emails(body), expected, body);
+});
+
+test("small company sites in different styles give the right address or none", async () => {
+  for (const [style, body, expected, contact] of [
+    ["entity in the footer", "<nav><a href=/about>About</a> <a href=/contact>Contact</a></nav><h1>Elm Press</h1><footer>hello&#64;example.org</footer>", ["hello@example.org"], "/contact"],
+    ["table layout", "<table><tr><td>Impressum<td>M&uuml;hle GmbH<tr><td>Büro<td>info@example.org</table>", ["info@example.org"]],
+    ["cookie banner", "<main>Oak Studio</main><div class=cookie>We use cookies <button>Accept</button></div><footer><a href='mailto:hi@example.org?subject=Hi'>Write</a></footer>", ["hi@example.org"]],
+    ["split by a tag", "<section>Book repairs</section><footer>Parts: sales<b>team@example.org</b></footer>", []],
+    ["hidden menu", "<header>Mill Works</header><nav hidden><a href=/old>Old</a></nav><footer>mail@example.org</footer>", ["mail@example.org"]],
+    ["site builder with a trap", "<div class=w-nav><a href=/services>Services</a></div><p>New: framing</p><span style='display:none'>sales@example.org</span><footer>team@example.org</footer>", ["team@example.org"], "/services"],
+    ["closed dialog", "<main>Atelier</main><dialog>Old branch: office@example.org</dialog><address>Paris, France</address>", []],
+    ["empty mail link", "<h1>Orbit Carpentry</h1><a href=mailto:business@example.org></a><a href=/form>Contact form</a>", [], "/form"],
+    ["copied mail link", "<p>Made in Cork</p><footer><a href=mailto:hello@example.org>support@example.org</a></footer>", []],
+    ["calendar with many views", Array.from({ length: 1100 }, (_, i) => `<a href="?q=${i}">More</a>`).join("") + "<a href=/contact>Contact</a>", [], "/contact"],
+  ] as [string, string, string[], string?][]) {
+    const page = await read(body);
+    assert.deepEqual(page.emails, expected, style);
+    assert.equal(page.links.at(-1)?.url, contact && "https://example.org" + contact, style);
+  }
 });
 
 test("links stay on the site, use https and carry a name", async () => {
@@ -207,41 +257,57 @@ test("a repeated link appears once, with its first name", async () => {
   ]);
 });
 
-test("the first base address counts, unless it leaves the site", async () => {
+test("links follow the first base address, also when it leaves the site", async () => {
   for (const [base, expected] of [
     ["<base href=/de/>", "https://example.org/de/a"],
     ["<base target=_blank><base href=http://www.example.org/x/><base href=/y/>", "https://www.example.org/x/a"],
-    ["<base href=https://other.org/><base href=/y/>", "https://example.org/en/a"],
-    ["<base href=javascript:x>", "https://example.org/en/a"],
+    ["<base href=https://other.org/><base href=/y/>", undefined],
+    ["<base href=https://other.org/><a href=/b>B</a><a href=https://example.org/c>C</a>", "https://example.org/c"],
     ["<noscript><base href=/x/></noscript>", "https://example.org/en/a"],
   ] as const) assert.equal((await links(base + "<a href=a>A</a>", "https://example.org/en/"))[0]?.url, expected, base);
 });
 
-test("long pages are cut, but the footer address is still found", async () => {
+test("long pages keep their whole text, and every list has a limit", async () => {
   const items = Array.from({ length: 1500 }, (_, i) => `<li><a href=/${i}>${"n".repeat(400)}</a>`).join("");
-  const page = await read(`<title>${"t".repeat(299)}😀</title><ul>${items}</ul><footer>info@example.org <a href=mailto:jo@example.org>Jo</a>`);
+  const page = await read(`<title>${"t".repeat(299)}😀</title><ul>${items}</ul><footer>info@example.org <a href=mailto:jo@example.org>Jo</a> No solicitation.`);
   assert.equal(page.title, "t".repeat(299) + "\ufffd");
-  assert.equal(page.text.length, 20_000);
+  assert.equal(page.text, ("n".repeat(400) + "\n").repeat(1500) + "info@example.org Jo No solicitation.");
   assert.deepEqual(page.emails, ["jo@example.org", "info@example.org"]);
   assert.equal(page.links.length, 200);
   assert.deepEqual(page.links.at(-1), { text: "n".repeat(300), url: "https://example.org/199" });
   assert.equal((await emails(Array.from({ length: 300 }, (_, i) => `a${i}@example.org`).join(" "))).length, 200);
 });
 
-test("a page nested deeper than 512 elements is refused without quoting it", async () => {
-  assert.equal(await text("<div>".repeat(511) + "<b>deep</b>"), "deep");
-  await assert.rejects(read("private " + "<div>".repeat(513)), (error: unknown) =>
+test("the last allowed address length and link target still count", async () => {
+  const name = "a".repeat(254 - "@example.org".length);
+  assert.deepEqual(await emails(`${name}@example.org a${name}@example.org <a href=mailto:b${name}@example.org>x</a>`), [name + "@example.org"]);
+  const outside = (count: number) => Array.from({ length: count }, (_, i) => `<a href=//b${i}.org>x</a>`).join("");
+  assert.equal((await links(outside(999) + "<a href=/contact>Contact</a>")).length, 1);
+  assert.equal((await links(outside(1000) + "<a href=/contact>Contact</a>")).length, 0);
+});
+
+test("a page without readable text is refused", async () => {
+  for (const body of [
+    "<div id=root></div><noscript>Please enable JavaScript</noscript><script src=/bundle.js></script>", "", " <img src=a>&nbsp;&shy;", "<body hidden>a",
+    "<frameset><frame src=x><noframes><body><p>a</p></body></noframes></frameset>",
+  ]) await assert.rejects(read(body), (error: unknown) =>
+    error instanceof SourceError && error.message === "This page has no readable text. It may need JavaScript.", body);
+});
+
+test("a page nested deeper than 256 elements is refused without quoting it", async () => {
+  assert.equal(await text("<div>".repeat(255) + "<b>deep</b>"), "deep");
+  await assert.rejects(read("private " + "<div>".repeat(257)), (error: unknown) =>
     error instanceof SourceError && error.message === "This page is too complex to read.");
 });
 
 test("a hostile page stays fast and lets the app respond", async () => {
-  const fill = (unit: string, head = "", tail = "") => head + unit.repeat((1024 * 1024 - head.length - tail.length) / unit.length) + tail;
+  const fill = (unit: string, head = "", tail = "") => head + "Alder Joinery" + unit.repeat((1024 * 1024 - 13 - head.length - tail.length) / unit.length) + tail;
   for (const body of [
-    fill("</xa>", "<xb>".repeat(511)), fill("<a href=b>", `<base href="/${"a".repeat(2000)}/">`), fill(" a", "<a", ">"),
-    fill("a<b></b>."), fill("a."), fill("a''"), fill(" \n"),
+    fill("</xa>", "<xb>".repeat(255)), fill("<a href=b>", `<base href="/${"a".repeat(2000)}/">`), fill(" a", "Alder <a ", ">"),
+    fill("a<b></b>."), fill("a@b."), fill("a."), fill("a''"), fill(" \n"),
   ]) {
     let ticks = 0;
-    const timer = setInterval(() => ticks++, 1);
+    const timer = setInterval(() => ticks++, 1).unref();
     const start = process.cpuUsage();
     await read(body);
     const { user, system } = process.cpuUsage(start);

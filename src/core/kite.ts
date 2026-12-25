@@ -802,7 +802,6 @@ export class Kite {
         this.#activity("Delivery check unavailable", "Check Gmail for separate delivery failure notices.", true);
       }
     }
-    let warned = false;
     for (const job of jobs) {
       const thread = job.sentThread;
       if (!thread) continue;
@@ -829,8 +828,10 @@ export class Kite {
         this.#activity(label[result], job.company + " · Check the message in Gmail.", result === "bounced");
       } catch {
         signal.throwIfAborted();
-        if (!warned) this.#activity("Reply check unavailable", "Check Gmail read permissions and the connected account.", true);
-        warned = true;
+        if (thread.checkWarned) continue;
+        this.#db.update("opportunities", job.id, current => current.sentThread?.id === thread.id
+          ? { ...current, sentThread: { ...current.sentThread, checkWarned: true } } : current);
+        this.#activity("Reply check unavailable", job.company + " · Check Gmail read permissions and the connected account.", true);
       }
     }
   }

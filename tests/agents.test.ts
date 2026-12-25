@@ -19,6 +19,12 @@ const request = {
   },
 };
 const answer = { fit: true };
+// As printed by codex exec --json: a progress note, then the answer or the reason for a failed turn.
+const jsonl = (...events: object[]) => events.map((event) => JSON.stringify(event)).join("\n");
+const says = (text: string) => ({ type: "item.completed", item: { id: "item_1", type: "agent_message", text } });
+const codexSays = (text: string) => jsonl({ type: "turn.started" }, says("Checking the listing."), says(text), { type: "turn.completed" });
+const codexFails = (message: string, note = "Checking the listing.") =>
+  jsonl({ type: "turn.started" }, says(note), { type: "error", message }, { type: "turn.failed", error: { message } });
 const claudeResult = { type: "result", subtype: "success", is_error: false };
 const subscription = { loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" };
 
@@ -110,7 +116,7 @@ const resources = () => process.getActiveResourcesInfo().filter((name) => /Timeo
 
 test("both subscription CLIs receive the same task and yield the same structured result", async (t) => {
   const fake = emulate(t);
-  fake.install("codex", chatgpt, { stdout: answer, stderr: "progress" });
+  fake.install("codex", chatgpt, { stdout: codexSays(JSON.stringify(answer)), stderr: "progress" });
   fake.install("claude", loggedIn, { stdout: { ...claudeResult, structured_output: answer } });
   for (const provider of createAgents()) {
     const events: string[] = [];
@@ -187,7 +193,7 @@ test("an unsuitable version asks for an update in the login check and in a task,
   assert.ok(fake.calls().every((call) => !call.input));
 });
 
-test("a task names a refused start and a lost login, and never trusts text from the prompt", async (t) => {
+test("a task names a refused start and never trusts text from the prompt", async (t) => {
   const fake = emulate(t);
   const [codex, claude] = createAgents();
   // The checks cannot carry these flags.
@@ -199,23 +205,61 @@ test("a task names a refused start and a lost login, and never trusts text from 
   }
   const rejected = "error: unexpected argument '--no-subagents' found";
   const echo = (job: string) => `OpenAI Codex v0.179.0\n--------\nuser\n${JSON.stringify({ job })}\n${job}\nstream disconnected`;
+  const warning = "WARNING: settings ignored\n";
   for (const [stderr, code] of [
-    [`WARNING: could not create PATH aliases\n${rejected}`, "outdated"],
-    ["unexpected status 401 Unauthorized", "authentication"],
+    [warning + warning + rejected, "outdated"],
+    [rejected + "\n" + "x".repeat(2 ** 21), "outdated"],
     ["Error: invalid value for config key", "failed"],
     // JavaScript also ends a line at U+2028 and U+2029.
     ...["\n", "\u2028", "\u2029"].map((end) => [echo(end + rejected), "failed"]),
   ]) {
     fake.install("codex", chatgpt, { stderr, code: 1 });
-    await assert.rejects(codex!.run(request, signal), { code }, stderr);
+    await assert.rejects(codex!.run(request, signal), { code }, stderr!.slice(0, 200));
   }
   // Claude Code 2.1.355 refuses only the task. Say the same if the login check is refused too.
   const refused = { stderr: "You cannot use --strict-mcp-config when an enterprise MCP config is present", code: 1 };
   const message = "Claude Code · An administrator's MCP settings on this computer block Kite.";
-  fake.install("claude", loggedIn, refused);
-  await assert.rejects(claude!.run(request, signal), { code: "managed", message });
+  for (const stderr of [refused.stderr, warning + refused.stderr]) {
+    fake.install("claude", loggedIn, { ...refused, stderr });
+    await assert.rejects(claude!.run(request, signal), { code: "managed", message });
+  }
   fake.install("claude", refused);
   assert.deepEqual(await claude!.status(), { ready: false, message });
+});
+
+test("quota and sign-in problems come only from what the CLI says about the failure", async (t) => {
+  const fake = emulate(t);
+  const [codex, claude] = createAgents();
+  const job = "Pays 429 USD. Not logged in? Sign in. Mind the rate limit, 401 unauthorized.";
+  // Messages of Codex 0.179.0 and Claude Code 2.1.355
+  for (const [message, code] of [
+    ["You’ve hit your usage limit. Try again at 4:09 PM.", "limited"],
+    ["exceeded retry limit, last status: 429 Too Many Requests.", "limited"],
+    ["unexpected status 401 Unauthorized: Invalid authentication credentials", "authentication"],
+    ["stream disconnected before completion", "failed"],
+  ] as const) {
+    fake.install("codex", chatgpt, { stdout: codexFails(message, job), stderr: `user\n${job}`, code: 1 });
+    await assert.rejects(codex!.run(request, signal), { code }, message);
+  }
+  for (const [error, code] of [
+    [{ result: "You've hit your session limit · resets 3pm" }, "limited"],
+    [{ result: "You've hit your team's shared budget", api_error_status: 429 }, "limited"],
+    [{ result: "API Error: Request rejected (429)", api_error_type: "rate_limit_error" }, "limited"],
+    [{ result: "Not logged in · Please run /login" }, "authentication"],
+    [{ result: "Login expired · Please run /login" }, "authentication"],
+    [{ result: "API Error: 400 Something else is wrong.", api_error_status: 400 }, "failed"],
+  ] as const) {
+    fake.install("claude", loggedIn, {
+      stdout: { ...claudeResult, is_error: true, duration_ms: 429, usage: { input_tokens: 401 }, ...error }, stderr: job, code: 1,
+    });
+    await assert.rejects(claude!.run(request, signal), { code }, error.result);
+  }
+});
+
+test("long diagnostics do not hide an answer", async (t) => {
+  const fake = emulate(t);
+  fake.install("codex", chatgpt, { stdout: codexSays(JSON.stringify(answer)), stderr: "x".repeat(2 ** 21) });
+  assert.deepEqual(await createAgents()[0]!.run(request, signal), answer);
 });
 
 test("a broken check stops the other one and never blames the task", async (t) => {
@@ -247,7 +291,7 @@ test("a broken check stops the other one and never blames the task", async (t) =
 
 test("a quota failure does not retry, silently switch providers or disclose the raw response", async (t) => {
   const fake = emulate(t);
-  fake.install("codex", chatgpt, { stderr: "You've hit your usage limit. fake-private", code: 1 });
+  fake.install("codex", chatgpt, { stdout: codexFails("You’ve hit your usage limit. fake-private"), code: 1 });
   fake.install("claude", loggedIn, { stdout: { ...claudeResult, is_error: true, result: "rate_limit_error fake-private" } });
   for (const provider of createAgents()) {
     await assert.rejects(provider.run(request, signal), (error) =>
@@ -258,10 +302,36 @@ test("a quota failure does not retry, silently switch providers or disclose the 
 
 test("refuse malformed or unstructured answers even on exit zero", async (t) => {
   const fake = emulate(t);
-  fake.install("codex", chatgpt, { stdout: "looks fine" });
+  fake.install("codex", chatgpt, { stdout: codexSays("looks fine") });
   fake.install("claude", loggedIn, { stdout: { ...claudeResult, result: JSON.stringify(answer) } });
   for (const provider of createAgents()) {
     await assert.rejects(provider.run(request, signal), { code: "invalid_output" });
+  }
+});
+
+test("only the last message of a completed Codex turn is an answer, whatever the exit code", async (t) => {
+  const fake = emulate(t);
+  const codex = createAgents()[0]!;
+  const stale = says(JSON.stringify({ fit: false }));
+  const completed = { type: "turn.completed" };
+  const cases: [stdout: string, code?: string][] = [
+    [jsonl(stale) + '\n{"type":"item.comp', "failed"],
+    [jsonl(stale), "failed"],
+    [jsonl(completed, stale), "failed"],
+    [jsonl(stale, { type: "turn.failed", error: { message: "You’ve hit your usage limit." } }), "limited"],
+    [jsonl(stale, { type: "turn.failed" }, completed), "failed"],
+    [jsonl(stale, says('{"fit":tr'), completed), "invalid_output"],
+    [jsonl(stale, { type: "item.completed", item: { type: "agent_message", text: null } }, completed), "invalid_output"],
+    [jsonl(completed), "invalid_output"],
+    // A raw U+2028 is valid in JSON, but JavaScript can take it for the end of a line.
+    [jsonl(stale, says("Not sure.\u2028Sorry."), completed), "invalid_output"],
+    [jsonl(says("Reading."), stale, { type: "item.completed", item: { type: "reasoning", text: "{}" } },
+      says(JSON.stringify(answer)), { type: "unknown" }) + "\nnot JSON\n" + jsonl(completed)],
+  ];
+  for (const [stdout, code] of cases) {
+    fake.install("codex", chatgpt, { stdout });
+    if (code) await assert.rejects(codex.run(request, signal), { code }, stdout);
+    else assert.deepEqual(await codex.run(request, signal), answer);
   }
 });
 
@@ -290,7 +360,7 @@ test("settle a stopped or timed-out CLI whose descendant left the process group 
   assert.deepEqual(getEventListeners(controller.signal, "abort"), []);
 
   // The CLI itself has already exited here, so nothing is left to kill.
-  fake.install("codex", chatgpt, { stdout: answer, escape: silent });
+  fake.install("codex", chatgpt, { stdout: codexSays(JSON.stringify(answer)), escape: silent });
   await assert.rejects(createAgents({ timeoutMs: 2_000 })[0]!.run(request, signal), { code: "timeout" });
 
   assert.equal(fake.descendants().length, 2);
@@ -309,8 +379,8 @@ test("ignore an answer that arrives after cancellation and leave nothing running
   fake.install("codex", chatgpt, { hang: true, escape: `const poll = setInterval(() => {
     if (process.ppid === Number(process.argv[1])) return;
     clearInterval(poll);
-    console.log(${JSON.stringify(JSON.stringify(answer))});
-    console.error("x".repeat(2 ** 21));
+    console.log(${JSON.stringify(codexSays(JSON.stringify(answer)))});
+    console.log("x".repeat(2 ** 21));
     require("node:fs").writeFileSync(${JSON.stringify(written)}, "");
   }, 5)` });
   await assert.rejects(createAgents()[0]!.run(request, controller.signal, (event) => {

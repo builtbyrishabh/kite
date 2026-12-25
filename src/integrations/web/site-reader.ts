@@ -1,20 +1,22 @@
 import { setImmediate } from "node:timers/promises";
 import { Parser } from "htmlparser2";
 import { z } from "zod";
-import { SourceError, type SiteReader } from "../../core/ports.ts";
+import { SourceError, type SitePage, type SiteReader } from "../../core/ports.ts";
 import { tidy } from "../sources/normalize.ts";
 import { fetchPublicPage, siteUrl } from "./public-fetch.ts";
 
-const textLimit = 20_000;
 const labelLimit = 300; // The title, or the text of one link
 const listLimit = 200; // Links, and also addresses
 const addressLimit = 254;
 const targetLimit = 1_000; // Different link targets looked at, on any site
-const depthLimit = 512;
+const variantLimit = 100; // Of these, targets with a query. A calendar or shop can have thousands.
+const depthLimit = 256;
 const chunkSize = 64 * 1024;
 
 // noembed and noframes hold markup that the parser would return as text.
-const skipped = new Set(["iframe", "noembed", "noframes", "noscript", "script", "style", "svg", "template"]);
+const skipped = new Set([
+  "audio", "canvas", "datalist", "iframe", "noembed", "noframes", "noscript", "object", "script", "style", "svg", "template", "video",
+]);
 
 const blocks = new Set([
   "address", "article", "aside", "blockquote", "br", "caption", "center", "dd", "details", "dialog", "dir", "div", "dl", "dt",
@@ -22,36 +24,41 @@ const blocks = new Set([
   "li", "main", "menu", "nav", "ol", "optgroup", "option", "p", "pre", "search", "section", "summary", "table", "td", "th", "tr", "ul",
 ]);
 
-// Marks an inline tag. Styles can set "Email" and "info@example.org" apart, so an address never continues across one.
+// These never have an end tag.
+const voids = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+
+const concealed = /\b(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i;
+
+// Stands for an inline tag. The reader may or may not see a gap there.
 const seam = "\0";
 
-// The end of a longer name is somebody else's address, and @name@example.org is a social handle.
-const address = /(?<![\p{L}\p{M}\p{N}_.+@%&/=!#$~-]|\p{L}['’]|[.+@_-]\0)[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?![\p{L}\p{M}\p{N}_-]|\0?(?:@|[.-][\p{L}\p{N}]))/gu;
+// Everything around an "@" up to a clear separator. All of it has to be one address, because a part of a longer name,
+// a word set apart by a style or an invisible character would give an address that nobody published.
+const separator = String.raw`\p{Z}\t-\r\p{Ps}\p{Pe}\p{So},;:<>"“”«»|…•·–—`;
+const mention = new RegExp(`(?<![^${separator}])[^${separator}]*@[^${separator}]*`, "gu");
+const whole = /^[\0\p{DI}'‘’]*(\w[\w.+'-]*@[\w-]+(?:\.[\w-]+)+)[\0\p{DI}'‘’.!?]*$/u;
 
-// A soft hyphen or zero-width space only marks where a line may break. A reader never sees it.
-function visible(text: string) {
-  return text.replace(/[\u00ad\u200b]/g, "");
+function address(text: string) {
+  const found = whole.exec(text)?.[1]?.toLowerCase();
+  return found && found.length <= addressLimit && z.regexes.email.test(found) ? found : undefined;
 }
 
-function clip(text: string, limit: number) {
-  return tidy(visible(text).replaceAll(seam, "")).slice(0, limit).toWellFormed();
-}
-
-function label(text: string) {
-  return clip(text.replaceAll("\n", " "), labelLimit);
+function mentions(text: string) {
+  return (text.match(mention) ?? []).map(address);
 }
 
 // An address is ASCII, so each escaped byte is one character.
-function recipients(mailto: string) {
-  return mailto.split(",", listLimit).filter(part => part.length <= 3 * addressLimit).map(part =>
-    part.replace(/%([\da-f]{2})/gi, (_, byte: string) => String.fromCharCode(parseInt(byte, 16))).trim());
+function recipient(mailto: string) {
+  if (mailto.length > 3 * addressLimit) return;
+  return address(mailto.replace(/%([\da-f]{2})/gi, (_, byte: string) => String.fromCharCode(parseInt(byte, 16))).trim());
 }
 
-function collect(emails: Set<string>, candidates: string[]) {
-  for (const candidate of candidates) {
-    if (emails.size === listLimit) return;
-    if (candidate.length <= addressLimit && z.regexes.email.test(candidate)) emails.add(candidate.toLowerCase());
-  }
+function clean(text: string) {
+  return tidy(text.replace(/[\0\u00ad\u200b\u2060\ufeff]/g, ""));
+}
+
+function label(text: string) {
+  return clean(text.replaceAll("\n", " ")).slice(0, labelLimit).toWellFormed();
 }
 
 // A browser drops a tag that the end of the page cuts off. The parser returns parts of it as text.
@@ -61,54 +68,68 @@ function complete(html: string) {
   return tag < 0 ? html : html.slice(0, tail + tag);
 }
 
-async function readHtml(html: string, page: URL, signal: AbortSignal) {
+async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<Omit<SitePage, "url">> {
   const shown: string[] = [];
-  const emails = new Set<string>();
+  const emails = new Set<string | undefined>();
+  const disputed = new Set<string | undefined>();
   const targets = new Map<string, string | undefined>(); // From a link as written to its address on this site
   const links = new Map<string, string>();
+  let variants = 0;
   let title = "";
   let inTitle = false;
-  let base: URL | undefined;
-  let link: { url: string; start: number; name: string } | undefined;
+  let base: URL | null = null;
+  let link: { href: string; name: string; start: number; icon: boolean } | undefined;
   let depth = 0;
   let hidden = 0; // Depth of the outermost element that is left out
+  let doubt = Infinity; // From here on, text may belong to a hidden element without an end tag
 
-  const separate = (tag: string) => {
-    const last = shown.at(-1);
-    if (blocks.has(tag)) {
-      if (last !== "\n") shown.push("\n");
-    } else if (tag !== "wbr" && last !== "\n" && last !== seam) shown.push(seam);
-  };
-  const startLink = (href: string, name = "") => {
-    if (!targets.has(href) && targets.size < targetLimit) targets.set(href, siteUrl(page, URL.parse(href, base ?? page))?.href);
-    const url = targets.get(href);
-    if (url && (links.has(url) || links.size < listLimit)) link = { url, start: shown.length, name };
+  const resolve = (href: string) => {
+    if (!targets.has(href)) {
+      if (targets.size === targetLimit || (href.includes("?") && ++variants > variantLimit)) return;
+      targets.set(href, siteUrl(page, URL.parse(href, base ?? page))?.href);
+    }
+    return targets.get(href);
   };
   const endLink = () => {
-    // A logo often links to a page first, and its name follows in the menu.
-    if (link && !links.get(link.url)) links.set(link.url, label(shown.slice(link.start).join("")) || label(link.name));
+    if (!link) return;
+    const { href, name, start, icon } = link;
     link = undefined;
+    const mailto = /^\s*mailto:([^?]*)/i.exec(href)?.[1];
+    if (mailto !== undefined) {
+      const content = shown.slice(start).join("");
+      const to = recipient(mailto);
+      const written = mentions(content);
+      for (const email of written) if (email && email !== to) disputed.add(email).add(to);
+      // An address in the text is left to the final pass, which also sees what surrounds the link.
+      if (!written.length && (clean(content) || icon) && start < doubt) emails.add(to);
+      return;
+    }
+    const url = resolve(href);
+    // A logo often links to a page first, and its name follows in the menu.
+    if (!url || links.get(url) || (!links.has(url) && links.size === listLimit)) return;
+    links.set(url, label(shown.slice(start).join("")) || label(name));
   };
 
   const parser = new Parser({
     onopentagname() {
       if (++depth > depthLimit) throw new SourceError("This page is too complex to read.");
     },
-    onopentag(tag, { hidden: invisible, href, "aria-hidden": ariaHidden, "aria-label": name }) {
+    onopentag(tag, { hidden: attribute, popover, open, style = "", href, "aria-hidden": ariaHidden, "aria-label": name = "" }) {
       if (hidden) return;
-      if (invisible !== undefined || ariaHidden?.toLowerCase() === "true") {
+      const unseen = attribute !== undefined || popover !== undefined || (tag === "dialog" && open === undefined) || concealed.test(style);
+      if (link && !unseen && (tag === "img" || tag === "svg")) link.icon = true;
+      if (unseen || ariaHidden?.toLowerCase() === "true") {
+        shown.push(seam);
         hidden = depth;
         return;
       }
-      separate(tag);
+      shown.push(blocks.has(tag) ? "\n" : seam);
       if (skipped.has(tag) || (tag === "title" && title)) hidden = depth;
       else if (tag === "title") inTitle = true;
-      else if (tag === "base" && href !== undefined) base ??= siteUrl(page, URL.parse(href, page)) ?? page;
+      else if (tag === "base" && href !== undefined) base ??= URL.parse(href, page);
       else if (tag === "a") {
         endLink();
-        const mailto = /^\s*mailto:([^?]*)/i.exec(href ?? "")?.[1];
-        if (mailto !== undefined) collect(emails, recipients(mailto));
-        else if (href !== undefined) startLink(href, name);
+        if (href !== undefined) link = { href, name, start: shown.length, icon: false };
       }
     },
     ontext(text) {
@@ -116,12 +137,14 @@ async function readHtml(html: string, page: URL, signal: AbortSignal) {
       if (inTitle) title += text;
       else shown.push(text.replaceAll("\n", " ")); // Only a tag starts a new line
     },
-    onclosetag(tag) {
-      if (hidden === depth) hidden = 0;
-      else if (!hidden) {
+    onclosetag(tag, implied) {
+      if (hidden === depth) {
+        hidden = 0;
+        if (implied && !voids.has(tag)) doubt = Math.min(doubt, shown.length);
+      } else if (!hidden) {
         if (tag === "a") endLink();
         else if (tag === "title") inTitle = false;
-        separate(tag);
+        shown.push(blocks.has(tag) ? "\n" : seam);
       }
       depth--;
     },
@@ -133,7 +156,19 @@ async function readHtml(html: string, page: URL, signal: AbortSignal) {
     signal.throwIfAborted();
   }
   parser.end();
-  return { title: label(title), shown: shown.join(""), emails, links: [...links].map(([url, text]) => ({ text, url })) };
+  const rest = shown.splice(doubt).join("");
+  const text = shown.join("");
+  mentions(text + rest.replaceAll("@", "")).forEach(email => emails.add(email));
+  return {
+    title: label(title), text: clean(text + rest),
+    emails: [...emails].filter(email => email !== undefined).filter(email => !disputed.has(email)).slice(0, listLimit),
+    links: [...links].map(([url, text]) => ({ text, url })),
+  };
+}
+
+function readText(text: string): Omit<SitePage, "url"> {
+  const emails = [...new Set(mentions(text))].filter(email => email !== undefined);
+  return { title: "", text: clean(text), emails: emails.slice(0, listLimit), links: [] };
 }
 
 // Reduces one public page to its visible text, published addresses and links on the same site.
@@ -141,11 +176,9 @@ export function siteReader(fetchPage: typeof fetchPublicPage = fetchPublicPage):
   return {
     async read(start, signal) {
       const { url, type, body } = await fetchPage(start, signal);
-      const { title, shown, emails, links } = type === "text/html"
-        ? await readHtml(complete(body), new URL(url), signal)
-        : { title: "", shown: body, emails: new Set<string>(), links: [] };
-      collect(emails, visible(shown).match(address) ?? []);
-      return { url, title, text: clip(shown, textLimit), emails: [...emails], links };
+      const page = type === "text/html" ? await readHtml(complete(body), new URL(url), signal) : readText(body);
+      if (!page.text) throw new SourceError("This page has no readable text. It may need JavaScript.");
+      return { url, ...page };
     },
   };
 }

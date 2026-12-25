@@ -527,6 +527,7 @@ test("automated work spends no model calls when review lacks evidence access", a
 test("only authorized, verified invitations send once and a thread response survives rescans", async t => {
   let sent = 0;
   let replied = false;
+  let unavailable = true;
   const mail: MailAdapter = { ...createComposio(), mode: "live",
     async sendOutreach(message) {
       assert.equal(message.to, "jobs@example.test");
@@ -535,7 +536,11 @@ test("only authorized, verified invitations send once and a thread response surv
       sent++;
       return { id: "d1", threadId: "d2" };
     },
-    async readThread(id) { assert.equal(id, "d2"); return { status: replied ? "reply" : "acknowledged" }; },
+    async readThread(id) {
+      assert.equal(id, "d2");
+      if (unavailable) throw new Error("Offline");
+      return { status: replied ? "reply" : "acknowledged" };
+    },
     async deliveryFailures(targets) { assert.deepEqual(targets.map(t => t.to), ["jobs@example.test"]); return new Set(); },
   };
   const listing = { ...role, invitation: "jobs@example.test", publishedAt: new Date().toISOString() };
@@ -562,6 +567,13 @@ test("only authorized, verified invitations send once and a thread response surv
   await f.approveAndSend();
   assert.equal(sent, 1);
   f.restart();
+  await f.act({ type: "scan" });
+  f.restart();
+  await f.act({ type: "scan" });
+  const warnings = f.state.activity.filter(entry => entry.title === "Reply check unavailable");
+  assert.equal(warnings.length, 1);
+  assert.ok(warnings[0]!.detail.includes(listing.company));
+  unavailable = false;
   await f.act({ type: "scan" });
   const accepted = f.state.jobs.find(j => j.externalId === "post-2");
   assert.equal(accepted?.stage, "applied");

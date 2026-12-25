@@ -30,7 +30,7 @@ export function replyText(raw: string) {
     const line = lines[i]!.trim();
     if (line.startsWith(">") || (!line && !result.length)) continue;
     const next = lines[i + 1]?.trim() ?? "";
-    if (original.test(line) && from.test(next)) continue;
+    if ((original.test(line) || /^_{5,}$/.test(line)) && from.test(next)) continue;
     if (from.test(line) && sent.test(next) && /^\*?(?:To|An|À) *:/i.test(lines[i + 2]?.trim() ?? "")) {
       i += 2;
       if (/^\*?Cc *:/i.test(lines[i + 1]?.trim() ?? "")) i++;
@@ -45,13 +45,18 @@ export function replyText(raw: string) {
   return result.join("\n").trim();
 }
 
-const refusal = /^(?:please )?(?:no(?: thanks?| thank you)?|nope|stop|opt[- ]?out|unsubscribe|nein danke|non merci|no gracias)$/;
-const removal = /^(?:please )?(?:unsubscribe (?:me|us)|remove (?:me|us)|stop (?:emailing|contacting|messaging) (?:me|us)|(?:do not|don't|never) (?:contact|email|write to) (?:me|us)(?: again)?|(?:bitte )?keine (?:werbung|e-mails) mehr(?: an uns)?)$/;
+const refusal = /^(?:please )?(?:no(?: thanks?| thank you| cheers)?|nope|stop|opt[- ]?out|unsubscribe|nein danke|non merci|no gracias)[.!]*$/i;
+const signature = /^(?:--|(?:Sent (?:from|with)|Get Outlook for) [^!?]+|(?:Regards|Cheers|Best|(?:Best|Kind) regards)|[\p{Lu}][\p{L}'-]*(?: [\p{Lu}][\p{L}'-]*){0,2})$/u;
+const removal = /^(?:please )?(?:unsubscribe (?:me|us)|remove (?:me|us)|stop (?:emailing|contacting|messaging) (?:me|us)|(?:do not|don't|never) (?:contact|email|write to) (?:me|us)(?: again)?)(?: please)?$/i;
 
-export function optedOut(text: string) {
-  const answer = text.toLowerCase().replaceAll("’", "'").split(/\n(?:-- *\n|sent from my |(?:best regards|regards|sincerely),? *\n)/, 1)[0]!
-    .replace(/^(?:hi|hello|hey|dear)(?: [\p{L}-]+){0,3}[,!]\s*/u, "").replace(/[,“”"]/g, "").trim();
-  if (refusal.test(answer.replace(/[.!]+$/, ""))) return true;
-  return answer.split(/(?:[.!]|\n)+/).some(part => removal.test(part.trim()) ||
-    /^(?:please )?(?:remove|take) (?:me|us|(?:my|this) address) (?:from|off) (?:your|the|this) (?:mailing )?(?:list|records)\b/.test(part.trim()));
+export function optedOut(text: string, raw: string) {
+  const answer = text.replaceAll("’", "'").replace(/^(?:hi|hello|hey|dear)(?: [\p{L}-]+){0,3}[,!]\s*/iu, "").replace(/[,“”"]/g, "");
+  if (text.length <= 200) {
+    // A bare "no" under a quoted question can be an answer to that question.
+    if (/^no[.!]*$/i.test(answer) && /^>[^\n]*\?\s+no[.!]*[ \t]*$/im.test(raw.slice(0, messageLimit))) return false;
+    const [first = "", ...rest] = answer.split("\n").map(line => line.trim()).filter(Boolean);
+    if (refusal.test(first) && rest.length <= 3 && rest.every(line => line.length <= 60 && signature.test(line))) return true;
+  }
+  return answer.split(/[.!\n]+/).some(part => removal.test(part.trim()) ||
+    /^(?:please )?(?:remove|take) (?:me|us|(?:my|this) address) (?:from|off) (?:your|the|this) (?:mailing )?(?:list|records)\b/i.test(part.trim()));
 }
