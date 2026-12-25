@@ -1,3 +1,4 @@
+import { withDeadline } from "../deadline.ts";
 import type { JobSource, Listing } from "../../core/ports.ts";
 
 export type Transport = (url: string, options: RequestInit) => Promise<Response>;
@@ -90,7 +91,7 @@ export function publicSource<Row>(feed: PublicFeed<Row>, transport: Transport, n
 
   async function poll(signal: AbortSignal) {
     const timeout = AbortSignal.any([signal, AbortSignal.timeout(feed.pollTimeoutMs ?? 15_000)]);
-    const rows = await feed.read(client(timeout));
+    const rows = await withDeadline(timeout, () => feed.read(client(timeout)));
     timeout.throwIfAborted();
     cached = { rows, until: now() + (feed.cacheHours ?? 1) * hour };
     return rows;
@@ -103,8 +104,8 @@ export function publicSource<Row>(feed: PublicFeed<Row>, transport: Transport, n
       signal.throwIfAborted();
       const checked = checks.get(id);
       if (checked && checked.until > now()) return structuredClone(checked.value);
-      const request = client(AbortSignal.any([signal, AbortSignal.timeout(10_000)]), true);
-      const value = await lookup(id, request);
+      const timeout = AbortSignal.any([signal, AbortSignal.timeout(10_000)]);
+      const value = await withDeadline(timeout, () => lookup(id, client(timeout, true)));
       if (checks.size >= 100) checks.clear();
       checks.set(id, { value, until: now() + 15 * 60_000 });
       return structuredClone(value);
