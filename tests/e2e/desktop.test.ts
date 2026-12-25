@@ -55,7 +55,8 @@ function workspace(t: TestContext, seed?: (store: Store) => void) {
         session.defaultSession.on("will-download", (_event, item) => item.setSavePath(path));
       }, archive);
       await use(page, archive, () => app.evaluate(({ clipboard }) => clipboard.readText()));
-      assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
+      // On macOS a confirm() is a sheet, and macOS shows the hidden window that it belongs to.
+      if (process.platform !== "darwin") assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => w.isVisible())), false);
     } finally {
       await app.close();
     }
