@@ -190,7 +190,7 @@ test("what has the shape of a contact detail goes, wherever it stands", () => {
     "LinkedIn: {https://www.linkedin.com/in/willow-fern/}", "Code on {GitHub.com/willow-fern} and talks", "{WILLOW.TEST/me}", "{X.com/willow}",
     "Portfolio: {willow.test}", "Website: {WILLOW.TEST}", "Taylor Lake • {willow.test} • Leeds", "Taylor Lake | {@willow} | Leeds", "X: {@willow}",
     "{+1 202 555 0166}", "Cell: {+44 (0) 7700 900123}", "Tel.{+49 30 1234567}", "{202‑555‑0166}", "{(202) 555-0151}", "{1.202.555.0166}",
-    "Telephone: {020 7946 0123}", "{06.12.34.56.78}", "{0351 / 44 55 66}", "Mobile: {2025550134}", "Taylor Lake {98765 43210}",
+    "Telephone: {020 7946 0123}", "{06.12.34.56.78}", "{0351 / 44 55 66}", "Tel. {0511/1234567}", "Mobile: {2025550134}", "Taylor Lake {98765 43210}",
     "Address: {12 Ash Way, Oxford OX1 1AA} | Designer", "Home address: {Flat 5B, 17 Paper Street}\nDesigner", "Adresse : {14 rue du Cerf, 75000 Ville}",
     "Anschrift:\t{Falkenstraße 18, 12345 Mondstadt}   Designer",
   ];
@@ -205,7 +205,7 @@ test("work stays, and so does what could be work", () => {
     "Maintained @club/ui", "B.Tech/M.Tech", "C++11/14/17", "Moved v12.345.678.90 to 1.24.1",
     "01/2019 – 12/2021 5 engineers", "01.02.2019 – 30.06.2020", "(06/2016 – 08/2021)", "06/18 - 08/21", "01 2019 – 12 2021", "2018-2020 | 2020-01 – 2023-12",
     "Mobile: 1 200 000 downloads", "+1 500 000 users", "5 000 000 000 requests", "$120000-150000", "75000-92500 EUR", "Budget ₹9876543210",
-    "Raised 8000000000 rupees", "Tested 80 443 8080 on staging.",
+    "Raised 8000000000 rupees", "Tested 80 443 8080 on staging.", "Tel. 05/2020 | 2020/2021", "Tested with 100/500/1000 users",
     // Nothing shows that these are contact details. The person takes them out.
     "GitHub | willow-fern", "GitHub\tWillowFern", "LinkedIn:\nTaylor Lake", "Discord: willow#1234", "17 Paper Street, Leeds", "Address | 12 Ash Way",
   ];
@@ -295,6 +295,20 @@ test("where the layout shows whose work a line is, no other employer gets it", a
     [`Taylor Lake · Product Designer\nProduct Designer\n- ${tests}\n${ash}\n- ${people}\nTaylor Lake · Product Designer\n- ${errors}`,
       { "Product Designer": [tests], [ash]: [people, errors] }], // The top of each page
   ] satisfies [string, Answer][]) assert.deepEqual(await read(text, answer), { work: answer, dropped: 0 }, text);
+  // The same job given three times, in parts and whole, gets the same lines.
+  const job = ["Developer", "Birch", "Developer | Birch"];
+  const same = (bullets: string[]) => Object.fromEntries(job.map(heading => [heading, bullets]));
+  assert.deepEqual(await read(`Developer |  Birch\n- ${errors}\n${ash}\n- ${people}`, { ...same([errors, people]), [ash]: [people] }),
+    { work: { ...same([errors]), [ash]: [people] }, dropped: 3 });
+  // A heading that Kite accepts also ends the work above it, whatever stands around it on its line.
+  const both = { [birch]: [errors, people], [ash]: [errors, people] };
+  const before = ["", " ".repeat(30), "- ", "•\t", "-".repeat(30) + " ", "1. ", "2)\u00a0", "Developer | ", "Developer |  ", "Developer|", "Developer\t•\t", "Developer |\u00a0\u00a0",
+    "Developer | - ", "Developer • 1.  ", "[contact omitted] ", "[contact omitted]  - "];
+  const after = ["", " ".repeat(30), " | Leeds", "  |  Leeds", "|", "\u00a0•\tLeeds", " [contact omitted]"];
+  for (const start of before) for (const end of after) {
+    const text = `${start}${birch}${end}\n- ${errors}\n${start}${ash.replace(" ", "\u00a0 ")}${end}\n- ${people}`;
+    assert.deepEqual(await read(text, both), { work: { [birch]: [errors], [ash]: [people] }, dropped: 2 }, JSON.stringify(text));
+  }
 });
 
 test("over-limit answers keep useful fields and count each omitted line", async t => {

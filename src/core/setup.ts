@@ -54,9 +54,12 @@ function lines(text: string) {
 // them, shares the next text that has some. A heading that stands there twice, or a text without work, tells nothing.
 function workUnder(text: string, roles: Proposal["cv"]["experience"]) {
   if (!roles.length) return [];
-  const headings = roles.map(({ heading }) => escaped(heading).replaceAll(" ", "\\s+")).join("|");
-  // Each heading, then the text up to the next one. A title inside a sentence is no heading.
-  const [, ...split] = text.split(new RegExp(String.raw`(?<=^[^\p{L}\d\n]{0,20}|[•|] ?)(${headings})(?=[^\S\n]*(?:$|[•|]))`, "mu"));
+  const headings = roles.map(({ heading }) => escaped(heading).replaceAll(" ", "\\s+")).sort((a, b) => b.length - a.length).join("|");
+  // Each heading, then the text up to the next one. As in lines(), it fills a row or a part between separators or omitted
+  // contacts, after any bullet or number. A title inside a sentence is no heading.
+  const edge = String.raw`[•|]|${escaped(omitted)}`, space = String.raw`[^\S\n]`;
+  const start = String.raw`(?:^|${edge})(?:\d+[.)]${space}|[^\p{L}\d\n•|])*`;
+  const [, ...split] = text.split(new RegExp(`${start}(${headings})(?=${space}*(?:$|${edge}))`, "mu"));
   const answer = roles.flatMap(({ bullets }) => bullets).filter(Boolean);
   const names = split.filter((_, i) => i % 2 === 0).map(flatten);
   const work = split.filter((_, i) => i % 2).map(block => {
@@ -66,8 +69,10 @@ function workUnder(text: string, roles: Proposal["cv"]["experience"]) {
   });
   if (!work.some(Boolean)) return [];
   return roles.map(({ heading }) => {
-    const at = names.indexOf(heading);
-    return at >= 0 && at === names.lastIndexOf(heading) ? work.slice(at).find(Boolean) ?? (() => false) : undefined;
+    // One that stands inside a longer heading names the same job.
+    const found = names.includes(heading) ? (name: string) => name === heading : (name: string) => name.includes(heading);
+    const at = names.findIndex(found);
+    return at >= 0 && at === names.findLastIndex(found) ? work.slice(at).find(Boolean) ?? (() => false) : undefined;
   });
 }
 
