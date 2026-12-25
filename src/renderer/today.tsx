@@ -36,15 +36,21 @@ function useOpen() {
   };
 }
 
-// Posted projects are clients, not jobs.
+// Counted by the page that lists them: a project that a client posted is under Clients.
 function useStrongMatches() {
   const jobs = useData(data => data.jobs);
-  return useMemo(() => jobs.filter(job => current(job) && job.matches[0]?.bucket === "strong" && !approach(job).project).length, [jobs]);
+  return useMemo(() => {
+    const strong = jobs.filter(job => current(job) && job.matches[0]?.bucket === "strong");
+    const projects = strong.filter(job => approach(job).project).length;
+    return { jobs: strong.length - projects, projects };
+  }, [jobs]);
 }
 
 function Greeting({ count }: { count: number }) {
   const name = useData(data => data.settings.profile.name);
   const strong = useStrongMatches();
+  const matches = [strong.jobs && counted(strong.jobs, "strong job match", "strong job matches"),
+    strong.projects && counted(strong.projects, "client project")].filter(Boolean).join(" and ");
   const blocked = useNotReady().length > 0;
   const hour = new Date().getHours();
   const Weather = hour < 6 || hour >= 18 ? CloudMoon : hour < 12 ? Sun : CloudSun;
@@ -52,7 +58,7 @@ function Greeting({ count }: { count: number }) {
   return <div className="hero today-hero">
     <div className="dateline"><Weather size={16} aria-hidden/>{new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}</div>
     <h1>{greeting}, {name.split(" ")[0]}.</h1>
-    <p>{count ? `${counted(count, "thing needs", "things need")} you.` : blocked ? "Your team can’t work yet. See what to do below." : "Nothing needs you right now."}{strong > 0 && ` ${counted(strong, "strong job match", "strong job matches")} to look at.`}</p>
+    <p>{count ? `${counted(count, "thing needs", "things need")} you.` : blocked ? "Your team can’t work yet. See what to do below." : "Nothing needs you right now."}{matches && ` ${matches} to look at.`}</p>
   </div>;
 }
 
@@ -123,7 +129,8 @@ function NeedsYou({ queue: { answers, replies, emails, tasks, setup, count } }: 
       <Approvals items={emails} noun="email">{emails.map(item => <EmailCard key={item.id} item={item}/>)}</Approvals></>}
     <Tasks tasks={tasks}/>
     {!count && <NothingWaits>
-      {strong > 0 && <button className="button" onClick={() => go("Jobs", "strong")}>See {counted(strong, "strong match", "strong matches")}</button>}
+      {strong.jobs > 0 && <button className="button" onClick={() => go("Jobs", "strong")}>See {counted(strong.jobs, "strong job match", "strong job matches")}</button>}
+      {strong.projects > 0 && <button className="button" onClick={() => go("Clients")}>See {counted(strong.projects, "client project")}</button>}
     </NothingWaits>}
     {held > 0 && <More label={`${counted(held, "company", "companies")} Kite won’t email. You can write to them yourself.`} onClick={() => go("Clients", "held")}/>}
   </section>;

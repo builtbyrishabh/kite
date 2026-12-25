@@ -1,3 +1,4 @@
+import { approach } from "../core/approach.ts";
 import type { Role, Snapshot } from "../core/model.ts";
 import type { Target } from "./queue.ts";
 import { counted } from "./words.ts";
@@ -66,12 +67,20 @@ function runs({ clientRun, scans, settings }: Records) {
   return events;
 }
 
+// The page that lists what a notice is about.
+function subject(ids: string[], projects: Set<string>): Target {
+  if (!ids.length) return { page: "Clients", view: "ready" };
+  return ids.every(id => projects.has(id)) ? { page: "Clients" } : { page: "Jobs", view: "strong" };
+}
+
 // The newest first. What the user did themselves is left to the full log.
 export function happened(records: Records) {
   const events = [...answers(records), ...sends(records.deliveries), ...runs(records)];
+  const noticed = new Set(records.inbox.flatMap(notice => notice.opportunityIds));
+  const projects = new Set(records.jobs.filter(job => noticed.has(job.id) && approach(job).project).map(job => job.id));
   for (const { id, at, title, body, read, opportunityIds } of records.inbox) events.push({
     key: "notice-" + id, at, title, copy: body.split("\n").join(", "), notice: read ? undefined : id,
-    target: opportunityIds.length ? { page: "Jobs", view: "strong" } : { page: "Clients", view: "ready" },
+    target: subject(opportunityIds, projects),
   });
   records.activity.forEach(({ at, title, detail, error, role }) => {
     // A scan with silent boards is told above, with the reason.

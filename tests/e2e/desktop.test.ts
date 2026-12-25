@@ -146,7 +146,7 @@ test("a recruiter search becomes a verified board application with a separate in
     await button(page, "Follow board").click();
     await button(page, "Follow and scan").click();
     await page.getByText("Cedar Works", { exact: true }).waitFor();
-    await button(page, "Web search").click();
+    await openYou(page, "Searches and sources", "Web search");
     await button(page, "Search the web").click();
     await button(page, "Open existing").click();
     await button(page, "Prepare application").click();
@@ -285,7 +285,7 @@ test("a letter-only chat follow-up preserves the current CV, form limits and job
     await page.getByLabel("Question 1").fill("What workflow did you ship?");
     await page.getByLabel("Character limit").fill("210");
     await button(page, "Save brief").click();
-    await page.getByText("Brief saved in Opportunities → Drafts").waitFor();
+    await page.getByText("Brief saved in Jobs → Drafts").waitFor();
     await page.getByRole("button", { name: /^Today/ }).click();
     await page.getByRole("button", { name: /application for Cirrus Studio isn’t finished/ }).click();
     await button(page, "Prepare documents").click();
@@ -571,7 +571,8 @@ test("a new user can leave the sample, confirm a résumé and find a first clien
     await page.getByLabel("Country code").fill("UK");
     await button(page, "Clients").click();
     await button(page, "Confirm and search").click();
-    await button(page, "Plan pitch").click();
+    await button(page, "See 1 client project").click();
+    await page.getByRole("button", { name: /Bluebird Studio.*Plan pitch/ }).click();
     await page.getByRole("heading", { name: "Ada Lane" }).waitFor();
     const live = await page.evaluate(() => window.kite.snapshot());
     assert.equal(live.settings.profile.country, "GB");

@@ -138,6 +138,16 @@ test("the history tells replies, sends and problems newest first and leaves out 
   assert.equal(events[3]!.notice, undefined);
 });
 
+test("a notice opens the page that lists its matches", () => {
+  const notice = (id: string, opportunityIds: string[]) => ({ id, at: now, title: id, body: "", opportunityIds, read: false });
+  const events = happened(records({
+    jobs: [job("Role"), job("Project", { title: "Freelance product designer", kind: "contract" })],
+    inbox: [notice("both", ["Role", "Project"]), notice("project", ["Project"]), notice("emails", [])],
+  }));
+  assert.deepEqual(events.map(({ title, target }) => [title, target]), [
+    ["both", { page: "Jobs", view: "strong" }], ["project", { page: "Clients" }], ["emails", { page: "Clients", view: "ready" }]]);
+});
+
 test("a gap between scheduled scans is told once, and a silent board is counted", () => {
   const scans = [
     scan("c", now, { state: "partial", sources: [{ id: "x", name: "X", count: 0, failed: true }] }), scan("b", now - 20 * hour), scan("a", now - 60 * hour)];
