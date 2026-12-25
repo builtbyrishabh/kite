@@ -14,7 +14,9 @@ const depthLimit = 256;
 const chunkSize = 64 * 1024;
 
 // noembed and noframes hold markup that the parser would return as text.
-const skipped = new Set(["iframe", "noembed", "noframes", "noscript", "script", "style", "svg", "template"]);
+const skipped = new Set([
+  "audio", "canvas", "datalist", "iframe", "noembed", "noframes", "noscript", "object", "script", "style", "svg", "template", "video",
+]);
 
 const blocks = new Set([
   "address", "article", "aside", "blockquote", "br", "caption", "center", "dd", "details", "dialog", "dir", "div", "dl", "dt",
@@ -25,7 +27,7 @@ const blocks = new Set([
 // These never have an end tag.
 const voids = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
 
-const concealed = /\b(?:display\s*:\s*none|visibility\s*:\s*hidden)\b/i;
+const concealed = /(?<![\w-])(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*[0.]+(?![\d.]))/i;
 
 // Stands for an inline tag. The reader may or may not see a gap there.
 const seam = "\0";
@@ -94,11 +96,12 @@ async function readHtml(html: string, page: URL, signal: AbortSignal): Promise<O
     link = undefined;
     const mailto = /^\s*mailto:([^?]*)/i.exec(href)?.[1];
     if (mailto !== undefined) {
-      const content = clean(shown.slice(start).join(""));
+      const content = shown.slice(start).join("");
       const to = recipient(mailto);
       const written = mentions(content);
-      if (written.some(email => email !== to)) written.forEach(email => disputed.add(email));
-      else if ((content || icon) && start < doubt) emails.add(to);
+      for (const email of written) if (email && email !== to) disputed.add(email).add(to);
+      // An address in the text is left to the final pass, which also sees what surrounds the link.
+      if (!written.length && (clean(content) || icon) && start < doubt) emails.add(to);
       return;
     }
     const url = resolve(href);

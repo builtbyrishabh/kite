@@ -338,8 +338,10 @@ test("the page is decoded with the charset a browser would use, or refused", asy
     [Buffer.from("Müller"), "text/html", "Müller"],
     [old + "Müller", "text/html; charset=utf-8", "Müller"],
     ["\ufeff" + old + "Müller", "text/html; charset=windows-1252", "Müller"],
+    [Buffer.from("\ufeffMüller", "utf16le"), "text/html; charset=windows-1252", "Müller"],
+    [Buffer.from("\ufeffMüller", "utf16le").swap16(), "text/html; charset=utf-8", "Müller"],
     ["<!-- <meta charset=windows-1252> --><script>'<meta charset=windows-1252>'</script>Müller", "text/html", "Müller"],
-    ["<meta name=description content='charset=windows-1252'>Müller", "text/html", "Müller"],
+    ["<meta name=description content='text/html; charset=windows-1252'>Müller", "text/html", "Müller"],
     ["<meta charset=utf-16>Müller", "text/html", "Müller"],
     ["<meta charset=windows-1252>Müller", "text/plain", "Müller"],
   ] as const) assert.ok((await reply(body, type)).body.endsWith(expected), body.toString("latin1"));

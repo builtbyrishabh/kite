@@ -149,6 +149,8 @@ test("hidden elements stay hidden until they end, also in malformed markup", asy
     ["a<div hidden><!-- </div> -->b</div>c", "ac"],
     ["a<div hidden>b", "a"],
     ["a<p style='color:red; DISPLAY : none!important'>b</p><p style=visibility:hidden>c</p><p style='display:block'>d</p>", "a\nd"],
+    ["a<p style='opacity:0'>b</p><p style='opacity: 0.0;'>c</p><p style='opacity:0%'>d</p><p style='opacity:0.5'>e</p><p style='fill-opacity:0'>f</p>", "a\ne\nf"],
+    ["a<video>b</video><audio>c</audio><object>d</object><canvas>e</canvas><datalist><option>f</datalist><details>g</details>", "a\ng"],
     ["a<dialog>b</dialog><dialog open>c</dialog><div popover>d</div>", "a\nc"],
   ] as const) assert.equal(await text(body), expected, body);
   assert.deepEqual(await read("<div hidden><title>a</title><base href=/x/><a href=b>c</a><a href=mailto:d@example.org>e</a>f@example.org</div><a href=/i style=display:none>i</a><a href=g>h</a>"), {
@@ -179,7 +181,11 @@ test("only a complete address that a reader can see is published", async () => {
 test("a mail link counts when its visible content agrees", async () => {
   for (const [body, expected] of [
     ["<a href=' MailTo:%61@example.org ?to=b@example.org&body=c@example.org'>Write</a>", ["a@example.org"]],
-    ["<a href=mailto:A@example.org><b>a@</b><wbr>example.org</a>", ["a@example.org"]],
+    // The text shows an address, so what surrounds the link decides
+    ["<a href=mailto:A@example.org>a@example.org</a>", ["a@example.org"]],
+    ["<a href=mailto:a@example.org>a@example.org</a>.uk sales<a href=mailto:b@example.org>b@example.org</a>", []],
+    ["<a href=mailto:a@example.org><b>a@</b><wbr>example.org</a>", []],
+    ["<a href=mailto:a@example.org>Email<b>a@example.org</b></a> a@example.org", ["a@example.org"]],
     ["<a href=mailto:a@example.org><svg aria-hidden=true></svg></a> <a href=mailto:b@example.org><img src=x></a>x", ["a@example.org", "b@example.org"]],
     // Nobody sees these
     ["<a href=mailto:a@example.org></a> <a href=mailto:b@example.org> <i></i>&nbsp;</a><a href=mailto:c@example.org aria-label=Mail></a>x", []],
@@ -193,7 +199,7 @@ test("a mail link counts when its visible content agrees", async () => {
     ["<a href=mailto:a@example.org>b@example.org</a>", []],
     ["<a href=mailto:a@example.org>a@example.org or b@example.org</a>", []],
     ["<a href=mailto:team@example.org>sales<b>team@example.org</b></a>", []],
-    ["<a href=mailto:a@example.org>b@example.org</a> b@example.org <a href=mailto:c@example.org>Mail</a>", ["c@example.org"]],
+    ["<a href=mailto:a@example.org>b@example.org</a> a@example.org b@example.org <a href=mailto:c@example.org>Mail</a>", ["c@example.org"]],
     // An empty link says nothing about the same address elsewhere
     ["<a href=mailto:a@example.org><i class=icon></i></a> a@example.org", ["a@example.org"]],
     // Not one address

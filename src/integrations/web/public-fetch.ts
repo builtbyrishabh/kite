@@ -129,12 +129,16 @@ function decompressor(encoding = "identity") {
   }
 }
 
+const marks = [["\xef\xbb\xbf", "utf-8"], ["\xfe\xff", "utf-16be"], ["\xff\xfe", "utf-16le"]] as const;
+
 // Browsers look for the declaration in the first 1024 bytes.
 function declaredCharset(bytes: Buffer) {
   let found: string | undefined;
   new Parser({
-    onopentag(tag, { charset, content = "" }) {
-      if (tag === "meta") found ??= charset ?? /^\s*text\/html\s*;\s*charset\s*=\s*["']?([^\s"';]+)/i.exec(content)?.[1];
+    onopentag(tag, { charset, content = "", "http-equiv": header }) {
+      if (tag !== "meta") return;
+      const typed = header?.toLowerCase() === "content-type" ? /charset\s*=\s*["']?([^\s"';]+)/i.exec(content)?.[1] : undefined;
+      found ??= charset ?? typed;
     },
   }).end(bytes.toString("latin1", 0, 1024));
   // The declaration was readable byte by byte, so the page is not UTF-16.
@@ -156,8 +160,8 @@ async function readPage(response: IncomingMessage): Promise<Omit<PublicPage, "ur
     chunks.push(chunk);
   }
   const bytes = Buffer.concat(chunks);
-  const marked = bytes.toString("utf8", 0, 3) === "\ufeff";
-  const encoding = marked ? "utf-8" : charset ?? (type === "text/html" ? declaredCharset(bytes) : undefined);
+  const marked = marks.find(([mark]) => bytes.toString("latin1", 0, 3).startsWith(mark))?.[1];
+  const encoding = marked ?? charset ?? (type === "text/html" ? declaredCharset(bytes) : undefined);
   // A replacement character could hide the start of an address, so the whole page has to decode.
   return { type, body: new TextDecoder(encoding, { fatal: true }).decode(bytes) };
 }
