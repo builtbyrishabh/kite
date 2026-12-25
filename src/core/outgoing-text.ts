@@ -19,7 +19,7 @@ const link = /(?:(?<![\w+.-])[a-z][\w+.-]*:\/\/|(?:mailto|tel|sms|data|javascrip
 const emailOrHandle = /(?<![\w.+-])[\w.+-]*@[\p{L}\p{N}_.+-]+/u;
 const domain = /(?<![\p{L}\p{N}.-])(?:[*`]{0,2}[\p{L}\p{N}-]+[*`]{0,2}\s*\.){1,12}(?:\p{L}{2,}|xn--[\w-]+)(?:[\/:?#][^\s<>]*)?/u;
 const webEnding = /\.(?:com|net|org|io|co|ai|app|dev|me|info|xyz|link|site|shop|ly|gg|us|uk|ca|au|in|de|fr|it|es|nl|br|mx|cn|jp|kr|ru|pl|se|ch|nz|sg|za|ie|eu)$/;
-const codeReference = /^[^\/:?#]+\.(?:[cm]?[jt]sx?|py|rs|sh|java|cpp|css|html)(?:\/\w+|:\d*)[.!?]?$/i;
+const codeReference = /^[^\/:?#]+\.(?:[cm]?[jt]sx?\/\w+|(?:[cm]?[jt]sx?|py|rs|sh|java|cpp|css|html):\d*)[.!?]?$/i;
 const ipv4 = /\b(?:\d{1,3}\.){3}\d{1,3}\b/;
 const phone = /(?:\+\d|\(\d|(?<!\d\.)\b0(?=\d))(?:[ ().\/\p{Pd}]*\d){6,}|\b\d{3}[ .\/\p{Pd}]\d{3}[ .\/\p{Pd}]\d{4}\b/u;
 const contact = new RegExp([link.source, emailOrHandle.source, ipv4.source, phone.source,
