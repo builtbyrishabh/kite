@@ -45,12 +45,6 @@ export function useFocusAfter<T extends HTMLElement>(next: (root: T, row: Elemen
   };
 }
 
-// The field someone writes in. A page that arrives late must not take the keyboard from it.
-export function writing() {
-  const field = document.activeElement;
-  return field instanceof HTMLElement && field.matches(":read-write") ? field : undefined;
-}
-
 // A heading gets the focus only from code, so that a screen reader goes on from there.
 export function headingOf(root: Element | null | undefined) {
   const heading = root?.querySelector<HTMLElement>("h1, h2, h3");

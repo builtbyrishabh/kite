@@ -1,6 +1,5 @@
 import "./style.css";
 import { lazy, startTransition, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   ArrowUp, Bot, BriefcaseBusiness, ChevronRight, CirclePause, Handshake, House, LoaderCircle, MessageCircle,
@@ -12,7 +11,6 @@ import type { MaterialRequest } from "../core/brief.ts";
 import { acceptBrief } from "./requests.ts";
 import { canPrepare } from "../core/freshness.ts";
 import { QueueBadge, QueueProvider, Today } from "./today.tsx";
-import { writing } from "./focus.ts";
 import { ActionsContext, Avatar, Logo, Problem, Row, Sheet, useActions, useKite, type Actions, type JobTab, type Page } from "./ui.tsx";
 import { kept, somethingUnsaved, unsaved } from "./unsaved.ts";
 import { displaySite, shortcut } from "./words.ts";
@@ -210,20 +208,14 @@ function App() {
     // A tab keeps the focus. A new page, or a control that is gone, hands it to the heading.
     const moved = previous.page !== place.page || previous.client !== place.client || previous.job !== place.job;
     const heading = main.current.querySelector("h1");
-    if (!heading || writing() || !moved && document.activeElement !== document.body) return;
+    if (!heading || !moved && document.activeElement !== document.body) return;
     heading.tabIndex = -1;
     heading.focus();
   }, [place, job]);
 
-  const navigate = useCallback((next: (current: Place) => Place) => {
-    const pressed = document.activeElement;
-    flushSync(() => setModal(undefined));
-    // A dialog that closes can put the focus back into the question field. Nobody writes there yet.
-    if (document.activeElement !== pressed) writing()?.blur();
-    // Keep the page on screen until the code for the next one is ready.
-    startTransition(() => move(next));
-  }, []);
   const actions = useMemo<Actions>(() => {
+    // Keep the page on screen until the code for the next one is ready.
+    const navigate = (next: (current: Place) => Place) => { setModal(undefined); startTransition(() => move(next)); };
     const open = (current: Place, next: Pick<Place, "client" | "job">): Place =>
       ({ page: current.page, view: current.view, list: current.list, ...next, from: next.job?.id && next.job.id === current.job?.id ? current.from : current });
     async function run(command: Command, success?: string) {
@@ -263,7 +255,7 @@ function App() {
         if (error) toast(error, true);
       },
     };
-  }, [toast, navigate]);
+  }, [toast]);
 
   if (failure) return <Failed/>;
   if (!data) return <div className="empty"><Logo/>Opening Kite…</div>;
@@ -293,7 +285,8 @@ function App() {
       {modal === "find" && <Find close={() => setModal(undefined)}/>}
       {modal === "chat" && <Conversation close={() => setModal(undefined)} job={job} page={page} prepare={(target, brief) => {
         acceptBrief(target, brief);
-        navigate(current => ({ ...current, job: { id: target.id, tab: "Application", revision: (current.job?.revision ?? 0) + 1 }, from: current.job ? current.from : current }));
+        setModal(undefined);
+        startTransition(() => move(current => ({ ...current, job: { id: target.id, tab: "Application", revision: (current.job?.revision ?? 0) + 1 }, from: current.job ? current.from : current })));
       }}/>}
     </div></QueueProvider> : <Suspense><FirstRun/></Suspense>}
     <div role="status">{notice && !notice.error && <Toast className="toast" text={notice.text} dismiss={() => setNotice(undefined)}/>}</div>

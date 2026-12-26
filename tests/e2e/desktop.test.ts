@@ -2162,15 +2162,6 @@ test("long job and client lists search every result and return focus to the open
       await button(page, "Back").press("Enter");
       await target.and(page.locator(":focus")).waitFor();
       assert.equal(await target.textContent(), text);
-      // Someone who goes into the question field before the page is there goes on writing.
-      const question = page.getByLabel("Ask Kite");
-      for (const [way, there] of [[target, button(page, "Back")], [button(page, "Back"), target]] as const) {
-        await way.evaluate((control: HTMLElement) => { control.click(); document.querySelector<HTMLElement>(".ask input")!.focus(); });
-        await there.waitFor();
-        await page.keyboard.type("Which one?");
-        assert.equal(await question.inputValue(), "Which one?");
-      }
-      await question.fill("");
       await search.fill("Quarry 1");
       await page.getByRole("status").filter({ hasText: "Showing 100 of 111" }).waitFor();
       await more.press("Enter");
