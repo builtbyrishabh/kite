@@ -1,0 +1,15 @@
+.client-event { display: grid; justify-items: end; gap: 5px; flex-shrink: 0; }
+.client-page { overflow-wrap: anywhere; }
+.client-page .heading { flex-wrap: wrap; }
+.client-page .link { white-space: normal; text-align: left; }
+.client-page section { margin-block: 0; }
+.client-history { list-style: none; padding: 0; }
+.client-history li { margin-bottom: 12px; }
+.client-history small { display: block; }
+.client-hold { display: block; margin-top: 5px; }
+.heading:has(.client-actions) { flex-wrap: wrap; }
+.heading:has(.client-actions) .filter-input { flex: 1 1 160px; max-width: 245px; min-width: 0; }
+.client-actions { flex-shrink: 0; }
+.client-search { margin-bottom: 12px; }
+.client-link { text-decoration: underline; text-underline-offset: 3px; }
+@media (max-width: 600px) { .client-event { justify-items: start; } }

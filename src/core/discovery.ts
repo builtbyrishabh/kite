@@ -1,5 +1,5 @@
 import { stale } from "./freshness.ts";
-import { identity, matcher, rank } from "./match.ts";
+import { companyKey, identity, matcher, rank } from "./match.ts";
 import type { JobSource, Listing } from "./ports.ts";
 import type { Opportunity, Scan, Settings } from "./model.ts";
 
@@ -7,6 +7,15 @@ export function startScan(at: number): Scan {
   return {
     id: crypto.randomUUID(), at, total: 0, added: 0, strong: 0, state: "running", excluded: {}, sources: [],
   };
+}
+
+export function withoutReviews(stored: Opportunity): Opportunity {
+  const job = structuredClone(stored);
+  delete job.review;
+  if (job.introduction) delete job.introduction.review;
+  if (job.followUp) delete job.followUp.review;
+  if (job.materials) delete job.materials.review;
+  return job;
 }
 
 export async function discover(sources: JobSource[], scan: Scan, settings: Settings, previous: Opportunity[], signal: AbortSignal) {
@@ -31,9 +40,12 @@ export async function discover(sources: JobSource[], scan: Scan, settings: Setti
     const origin = { id: sourceId, name, website, checkable: Boolean(source.verify) };
     scan.sources.push({ id: sourceId, name, count: listings.length, failed });
     scan.total += listings.length;
-    for (const listing of listings) {
-      const id = identity(listing);
+    for (const summary of listings) {
+      const id = identity(summary);
       const existing = old.get(id);
+      const listing = existing?.source.id === source.id && source.complete ? source.complete(summary, {
+        company: existing.company, publishedAt: existing.publishedAt, updatedAt: existing.updatedAt, expiresAt: existing.expiresAt, form: existing.form,
+      }) : summary;
       if (existing?.stage === "closed") {
         exclude("Dismissed");
         continue;
@@ -54,7 +66,7 @@ export async function discover(sources: JobSource[], scan: Scan, settings: Setti
         if (selected.delete(id)) exclude("Duplicate");
         if (existing) {
           const updated = mergeListing(listing, origin, [], existing, scan.at);
-          retired.set(id, { ...updated, review: undefined, insights: undefined });
+          retired.set(id, { ...withoutReviews(updated), insights: undefined });
         }
         exclude(matches);
         continue;
@@ -70,15 +82,24 @@ export async function discover(sources: JobSource[], scan: Scan, settings: Setti
   }
   for (const job of previous) {
     if (!selected.has(job.id) && !retired.has(job.id) && job.matches.length && stale(job, scan.at)) {
-      retired.set(job.id, { ...job, matches: [], review: undefined, insights: undefined });
+      retired.set(job.id, { ...withoutReviews(job), matches: [], insights: undefined });
     }
   }
   // Confirm the next shortlist against the live detail endpoint when one exists.
   const candidates = [...selected.values()].filter(job => job.stage === "new" &&
     (!job.announcedAt || old.get(job.id)?.verificationFailed) && job.matches[0]?.bucket === "strong").sort(rank).slice(0, 5);
-  for (const job of candidates) {
-    if (!job.source.checkable) continue;
-    const current = await verifyOpening(job, sources, settings, scan.at, signal);
+  const checks = candidates.filter(job => job.source.checkable);
+  // Several search feeds can share one board and its detail endpoint.
+  const byBoard = Map.groupBy(checks, job => job.source.website);
+  const verified = new Map<string, Opportunity>();
+  await Promise.all([...byBoard.values()].map(async group => {
+    for (const job of group) {
+      signal.throwIfAborted();
+      verified.set(job.id, await verifyOpening(job, sources, settings, scan.at, signal));
+    }
+  }));
+  for (const job of checks) {
+    const current = verified.get(job.id)!;
     if (current.matches.length) selected.set(job.id, current);
     else {
       selected.delete(job.id);
@@ -101,14 +122,23 @@ export async function discover(sources: JobSource[], scan: Scan, settings: Setti
 
 function mergeListing(listing: Listing, source: Opportunity["source"], matches: Opportunity["matches"],
   old: Opportunity | undefined, now: number): Opportunity {
-  const keys = [...Object.keys(listing), "applyUrl", "salary", "eligibleCountries", "utcOffsets",
+  const keys = [...Object.keys(listing), "applyUrl", "invitation", "form", "salary", "eligibleCountries", "utcOffsets",
     "publishedAt", "updatedAt", "expiresAt"] as (keyof Listing)[];
   const changed = old && keys.some(key =>
     JSON.stringify(old[key]) !== JSON.stringify(listing[key]));
   return {
     ...listing, id: identity(listing), matches, source, lastSeen: now,
     firstSeen: old?.firstSeen ?? now, stageAt: old?.stageAt ?? now, stage: old?.stage ?? "new",
-    saved: old?.saved ?? false, notes: old?.notes ?? "", draft: old?.draft,
+    sentThread: old?.sentThread,
+    saved: old?.saved ?? false, notes: old?.notes ?? "", draft: old?.draft, automaticDraft: old?.automaticDraft,
+    contact: old?.contact && companyKey(old.company) === companyKey(listing.company) ? old.contact : undefined,
+    manualOutreach: old?.manualOutreach,
+    introPending: old?.introPending, followedUpAt: old?.followedUpAt,
+    introduction: changed && old?.introduction ? { ...old.introduction, review: undefined } : old?.introduction,
+    followUp: changed && old?.followUp ? { ...old.followUp, review: undefined } : old?.followUp,
+    materials: changed && old?.materials ? { ...old.materials, review: undefined } : old?.materials,
+    // A refreshed listing must not return a paused application to automatic outreach.
+    hold: old?.hold,
     verifiedAt: changed ? undefined : old?.verifiedAt, announcedAt: old?.announcedAt,
     insights: changed ? undefined : old?.insights,
     review: changed ? undefined : old?.review,
@@ -124,16 +154,18 @@ export async function verifyOpening(job: Opportunity, sources: JobSource[], sett
     if (!source?.verify) throw new Error("Source unavailable.");
     const listing = await source.verify(job.externalId, signal);
     signal.throwIfAborted();
-    if (!listing) return { ...job, withdrawn: true, verificationFailed: false, verifiedAt: undefined,
-      matches: [], review: undefined, insights: undefined };
+    if (!listing) {
+      return { ...withoutReviews(job), withdrawn: true, verificationFailed: false, verifiedAt: undefined,
+        matches: [], insights: undefined };
+    }
     if (identity(listing) !== job.id) throw new Error("Different listing.");
     const matches = matcher(settings, now)(listing);
     const current = mergeListing(listing, job.source, typeof matches === "string" ? [] : matches, job, now);
-    if (!current.matches.length) delete current.review;
-    return { ...current, verifiedAt: now };
+    current.verifiedAt = now;
+    return current.matches.length ? current : withoutReviews(current);
   } catch {
     signal.throwIfAborted();
-    const unconfirmed = { ...job, verificationFailed: true, verifiedAt: undefined, review: undefined };
+    const unconfirmed = { ...withoutReviews(job), verificationFailed: true, verifiedAt: undefined };
     const matches = matcher(settings, now)(unconfirmed);
     return { ...unconfirmed, matches: typeof matches === "string" ? [] : matches };
   }

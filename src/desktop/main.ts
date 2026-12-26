@@ -4,16 +4,26 @@ import { homedir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Kite } from "../core/kite.ts";
+import { Updates } from "../core/update.ts";
+import { renderCv, renderLetter } from "./letter.ts";
 import { Store } from "../storage/store.ts";
 import { createAgents } from "../integrations/agents/index.ts";
 import { demoAgent } from "../integrations/agents/demo.ts";
-import { createSources } from "../integrations/sources/index.ts";
+import { whatsapp } from "../integrations/whatsapp.ts";
+import { linkedIn } from "../integrations/linkedin.ts";
+import { createSources, exploration } from "../integrations/sources/index.ts";
+import { createLeadSources } from "../integrations/leads/index.ts";
+import { demoSite } from "../integrations/web/demo.ts";
+import { siteReader } from "../integrations/web/site-reader.ts";
 import { isManagedMail, loadMail, saveMail } from "./mail.ts";
-import type { JobSource } from "../core/ports.ts";
+import { loadSources, saveSource } from "./sources.ts";
+import type { JobSource, LeadSource } from "../core/ports.ts";
 
 process.umask(0o077);
 app.setName("Kite");
 const demoOnly = process.argv.includes("--demo");
+const hiddenTest = process.env.KITE_HIDDEN_TEST === "1" && !!process.env.KITE_DATA_DIR && (!app.isPackaged || demoOnly);
+if (hiddenTest && process.platform === "darwin") app.setActivationPolicy("prohibited");
 const home = (!app.isPackaged || demoOnly) && process.env.KITE_DATA_DIR
   ? resolve(process.env.KITE_DATA_DIR) : join(app.getPath("appData"), "Kite");
 mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -30,11 +40,15 @@ if (process.platform === "darwin") {
 
 let window: BrowserWindow | undefined;
 let engine: Kite;
+const updates = new Updates();
 let database: Store;
 let demo = demoOnly;
 let switching = false;
+let quitting = false;
+let timer: NodeJS.Timeout | undefined;
 
 function show() {
+  if (hiddenTest) return;
   if (!window || window.isDestroyed()) {
     if (engine && app.isReady()) createWindow();
     return;
@@ -49,28 +63,44 @@ function update() {
 }
 
 async function workspace(sample: boolean) {
-  const connection = await loadMail(vault, sample);
+  const [connection, connections] = await Promise.all([loadMail(vault, sample), loadSources(home, sample)]);
   const db = new Store(join(home, sample ? "sample.sqlite" : "kite.sqlite"));
   const boards = new Map<string, JobSource>();
+  const leads = new Map<string, LeadSource>();
   const next = new Kite({
+    renderLetter, renderCv, connections,
+    publisher: sample ? undefined : linkedIn(process.env.KITE_LINKEDIN_MEMBER, process.env.KITE_LINKEDIN_TOKEN),
+    chat: sample ? undefined : whatsapp(),
     store: db, demo: sample, agents: sample ? [demoAgent()] : createAgents(), ...connection,
     now: Date.now, changed: update, open: url => shell.openExternal(url),
-    sources(country, publicQueries) {
-      return createSources({ country, demo: sample, publicQueries, cache: boards });
+    sources(plan) {
+      return createSources({ ...plan, demo: sample, cache: boards,
+        explore: sample ? [] : exploration(db.list("scans", 20), db.list("opportunities")) });
     },
+    leads: () => createLeadSources({ demo: sample, cache: leads }),
+    site: sample ? demoSite() : siteReader(),
     notify(title, body) {
-      if (sample || !Notification.isSupported()) return;
+      if (hiddenTest || sample || !Notification.isSupported()) return;
       const notification = new Notification({ title, body, silent: true });
       notification.on("click", show);
       notification.show();
     },
   });
+  await engine?.close();
+  clearInterval(timer);
+  timer = undefined;
   database?.close();
   database = db;
   engine = next;
   demo = sample;
-  await engine.checkProviders();
-  if (sample) await engine.tick();
+}
+
+async function startSchedule() {
+  if (quitting) return;
+  const current = engine;
+  await current.checkProviders();
+  if (quitting || engine !== current) return;
+  timer = setInterval(tick, demo ? 1_000 : 60_000).unref();
 }
 
 function trusted(event: IpcMainInvokeEvent) {
@@ -81,7 +111,7 @@ function trusted(event: IpcMainInvokeEvent) {
 }
 
 function bindIPC() {
-  ipcMain.handle("kite:snapshot", event => { trusted(event); return engine.snapshot(); });
+  ipcMain.handle("kite:snapshot", (event, have: unknown) => { trusted(event); return updates.next(engine.snapshot(), have); });
   ipcMain.handle("kite:act", (event, command) => {
     trusted(event);
     if (switching) return { error: "Finishing setup." };
@@ -95,6 +125,9 @@ function bindIPC() {
     switching = true;
     try {
       await workspace(sample);
+      await startSchedule();
+      if (quitting) return {};
+      if (sample) await engine.tick();
       window?.reload();
       return {};
     } catch {
@@ -118,6 +151,20 @@ function bindIPC() {
       switching = false;
     }
   });
+  ipcMain.handle("kite:discovery", async (event, value) => {
+    trusted(event);
+    if (demo) return { error: "Sample sources stay offline." };
+    if (switching || engine.busy) return { error: "Finish the current task first." };
+    switching = true;
+    try {
+      engine.changeSources(await saveSource(home, value));
+      return {};
+    } catch {
+      return { error: "Could not update this source. Check the credentials and OS keychain." };
+    } finally {
+      switching = false;
+    }
+  });
 }
 
 function createWindow() {
@@ -134,27 +181,42 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   win.webContents.on("will-navigate", event => event.preventDefault());
   win.webContents.on("will-attach-webview", event => event.preventDefault());
-  win.once("ready-to-show", () => win.show());
+  if (!hiddenTest) win.once("ready-to-show", () => win.show());
   win.on("closed", () => { window = undefined; });
   void win.loadFile(page);
 }
 
 function tick() {
-  if (!switching) void engine.tick();
+  if (timer && !switching && !quitting) void engine.tick();
 }
 
 async function start() {
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, respond) => respond(false));
+  // Outside macOS, Electron would download a spelling dictionary from Google without asking, even with the spell checker off.
+  session.defaultSession.setSpellCheckerLanguages([]);
+  // The Copy buttons may write plain text. Reading the clipboard and everything else stays refused.
+  session.defaultSession.setPermissionRequestHandler((contents, permission, respond, { isMainFrame }) =>
+    respond(permission === "clipboard-sanitized-write" && isMainFrame && contents === window?.webContents));
   session.defaultSession.setPermissionCheckHandler(() => false);
   await workspace(demo);
   bindIPC();
   createWindow();
   app.on("activate", () => window ? show() : createWindow());
   app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
-  app.on("before-quit", () => engine.cancel());
+  let readyToQuit = false;
+  app.on("before-quit", event => {
+    if (readyToQuit) return;
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
+    clearInterval(timer);
+    void engine.close().then(() => {
+      readyToQuit = true;
+      app.quit();
+    });
+  });
   app.on("will-quit", () => database.close());
   powerMonitor.on("resume", tick);
-  setInterval(tick, 60_000).unref();
+  await startSchedule();
   tick();
 }
 

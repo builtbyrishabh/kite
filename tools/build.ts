@@ -7,6 +7,7 @@ await mkdir("dist");
 await Promise.all([
   build({
     entryPoints: ["src/desktop/main.ts"], outfile: "dist/main.mjs",
+    minify: true, keepNames: true,
     platform: "node", format: "esm", target: "node24", external: ["electron"], bundle: true,
   }),
   build({

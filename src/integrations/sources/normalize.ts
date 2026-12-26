@@ -1,5 +1,6 @@
 import { decodeHTML } from "entities";
 import { z } from "zod";
+import { applicationLimit } from "../../core/approach.ts";
 import type { Listing } from "../../core/ports.ts";
 
 export const field = z.string().trim().min(1).max(500);
@@ -31,6 +32,10 @@ export function readJobs<T>(
   return [...jobs.values()];
 }
 
+export function tidy(text: string) {
+  return text.replace(/[^\S\n]+/g, " ").replace(/ *\n\s*/g, "\n").trim();
+}
+
 // Render only the returned text as text. Never evaluate a feed's markup or embedded links.
 export function plainText(html: string) {
   let skip = false;
@@ -40,7 +45,7 @@ export function plainText(html: string) {
     if (/^<\/(script|style)>/i.test(part)) skip = false;
     return /^<\/?(p|li|br|h[1-6]|div|tr)\b/i.test(part) ? "\n" : "";
   }).join("");
-  return decodeHTML(text).replace(/[^\S\n]+/g, " ").replace(/ *\n\s*/g, "\n").trim();
+  return tidy(decodeHTML(text));
 }
 
 export function isoDate(value?: string | number | null): string | undefined {
@@ -65,4 +70,45 @@ export function salary(
     case "monthly": case "1 MONTH": return { currency, min, max, period: "month" };
     case "hourly": case "1 HOUR": return { currency, min, max, period: "hour" };
   }
+}
+
+// Only the clearest ways to ask for text or no files. "We store logs in plain text" describes the work.
+const wantsText = [
+  /\bno (?:\w+ ){0,2}(?:files|documents|docs|uploads)\b/i,
+  /\b(?:text|word|docx?)(?: format)? only\b/i,
+  /\be-?mail body\b|\bbody of (?:the|your|an?) e-?mail\b/i,
+  /\b(?:only|please|prefer|send|applications?)\b[^.!?]{0,60}\bplain[- ]?text\b|\bplain[- ]?text\b[^.!?]{0,30}\b(?:only|please)\b/i,
+];
+
+// Only the standard document pair can be supplied without more instructions.
+export function applicationAddress(text: string) {
+  const flat = text.replace(/\s+/g, " ");
+  // Automatic mail always carries two PDFs. Leave any post that mentions PDFs or attachments to the applicant.
+  if (applicationLimit(text) || /pdf|\battach/i.test(flat) || wantsText.some(rule => rule.test(flat))) return;
+  const extra = /\b(?:include|provide|submit|send|share)\b[^.!?\n]{0,80}\b(?:portfolio|links?|samples?|examples?|references?|github|videos?|rates?)\b/i;
+  if (/\b(?:no (?:emails?|agencies|bots|automated|attachments?|cover letters?|cvs?)|do not|don['’]t|unsubscribe|subject|referral|only via|apply (?:here|online)|form|without (?:a |your )?(?:cv|cover letter|resume))\b/i.test(flat)) return;
+  if (/\b(?:no-reply|noreply|abuse|privacy|support)@/i.test(text)) return;
+  const hits = text.match(/@/g);
+  if (hits?.length !== 1) return;
+  if (/résumé|\b(?:resume|cv|cover letter)\b/i.test(text)) {
+    const line = /(?:^|[.!?\n|]\s*)(?:to apply[, :]*)?(?:please )?(?:send|email) (?:your |a )?(?:cv|résumé|resume)(?: (?:and|&) (?:a |your )?cover letter)? to[: ]+([^\s,;<>]+?)[.!]?\s*$/i.exec(text);
+    if (!line) return;
+    const before = text.slice(0, line.index);
+    if (extra.test(before) || /(?:résumé|\b(?:resume|cv|cover letter|include|provide|submit|video|sample work)\b)/i.test(before)) return;
+    return z.email().safeParse(line[1]).data;
+  }
+  // Match the complete instruction. "Email ... for questions" is not an invitation.
+  const line = /(?:^|[.!?\n|]\s*)(?:(to apply)[, :]+)?(?:please )?(?:(email(?: (?:me|us) at)?)|apply (?:by email |via email )?(?:at|to)|send (?:a |your )?(?:short )?(?:intro|note|introduction|application) to)[: ]+([^\s,;<>]+?)(?:[.!](?=\s|$)|\s*$)/i.exec(text);
+  if (!line) return;
+  const [, apply, email, address] = line;
+  const before = text.slice(0, line.index);
+  const after = text.slice(line.index + line[0].length);
+  if (extra.test(before) || extra.test(after)) return;
+  if (!apply && email) {
+    // A generic "email me" needs an explicitly hiring-related mailbox.
+    if (!address || !/^(?:apply|applications?|jobs?|careers?|hiring|recruiting|recruitment)@/i.test(address)) return;
+    const otherPurpose = /\b(?:questions?|[ei]nquir(?:y|ies)|accessibility|accommodations?|more info(?:rmation)?)\b/i;
+    if (otherPurpose.test(before.slice(-160)) || otherPurpose.test(after.slice(0, 160))) return;
+  }
+  return z.email().safeParse(address).data;
 }

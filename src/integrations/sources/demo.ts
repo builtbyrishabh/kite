@@ -1,6 +1,10 @@
 import { ashby } from "./ashby.ts";
 import { himalayas } from "./himalayas.ts";
 import { jobSource, type Feed } from "./http.ts";
+import { greenhouse } from "./greenhouse.ts";
+import { jobicy } from "./jobicy.ts";
+import { sampleBoard } from "./demo-discovery.ts";
+import type { Board } from "../../core/sourcing.ts";
 
 // Keep fictional posts on the same parsing path, including pay periods and location restrictions.
 function demo(feed: Feed, jobs: unknown[]) {
@@ -16,7 +20,7 @@ function demo(feed: Feed, jobs: unknown[]) {
   }, async () => Response.json({ jobs }));
 }
 
-export function demoSources() {
+export function demoSources(boards: Board[] = [], jobicyQuery?: string) {
   const now = Math.floor(Date.now() / 1000);
   const hoursAgo = (n: number) => now - n * 3600;
   const post = (slug: string) => {
@@ -53,7 +57,7 @@ export function demoSources() {
       pubDate: hoursAgo(4), employmentType: "Contractor", locationRestrictions: [], timezoneRestrictions: [],
       salaryPeriod: "hourly", minSalary: 60, maxSalary: 85,
       categories: ["TypeScript", "Next.js", "React", "AI agents"],
-      description: "<p>Design a dashboard that shows which AI workflows failed and lets operators retry them.</p><p>We have a TypeScript API, a Next.js frontend, and four weeks to ship. We need a contractor for 20 hours per week, fully remote worldwide.</p><p>Include an example of a similar workflow you have shipped.</p>",
+      description: "<p>Design a dashboard that shows which AI workflows failed and lets operators retry them.</p><p>We have a TypeScript API, a Next.js frontend, and four weeks to ship. We need a contractor for 20 hours per week, fully remote worldwide.</p><p>Project owner: Jo Silva.</p><p>Include an example of a similar workflow you have shipped.</p>",
     },
     {
       ...post("juniper"), title: "Freelance AI Product Engineer", companyName: "Juniper Desk",
@@ -63,7 +67,30 @@ export function demoSources() {
     },
   ];
   const jobUrl = "https://jobs.ashbyhq.com/acorn/product-engineer";
+  const board = greenhouse("cedarworks", "Cedar Works");
+  const jobs = sampleBoard();
+  const cedar = jobSource({ ...board, id: "demo-" + board.id }, async url =>
+    Response.json(url.endsWith("?questions=true") ? {
+      ...jobs[0], questions: [
+        { label: "First name", required: true, fields: [{ name: "first_name", type: "input_text" }] },
+        { label: "Résumé", required: true, fields: [{ name: "resume", type: "input_file" }] },
+        { label: "Cover letter", required: false, fields: [{ name: "cover_letter", type: "input_file" }] },
+        { label: "Describe a project where you helped operators recover from a failed task. (Max 450 characters)",
+          required: true, fields: [{ name: "question_1001", type: "textarea" }] },
+        { label: "Are you eligible to work here?", required: true, fields: [{ name: "question_1002", type: "multi_value_single_select" }] },
+      ],
+    } : { jobs }));
+  const contract = {
+    id: 831, url: "https://jobicy.com/jobs/831-kite-sample", companyName: "Fieldstone Studio",
+    jobTitle: "TypeScript AI Workflow Developer", jobGeo: "Worldwide", jobTypeSlugs: ["contract"],
+    jobDescription: "Build a TypeScript and React console to replay failed AI workflows. Project owner: Rae Lane. Please include a similar example.",
+    pubDate: new Date(hoursAgo(3) * 1000).toISOString(),
+  };
+  const matchesTerm = jobicyQuery && (contract.jobTitle + " " + contract.jobDescription).toLowerCase().includes(jobicyQuery.toLowerCase());
   return [
+    ...jobicyQuery ? [demo({ ...jobicy("IN"), id: "jobicy-mcp", name: "Jobicy · MCP" }, matchesTerm ? [contract] : [])] : [],
+    ...boards.some(b => b.platform === "greenhouse" && b.slug === "cedarworks")
+      ? [cedar] : [],
     demo(himalayas("IN", "TypeScript"), openings),
     demo(himalayas("IN", "TypeScript", "contracts"), projects),
     demo(ashby("acorn", "Acorn Cloud"), [{

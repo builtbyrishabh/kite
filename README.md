@@ -2,13 +2,36 @@
 
 [![Desktop checks](https://github.com/builtbyrishabh/kite/actions/workflows/desktop.yml/badge.svg)](https://github.com/builtbyrishabh/kite/actions/workflows/desktop.yml)
 
-Kite is a personal desktop recruiter for software jobs and freelance projects. Give it a résumé, confirm your skills and set your constraints. It scans public job boards, explains its shortlist and can prepare a note using real examples of your work.
+Kite is a desktop app that helps you find paid work. Give it a résumé or a few sentences about your business. It looks for companies that may need you and for open jobs. Then it prepares emails and applications, and you decide what goes out.
 
-![Kite Today with fictional engineering roles and a seniority warning](docs/desktop.png)
+![Today in the sample workspace, with an email to a fictional company waiting for approval](docs/desktop.png)
 
-## Take a five-minute tour
+## How it works
 
-Use macOS, Node.js 24.12 or newer, and pnpm 10.20.0. The desktop build is tested on Apple silicon. You need internet access to install dependencies. The sample workspace runs offline.
+1. **Describe your work.** Drop a résumé, write a few sentences, or both. Correct the summary and tick the examples Kite may quote.
+2. **Kite searches.** It reads job boards and public posts from companies that launch something or hire. Rules on your computer pick the matches. No AI model is involved in this step.
+3. **Kite writes and checks.** For a company that fits, it reads their website and drafts one email with up to two follow-ups. For a job, it prepares a CV, a cover letter and form answers when you ask. A second specialist checks each text against the facts you confirmed.
+4. **You approve.** Emails wait on **Today**. Kite sends the ones you tick from your Gmail account. When a company answers, the follow-ups stop and Kite drafts a reply for you to approve.
+
+## What Kite never does without you
+
+- It sends no email, application or WhatsApp reply before you approve that exact text. You can take back an approved email for ten minutes.
+- It never submits a form on a website and never posts on Reddit. You do that yourself.
+- It sends your résumé to Claude Code or Codex only when you press the button that names one of them. You see the exact text first. You can also have it read on your computer only. Later tasks share the details you confirmed, such as your skills, your offer and the examples you ticked.
+- It never falls back to an API key or to another provider.
+
+Two things go out by themselves, but only after you turn them on: posts on LinkedIn about the examples you tick for it, and your shortlist by email to your own address.
+
+Kite makes at most five sends in 24 hours, on email, WhatsApp and LinkedIn together. The shortlist doesn’t count.
+
+## What you need
+
+- **A Mac with Apple silicon.** The desktop tests run there. Kite also starts on Linux from source.
+- **Node.js 24.12 or newer and pnpm 10.20.0.**
+- **Claude Code or Codex, signed in with your own subscription.** They write, check and look into companies. Searching for jobs works without them. See [providers](docs/providers.md).
+- **To send email:** Gmail, connected [through Composio](docs/composio.md). To email companies you also need a postal address, because every sales email has to show one.
+
+## Start
 
 ```sh
 git clone https://github.com/builtbyrishabh/kite.git
@@ -18,48 +41,37 @@ pnpm exec install-electron
 pnpm demo
 ```
 
-1. Open **Cirrus Studio** on Today. Compare the matching skills to the quoted requirements.
-2. Choose **Prepare application → Prepare draft**. Read the note, supporting example and verdict.
-3. Add an invented number to the note, save it and run review. Watch the approval clear and the Gmail simulator lock.
-4. Try **Revise with feedback**. Go to **Activity** to see what ran.
-5. Quit the demo. Run `pnpm start` for your own workspace. The sample database stays separate.
+`pnpm demo` opens a sample with invented people and companies. It stays offline and only simulates sending. Approve an email on **Today** and watch an answer come in. The [guide](docs/guide.md) has a longer tour.
 
-The [original browser prototype](prototype/index.html) is a standalone design sketch with scripted applications and replies. The desktop app uses the workflow below.
+Run `pnpm start` for your own workspace. The two workspaces share no data.
 
-## Use your own profile
+## Good to know
 
-- **Profile** reads text-based PDF, DOCX, TXT and Markdown files on device. Check the suggested skills and select individual passages as evidence. Include a public link with a project if you want the Writer to use it.
-- **Searches** starts with remote engineering roles and contract work. Tune the titles, skills, focus, exclusions, country and pay floor. The optional public search phrase adds a board query. Other matching rules run locally. Read the [source coverage and limits](docs/sources.md).
-- **Today** separates strong matches from openings with questions about eligibility, pay, stack or experience. Each listing has its original link, private notes and an application stage. **Inbox** keeps new shortlists. The Activity view explains rejections and source outages.
-- **Specialists** lets you change a role’s instructions, model, provider and access. Sign in with [Codex or Claude Code](docs/providers.md) for analysis, chat, writing and review. Each CLI runs its own agent loop. Discovery needs no subscription. Press **⌘J** to ask about your shortlist and **⌘K** to find a role.
-- **Connections** controls local alerts and [Gmail through Composio](docs/composio.md). Mail starts in a simulator. You can opt into digests at your own address. An employer message can only become an unsent Gmail draft after review and an explicit action. Kite does not submit applications or message employers.
+- Kite works only while it is open. By default it looks for new work every six hours.
+- It emails only general addresses, such as hello@, that a company publishes on its own website. The company has to be in the United States, Canada, New Zealand, Ireland, France, Norway or the United Kingdom, where it also has to be Ltd, PLC or LLP. If the address or the country is missing, Kite prepares a short message you send yourself. Companies in other countries it only lists.
+- Your data stays in files on your computer. Kite encrypts saved keys, but not your profile, notes and drafts.
+- The tests for Gmail, WhatsApp and LinkedIn run offline. After your first send, check that the message arrived as you expect.
 
-## What runs automatically
+## Read more
 
-Kite checks for a due scan at startup, every minute and on wake. The default interval is six hours. Leave the app running. On macOS, closing the window keeps it running and quitting stops it. The sample workspace pauses the personal workspace.
+- [Guide](docs/guide.md): a tour, applications, your profile, searches and what runs automatically
+- [Outreach](docs/outreach.md): clients, email, WhatsApp, LinkedIn and all limits
+- [Sources](docs/sources.md): where jobs and companies come from
+- [Use Kite with another agent](docs/agent-workflow.md)
+- [How Kite works](docs/architecture.md): code, data and boundaries
 
-Scans use local rules to rank openings and send one desktop alert for up to five new strong matches. The system controls delivery of desktop notifications. Check the Inbox if notifications are muted. Openings can close quickly. Check the employer’s page before applying.
-
-Automatic drafting starts at **zero**. To enable it, add confirmed work examples, allow automatic writing and review, and choose a limit under **Specialists → Writer**. The limit counts automatic attempts in the previous 24 hours, including failures. Each draft can use one writing request and one separate review. Explicit requests are outside that limit.
-
-If more jobs qualify than you have slots, Kite revisits them in rank order on later scans. A deferred opening must still appear in the results as a new, strong match. Kite checks the listing again where supported and skips withdrawn jobs without spending a slot. An opening gets one alert and at most one automatic writing attempt, even after a restart.
-
-## Data and development
-
-Kite stores your profile, job history, notes, chat and drafts in local SQLite files. These files are private to your workspace and are not encrypted by Kite. Use a protected OS account. Saved Composio credentials use OS-backed encryption. Only use examples you are comfortable sharing with your selected provider. See the [architecture and data boundaries](docs/architecture.md).
+## Development
 
 | Command | Purpose |
 | --- | --- |
-| `pnpm check` | Typecheck and run offline tests |
-| `pnpm build` | Bundle Electron, preload and React into `dist/` |
-| `pnpm e2e` | Exercise the built desktop with Playwright |
+| `pnpm check` | Check types and run the offline tests |
+| `pnpm build` | Bundle the app into `dist/` |
+| `pnpm e2e` | Run the built app through Playwright in hidden windows |
 | `pnpm gate` | Run all of the above in order |
-| `pnpm package` | Build a local desktop bundle under `release/` |
+| `pnpm package` | Package the app for your computer under `release/` |
 
-[Desktop CI](.github/workflows/desktop.yml) typechecks, tests and builds on Linux and macOS. The macOS job exercises the desktop on pull requests and main. On main it also runs the sample workflows against the signed app before uploading a macOS arm64 zip for 14 days. To reproduce it locally, run `pnpm package` and then `KITE_TEST_APP="$PWD/release/Kite-darwin-arm64/Kite.app/Contents/MacOS/Kite" pnpm e2e`.
-
-The local build uses an ad-hoc signature without an Apple Developer ID or notarization. Its signing settings let Electron load its bundled framework without a shared Apple team identifier. For development from a checkout use [the contributor guide](AGENTS.md).
+Start with the [contributor guide](AGENTS.md). [Build and package](docs/architecture.md#build-and-package) explains the signed app.
 
 ## License
 
-[MIT](LICENSE). Public job postings remain subject to their respective sources’ terms.
+[MIT](LICENSE). Public job postings remain subject to their sources’ terms.

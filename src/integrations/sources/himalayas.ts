@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { Listing } from "../../core/ports.ts";
 import type { Feed } from "./http.ts";
-import { description, field, isoDate, link, plainText, readJobs, salary } from "./normalize.ts";
+import { applicationAddress, description, field, isoDate, link, plainText, readJobs, salary } from "./normalize.ts";
 
 const website = "https://himalayas.app";
 const jobUrl = link.refine(url => url.startsWith(website + "/companies/"));
@@ -38,6 +38,8 @@ function listing(row: z.infer<typeof job>, country: string): Listing | undefined
   const expiresAt = isoDate(row.expiryDate);
   const updatedAt = isoDate(row.pubDate);
   if (!updatedAt || !expiresAt) return;
+  const text = plainText(row.description);
+  const invitation = applicationAddress(text);
   const locations = row.locationRestrictions;
   const eligible = locations.map(name => countries.get(name)).filter(code => code !== undefined);
   const primary = locations.find(name => countries.get(name) === country) ?? locations[0];
@@ -50,17 +52,23 @@ function listing(row: z.infer<typeof job>, country: string): Listing | undefined
     eligibleCountries: eligible.length === locations.length ? eligible : undefined,
     utcOffsets: row.timezoneRestrictions,
     updatedAt, expiresAt,
-    description: plainText(row.description), skills: row.categories,
+    ...(invitation ? { invitation } : {}),
+    description: text.replace(/\S+@\S+/g, "[contact in original post]"), skills: row.categories,
     salary: salary(row.currency, row.salaryPeriod, row.minSalary, row.maxSalary),
   };
 }
 
-export function himalayas(country: string, query: string, focus?: "contracts" | "mid-level", page: 1 | 2 = 1): Feed {
-  const params = new URLSearchParams({ country, q: query, sort: "recent", ai_training: "hide" });
-  if (focus === "contracts") params.set("employment_type", "Contractor");
+export function himalayas(country: string, query: string, focus?: "contracts" | "part-time" | "mid-level" | "projects", page: 1 | 2 = 1): Feed {
+  const params = new URLSearchParams({ country, q: query, sort: "recent" });
+  if (!query) params.delete("q");
+  // Retain paid model evaluation work in the contract and part-time feeds.
+  if (focus === "projects") params.set("employment_type", "Contractor,Part Time");
+  else if (focus === "contracts") params.set("employment_type", "Contractor");
+  else if (focus === "part-time") params.set("employment_type", "Part Time");
+  else params.set("ai_training", "hide");
   if (focus === "mid-level") params.set("seniority", "Mid-level");
   if (page === 2) params.set("page", "2");
-  const label = [query, focus, page === 2 ? "page 2" : undefined].filter(Boolean).join(" ");
+  const label = [query || "All fields", focus, page === 2 ? "page 2" : undefined].filter(Boolean).join(" ");
   return {
     id: "himalayas-" + label.toLowerCase().replace(/[^a-z0-9]+/g, "-"),
     name: "Himalayas · " + label, website,

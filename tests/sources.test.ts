@@ -36,7 +36,7 @@ test("Himalayas uses anonymous contract search, preserves the apply URL and maps
     const request = new URL(url);
     assert.equal(request.origin + request.pathname, "https://himalayas.app/jobs/api/search");
     assert.deepEqual(Object.fromEntries(request.searchParams), {
-      country: "IN", q: "TypeScript", sort: "recent", ai_training: "hide", employment_type: "Contractor",
+      country: "IN", q: "TypeScript", sort: "recent", employment_type: "Contractor",
     });
     assert.equal(options.credentials, "omit");
     assert.equal(options.redirect, "error");
@@ -58,6 +58,19 @@ test("Himalayas uses anonymous contract search, preserves the apply URL and maps
     salary: { currency: "USD", min: 45, max: 65, period: "hour" },
   });
   assert.equal(rows[1]?.salary, undefined);
+});
+
+test("the part-time feed includes evaluation contracts without exposing private criteria", async () => {
+  const sources = createSources({ country: "IN", transport: async url => {
+    assert.deepEqual(Object.fromEntries(new URL(url).searchParams), {
+      country: "IN", q: "React", sort: "recent", employment_type: "Part Time",
+    });
+    return Response.json({ jobs: [{ ...job, employmentType: "Part Time", title: "AI Trainer" }] });
+  } });
+  const source = sources.find(s => s.id === "himalayas-react-part-time");
+  assert.ok(source);
+  const [offer] = await source.fetch(signal);
+  assert.equal(offer?.kind, "part-time");
 });
 
 test("repeated scans share requests, expire cached offers and honor Retry-After without retrying", async () => {
@@ -141,7 +154,7 @@ test("Remotive parses explicit monthly pay and avoids refetching for six hours",
   };
   const source = jobSource(remotive, async request => {
     calls++;
-    assert.equal(request, "https://remotive.com/api/remote-jobs?category=software-dev&limit=300");
+    assert.equal(request, "https://remotive.com/api/remote-jobs?limit=300");
     return Response.json({ jobs: [offer, { ...offer, id: 124, salary: "$40,000 - $50,000" }] });
   }, () => now);
   const rows = await source.fetch(signal);
@@ -156,7 +169,7 @@ test("Remotive parses explicit monthly pay and avoids refetching for six hours",
   assert.equal(calls, 2);
 });
 
-function thread(freelance: boolean, comments: string[]) {
+function thread(freelance: boolean, comments: (string | null)[]) {
   const title = freelance ? "Ask HN: Freelancer? Seeking freelancer? (January 2027)" : "Ask HN: Who is hiring? (January 2027)";
   const author = freelance ? "community" : "whoishiring";
   return hackerNews("IN", freelance).read(async url => {
@@ -205,6 +218,9 @@ test("the individual job endpoint distinguishes a closed post, an outage and a c
   assert.equal((await source.verify!(guid, signal))?.title, job.title);
   const closed = jobSource(feed, async () => new Response("", { status: 410 }));
   assert.equal(await closed.verify!(guid, signal), null);
+  const reset = () => new ReadableStream({ start(stream) { stream.error(new Error("Connection reset.")); } });
+  assert.equal(await jobSource(feed, async () => new Response(reset(), { status: 404 })).verify!(guid, signal), null);
+  await assert.rejects(jobSource(feed, async () => new Response(reset(), { status: 429 })).fetch(signal), /HTTP 429/);
   const down = jobSource(feed, async () => new Response("", { status: 503 }));
   await assert.rejects(down.verify!(guid, signal), /HTTP 503/);
   const changed = jobSource(feed, async () => Response.json({ job: { ...job, guid: guid + "-other" } }));
@@ -232,4 +248,18 @@ test("an extra public search sends its phrase once and preserves the other feed 
   assert.equal(urls.length, 1);
   assert.deepEqual([...urls[0]!.searchParams], [["country", "IN"], ["q", "C++"], ["sort", "recent"], ["ai_training", "hide"]]);
   assert.deepEqual(createSources(options).map(x => x.id), original.map(x => x.id));
+});
+
+test("both Hacker News job feeds skip deleted comments", async () => {
+  for (const freelance of [true, false]) assert.deepEqual(await thread(freelance, [null]), []);
+});
+
+test("Hacker News job feeds reject malformed search hits even beside a valid thread", async () => {
+  for (const freelance of [true, false]) {
+    const title = freelance ? "Ask HN: Freelancer? Seeking freelancer? (January 2027)" : "Ask HN: Who is hiring? (January 2027)";
+    const author = "whoishiring";
+    await assert.rejects(hackerNews("IN", freelance).read(async url => url.includes("search_by_date")
+      ? { hits: [null, { title, author, objectID: "42", created_at_i: Math.floor(Date.now() / 1000) }] }
+      : { id: 42, title, author, children: [] }));
+  }
 });

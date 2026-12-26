@@ -39,7 +39,7 @@ function pay(value?: string | null) {
 export const remotive: Feed = {
   id: "remotive", name: "Remotive", website, cacheHours: 6,
   async read(get) {
-    const result = await get(website + "/api/remote-jobs?category=software-dev&limit=300");
+    const result = await get(website + "/api/remote-jobs?limit=300");
     return readJobs(result, job, row => ({
       externalId: String(row.id), title: row.title, company: row.company_name, url: row.url,
       kind: kind(row.job_type), workMode: "remote", location: row.candidate_required_location || "Not specified",
